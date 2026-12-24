@@ -1,0 +1,35 @@
+# Push a tag such as v0.1.0 and GitHub builds the Windows game and puts it up as a release.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GODOT_URL: https://github.com/godotengine/godot-builds/releases/download/4.8-stable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Get Godot and its Windows export templates
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSLO "$GODOT_URL/SHA512-SUMS.txt"
+          curl -fsSLO "$GODOT_URL/Godot_v4.8-stable_linux.x86_64.zip"
+          curl -fsSLO "$GODOT_URL/Godot_v4.8-stable_export_templates.tpz"
+          sha512sum --check --ignore-missing --strict SHA512-SUMS.txt
+          unzip -q Godot_v4.8-stable_linux.x86_64.zip
+          dir="$HOME/.local/share/godot/export_templates/4.8.stable"
+          mkdir -p "$dir"
+          unzip -qj Godot_v4.8-stable_export_templates.tpz 'templates/windows_*' templates/version.txt -d "$dir"
+      - name: Build
+        run: GODOT="$RUNNER_TEMP/Godot_v4.8-stable_linux.x86_64" bash tools/build.sh windows
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" build/RTSRougue-windows.zip --verify-tag \
+            --title "RTSRougue $GITHUB_REF_NAME" \
+            --notes "Download RTSRougue-windows.zip, unzip it and start RTSRougue.exe. Windows may warn about an unknown publisher: choose More info, then Run anyway. Everyone in a co-op game needs the same version."
