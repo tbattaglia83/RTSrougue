@@ -35,7 +35,7 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	seed(11)
 	var only := OS.get_cmdline_user_args()
-	for s in ["maps", "strangers", "votes", "damaged", "fight", "boss"]:
+	for s in ["maps", "strangers", "votes", "damaged", "fight", "boss", "screen"]:
 		if only.is_empty() or s in only:
 			print("== ", s)
 			var before := errors.list.size()
@@ -677,3 +677,66 @@ func _damaged() -> void:
 	Snapshot.finish(guest, now)
 	swap()
 	ok("A guest whose map came out differently is put right", differences().is_empty(), str(differences().slice(0, 3)))
+
+
+# ------------------------------------------------- the real interface for a guest
+## A recorded battle, played back into the real main scene. With a screen and `out=folder` it saves a picture.
+func _screen() -> void:
+	await table(3)
+	await play(4.0)
+	Run.ore = 700
+	Run.credits = 333
+	Run.add_item("scope")
+	army(DB.PLAYER, World.START + Vector2(8, -12), 40, ["trooper", "trooper", "crawler", "mender", "gunship"])
+	for u in army(DB.ENEMY, World.START + Vector2(16, -24), 40, ["skitter", "spitter", "brute", "wasp"]):
+		u.give({k = "amove", p = World.START + Vector2(10, -10)})
+	host._update_vision(1.0)
+	var full := Snapshot.full(host)
+	var tape := []
+	for i in 300:
+		host._physics_process(DT)
+		if i % EVERY == 0:
+			tape.append(Snapshot.update(host))
+	host.command(2, {k = "pause", on = 1})
+	tape.append(Snapshot.update(host))
+	close()
+	Run.reset(0)
+	Run.me = 1
+	Run.hosting = false
+	Hud.settings_path = "user://sync_test.cfg"
+	var main: Node = load("res://scenes/main.tscn").instantiate()
+	add_child(main)
+	await get_tree().process_frame
+	ok("Bytes from elsewhere don't start a stage", not await main.join_stage(PackedByteArray([1, 2])))
+	ok("The game opens on the host's stage", await main.join_stage(full) and main.world.puppet and Run.stage == 3 and Run.ore == 700, "stage %d, ore %d" % [Run.stage, Run.ore])
+	var w: World = main.world
+	var c: Controls = main.controls
+	var sent := []
+	w.ordered.connect(func(cmd): sent.append(cmd))
+	c.focus = World.START + Vector2(10, -14)
+	c.select(c.army())
+	for i in tape.size() - 1:
+		ok("Update %d" % i, false) if not Snapshot.apply(w, tape[i]) else null
+		for k in EVERY:
+			await get_tree().physics_frame
+		if i == 25:
+			await get_tree().process_frame
+			for a in OS.get_cmdline_user_args():
+				if a.begins_with("out="):
+					await RenderingServer.frame_post_draw
+					get_viewport().get_texture().get_image().save_png(a.trim_prefix("out=") + "/guest.png")
+	ok("The interface shows the host's numbers", main.hud._res.credits.text == "$%d" % Run.credits and Run.credits >= 333 and main.hud._items_row.get_child_count() == 1)
+	var where := w.main_core().pos + Vector2(9, 0)
+	c.select(c.army())
+	c.smart_order(where, null)
+	c.select([w.main_core()])
+	main.hud.run_action(KEY_Q)
+	main.hud.sell_now("ore", false)
+	ok("Clicks become orders for the host", sent.map(func(x): return x.k) == ["smart", "train", "sell"] and not sent[0].u.is_empty(), str(sent.map(func(x): return x.k)))
+	Snapshot.apply(w, tape[-1])
+	await get_tree().process_frame
+	ok("The host's pause shows here, with the name", get_tree().paused and main.hud._pause.visible and main.hud._pause_title.text.contains("paused the game"), main.hud._pause_title.text)
+	get_tree().paused = false
+	main.queue_free()
+	await get_tree().process_frame
+	await get_tree().process_frame
