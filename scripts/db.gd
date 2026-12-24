@@ -146,7 +146,7 @@ const ENEMY_ITEMS := {
 	"swarm": {name = "Swarm Instinct", tier = 0, desc = "Attack waves are 12% bigger."},
 	"escort": {name = "Blood Escort", tier = 0, desc = "2 Spitters guard every Courier."},
 	"glands": {name = "Acid Glands", tier = 1, desc = "Spitter and Spine acid splashes."},
-	"regrowth": {name = "Regrowth", tier = 1, desc = "Hive units and buildings regenerate 1% health per second."},
+	"regrowth": {name = "Regrowth", tier = 1, desc = "Hive units and buildings regenerate 1% health per second, the Worldhive 0.01%."},
 	"fury": {name = "Hive Fury", tier = 1, desc = "Hive units move 10% faster and deal +8% damage."},
 	"burrow": {name = "Burrowing Claws", tier = 1, desc = "25% of every attack wave tunnels and comes up right beside your base."},
 	"mimic": {name = "Mimic Larvae", tier = 1, desc = "3 Skitters jump out of every chest you buy."},
