@@ -17,7 +17,7 @@ const START := Vector2(28.5, 99.5)   # centre of the first Core on every map
 const FOG := 64
 const LEAVE_TIME := 90.0
 
-const GLOW := [Color("8fd8ff"), Color("ff5fb8")]   # item effects, per side
+const GLOW := [Color("3d9bff"), Color("ff4fb0")]   # item effects, per side
 const MAX_EXTRA := 260       # bombs, daggers, missiles and blasts in the air at once
 const MAX_GHOSTS := 16       # per side
 
@@ -1090,7 +1090,7 @@ func _death_items(e: Entity, src: Variant) -> void:
 			for i in 3 * n:
 				homing("dagger", e.center(), e.team, goals[i % mini(3, goals.size())], grown(14.0), e, 0.07 * i)
 	if e.d.get("role", "") == "heavy" and Run.count(e.team, "broodcore") > 0:
-		fx.burst(e.center(), GLOW[e.team], 2.0, 10)
+		fx.burst(e.center(), GLOW[e.team], 1.35, 12)     # from 1.4 on a burst smokes, and many would hide the fight
 		for i in 2 * Run.count(e.team, "broodcore"):
 			spawn_light(e.team, e.pos, 1.0).give({k = "amove", p = e.pos + Vector2(0, 1)})
 	if e.type not in ["boss", "pod", "courier"] and chance(e.team, 1.0 - pow(0.8, Run.count(e.team, "second_wind"))):
@@ -1100,8 +1100,8 @@ func _death_items(e: Entity, src: Variant) -> void:
 			u.hp = u.max_hp * 0.5
 			if u.is_worker():
 				_send_mining(u)
-			fx.beam(e.pos, GLOW[e.team])
-			fx.ring_burst(u.pos, 2.0, GLOW[e.team])
+			_glint(e.pos, e.team)
+			_glint(u.pos, e.team)
 			if e.team == DB.PLAYER:
 				message.emit("Second Wind: %s is back" % u.d.name, Color("7dffa0"))
 
@@ -1112,10 +1112,10 @@ func _kill_items(e: Entity, killer: Variant, foe: int) -> void:
 	else:
 		ai.money += Run.count(foe, "lucky_coin")
 	if Run.count(foe, "volatile") > 0 and _bursts.size() < MAX_EXTRA:
-		fx.burst(e.center(), Color("ff7a3c") if foe == DB.PLAYER else GLOW[foe], 2.0, 4)
+		fx.burst(e.center(), Color("ff7a3c") if foe == DB.PLAYER else GLOW[foe], 1.35, 6)
 		_bursts.append({t = 0.12, p = e.pos, r = 2.6, dmg = grown(18.0 * Run.count(foe, "volatile")), team = foe})
 	if Run.count(foe, "flash_fuel") > 0:
-		fx.burst(e.center(), Color("ff8a3c"), 1.6, 5)
+		fx.burst(e.center(), Color("ff8a3c"), 1.2, 5)
 		for x in near(e.pos, e.radius + 2.5, e.team):
 			x.burn_t = 3.0
 			x.burn = grown(5.0 * Run.count(foe, "flash_fuel"))
@@ -1145,7 +1145,7 @@ func _kill_items(e: Entity, killer: Variant, foe: int) -> void:
 			g.summon = true
 			g.life = 30.0
 			g.give({k = "amove", p = e.pos + Vector2(0, 0.5)})
-			fx.beam(e.pos, GLOW[foe])
+			_glint(e.pos, foe)
 
 
 ## Rally Flag: 20 seconds of haste for friends around it.
@@ -1165,6 +1165,12 @@ func _tick_flags() -> void:
 			continue
 		for e in near(f.p, 8.0, f.team):
 			e.flag_until = time + 0.6
+
+
+## A thin column of light and a ring: something appears or leaves here because of an item.
+func _glint(p: Vector2, team: int) -> void:
+	fx.tracer(Vector3(p.x, 0, p.y), Vector3(p.x, 9, p.y), GLOW[team], 0.4)
+	fx.ring_burst(p, 2.2, GLOW[team])
 
 
 ## A ghost or a Guard Dog whose time is up.
@@ -1341,7 +1347,7 @@ func _guard_dog(team: int, at: Vector2) -> void:
 	var b := place_building(team, type, spot)
 	b.summon = true
 	b.life = 30.0 * Run.count(team, "guard_dog")
-	fx.beam(spot, GLOW[team])
+	_glint(spot, team)
 	Sfx.at("thud", spot)
 
 
@@ -1648,7 +1654,7 @@ func _step(dt: float) -> void:
 			if b.has("on"):
 				if Entity.ok(b.on):
 					b.p = b.on.pos
-				fx.burst(Vector3(b.p.x, 0.8, b.p.y), GLOW[b.team], 1.5, 6)
+				fx.burst(Vector3(b.p.x, 0.8, b.p.y), GLOW[b.team], 1.35, 6)
 			if b.has("beam"):
 				fx.beam(b.p, Color("ff6a5a") if b.team == DB.PLAYER else GLOW[b.team])
 				Sfx.at("boom", b.p)

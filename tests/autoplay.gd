@@ -210,7 +210,7 @@ func _items() -> int:
 func _power(list: Array) -> float:
 	var p := 0.0
 	for u in list:
-		p += u.d.supply * (0.4 + 0.6 * u.hp / u.max_hp)
+		p += u.d.get("supply", 1) * (0.4 + 0.6 * u.hp / u.max_hp)
 	return p * (1.0 + 0.04 * _items())
 
 
@@ -550,7 +550,7 @@ func _fight() -> void:
 	var threat: Variant = null
 	var td := INF
 	for e in w.ents:
-		if e.team == DB.ENEMY and not e.is_building and e.seen and (e.d.cost > 0 or e.type == "boss"):
+		if e.team == DB.ENEMY and not e.is_building and e.seen and (e.d.get("cost", 1) > 0 or e.type == "boss"):
 			for b in [w.main_core(), e]:
 				if b and b.team == DB.PLAYER and e.pos.distance_to(b.pos) < (26.0 if e.type != "boss" else 40.0) and e.pos.distance_to(b.pos) < td:
 					td = e.pos.distance_to(b.pos)
