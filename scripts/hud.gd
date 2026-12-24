@@ -42,6 +42,7 @@ var _boss_bar: ProgressBar
 var _boss_name: Label
 var _idle: Button
 var _pause: Control
+var _pause_title: Label
 var _sound: Button
 var _t := 0.0
 var _sel_dirty := true
@@ -69,11 +70,14 @@ func setup(world: World, controls: Controls) -> void:
 	_build_pause()
 	c.selection_changed.connect(func(): _sel_dirty = true)
 	w.message.connect(_on_message)
+	w.refused.connect(_on_refused)
+	w.pause_changed.connect(_on_pause)
 	w.run_over.connect(_on_run_over)
 	w.item_found.connect(_on_item)
 	w.cleared.connect(func(): _lift.visible = true)
 	w.boss_spawned.connect(func(_b): _boss_box.visible = true)
 	_boss_box.visible = Entity.ok(w.boss)
+	_lift.visible = w.phase == World.Phase.CLEARED     # a guest can join this late
 	Run.items_changed.connect(_refresh_items)
 	_refresh_items()
 
@@ -331,7 +335,7 @@ func _build_center() -> void:
 	_lift.custom_minimum_size = Vector2(380, 74)
 	_lift.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	_lift.visible = false
-	_lift.pressed.connect(func(): w.lift_off())
+	_lift.pressed.connect(lift_off)
 	col.add_child(_lift)
 	_tooltip(_lift, func(): return "[b]Lift off[/b]  [color=#ffc04d][L][/color]\nYour whole base and every unit flies to the next stage. Ore, flux, credits and items come too.")
 
@@ -369,7 +373,8 @@ func _build_pause() -> void:
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 12)
 	p.add_child(v)
-	v.add_child(UI.label("Paused", 34, UI.TEXT, true))
+	_pause_title = UI.label("Paused", 34, UI.TEXT, true)
+	v.add_child(_pause_title)
 	v.add_child(help_text())
 	var h := HBoxContainer.new()
 	h.add_theme_constant_override("separation", 10)
@@ -415,14 +420,17 @@ static func help_text() -> RichTextLabel:
 
 # ------------------------------------------------------------------- actions
 func sell_now(kind: String, all: bool) -> void:
-	var got := Run.sell(kind, 999999 if all else (50 if kind == "ore" else 25))
-	if got > 0:
+	if Run.get(kind) > 0 and c.order({k = "sell", r = kind, n = 999999 if all else (50 if kind == "ore" else 25)}):
 		Sfx.play("cash")
 		if kind == "ore":
 			step_done("sell")
 	else:
 		alert("No %s to sell" % kind)
 		Sfx.play("deny")
+
+
+func lift_off() -> void:
+	c.order({k = "lift"})
 
 
 func run_action(key: int) -> void:
@@ -438,9 +446,13 @@ func run_action(key: int) -> void:
 func toggle_pause() -> void:
 	if over:
 		return
-	_pause.visible = not _pause.visible
+	c.order({k = "pause", on = 0 if w.paused_by >= 0 else 1})
+
+
+func _on_pause(on: bool, player: int) -> void:
+	_pause.visible = on
+	_pause_title.text = "Paused" if player == Run.me else "%s paused the game" % Run.player_name(player)
 	_sound.text = "Sound: off" if Sfx.muted else "Sound: on"
-	get_tree().paused = _pause.visible
 
 
 func _toggle_sound() -> void:
@@ -467,7 +479,7 @@ func _unhandled_key_input(ev: InputEvent) -> void:
 	match ev.keycode:
 		KEY_G: sell_now("ore", ev.shift_pressed)
 		KEY_T: sell_now("flux", ev.shift_pressed)
-		KEY_L: w.lift_off()
+		KEY_L: lift_off()
 		_: run_action(ev.keycode)
 
 
@@ -504,37 +516,21 @@ func _collect_actions() -> Dictionary:
 					trains.append(t)
 		if ready.is_empty():
 			var b: Building = bs[0]
-			out[KEY_V] = {icon = "cancel", tint = UI.BAD, tip = "[b]Cancel building[/b]\nRefunds 75%.", run = func(): w.cancel_building(b)}
+			out[KEY_V] = {icon = "cancel", tint = UI.BAD, tip = "[b]Cancel building[/b]\nRefunds 75%.", run = func(): c.order({k = "cancel", u = [b.id]})}
 		elif not trains.is_empty():
 			for i in mini(trains.size(), 11):
 				var t: String = trains[i]
 				out[CARD_KEYS[i]] = {type = t, tip = _unit_tip(t), cost = DB.info(t), run = _train.bind(t)}
-			out[KEY_V] = {icon = "cancel", tint = UI.BAD, tip = "[b]Cancel last unit[/b]\nFull refund.", run = func(): _busiest().cancel_last()}
+			out[KEY_V] = {icon = "cancel", tint = UI.BAD, tip = "[b]Cancel last unit[/b]\nFull refund.", run = func(): c.order({k = "untrain", u = c.ids(c.buildings())})}
 	if c.mode != "":
 		out[KEY_V] = {icon = "cancel", tint = UI.BAD, tip = "[b]Cancel[/b]", run = c.cancel_mode}
 	return out
 
 
-func _busiest() -> Building:
-	var bs := c.buildings()
-	bs.sort_custom(func(a, b): return a.queue.size() > b.queue.size())
-	return bs[0]
-
-
-## With several buildings selected, the one with the shortest queue takes the order.
 func _train(t: String) -> void:
-	var bs := c.buildings().filter(func(b): return b.ready_to_use() and t in b.d.get("trains", []))
-	if bs.is_empty():
-		return
-	bs.sort_custom(func(a, b): return a.queue.size() < b.queue.size())
-	var n := 5 if Input.is_key_pressed(KEY_SHIFT) else 1
-	for i in n:
-		var err: String = bs[i % bs.size()].train(t)
-		if err != "":
-			if i == 0:
-				alert(err)
-				Sfx.play("deny")
-			break
+	if not c.order({k = "train", u = c.ids(c.buildings()), b = t, n = 5 if Input.is_key_pressed(KEY_SHIFT) else 1}) and w.why != "":
+		alert(w.why)
+		Sfx.play("deny")
 
 
 func _unit_tip(t: String) -> String:
@@ -900,6 +896,13 @@ func log_message(s: String, col: Color) -> void:
 	tw.tween_interval(6.0)
 	tw.tween_property(l, "modulate:a", 0.0, 0.8)
 	tw.tween_callback(l.queue_free)
+
+
+## The host turned an order down.
+func _on_refused(text: String) -> void:
+	if text != "":
+		alert(text)
+	Sfx.play("deny")
 
 
 func _on_run_over(_won: bool) -> void:

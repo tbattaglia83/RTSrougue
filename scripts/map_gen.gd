@@ -2,16 +2,20 @@ class_name MapGen
 extends RefCounted
 ## Builds a random stage. The landing zone is laid out the same way every time,
 ## so the player's base always fits when it comes back down.
+## Every number comes from _dice, seeded with stage and World.map_seed: never use the global
+## randf() and friends here, or two players would get different maps.
 
 const SLOTS := [Vector2(101, 27), Vector2(100, 78), Vector2(50, 26)]
 
 var w: World
 var hearts: Array = []
 var spots: Array = []        # expansions with resources
+var _dice := RandomNumberGenerator.new()
 
 
 func build(world: World) -> void:
 	w = world
+	_dice.seed = hash([w.map_seed, Run.stage])
 	for i in World.SIZE:
 		for e in 4:
 			for c in [Vector2i(i, e), Vector2i(i, World.SIZE - 1 - e), Vector2i(e, i), Vector2i(World.SIZE - 1 - e, i)]:
@@ -19,17 +23,21 @@ func build(world: World) -> void:
 	_scenery_base()
 	_resources(World.START, Vector2(-1, 0.55).angle(), 8, 2, 1100)
 	var slots := SLOTS.duplicate()
-	slots.shuffle()
+	for i in range(slots.size() - 1, 0, -1):
+		var j := _dice.randi_range(0, i)
+		var s: Vector2 = slots[i]
+		slots[i] = slots[j]
+		slots[j] = s
 	var data := w.stage
 	for i in data.hearts:
-		hearts.append(slots[i] + Vector2(randi_range(-3, 3), randi_range(-3, 3)) + Vector2(0.5, 0.5))
+		hearts.append(slots[i] + Vector2(_dice.randi_range(-3, 3), _dice.randi_range(-3, 3)) + Vector2(0.5, 0.5))
 	for p in [Vector2(28, 58), Vector2(68, 100), Vector2(66, 62)]:
-		var q: Vector2 = p + Vector2(randf_range(-5, 5), randf_range(-5, 5))
+		var q: Vector2 = p + Vector2(_dice.randf_range(-5, 5), _dice.randf_range(-5, 5))
 		spots.append(q)
 	for h in hearts:
 		_resources(h, (h - Vector2(64, 64)).angle(), 7, 1, 900)
 	for s in spots:
-		_resources(s, randf() * TAU, 5, 1, 700)
+		_resources(s, _dice.randf() * TAU, 5, 1, 700)
 	_obstacles()
 	for h in hearts:
 		w.place_building(DB.ENEMY, "heart", h)
@@ -51,6 +59,7 @@ func _resources(at: Vector2, dir: float, ore: int, flux: int, amount: int) -> vo
 		var n := ResourceNode.new()
 		w.add_child(n)
 		n.setup(w, kind, p, amount * (2 if kind == "flux" else 1))
+		w.enlist(n)
 		w.nodes.append(n)
 		w.block_disc(p, 0.95)
 		w.block_building_near(n)
@@ -73,8 +82,8 @@ func _obstacles() -> void:
 	for tries in 600:
 		if placed.size() >= 34:
 			break
-		var p := Vector2(randf_range(8, 120), randf_range(8, 120))
-		var r := randf_range(2.2, 4.6)
+		var p := Vector2(_dice.randf_range(8, 120), _dice.randf_range(8, 120))
+		var r := _dice.randf_range(2.2, 4.6)
 		if not _far_from_important(p, r):
 			continue
 		if placed.any(func(o): return o.p.distance_to(p) < o.r + r + 3.2):
@@ -113,24 +122,49 @@ func _hive() -> void:
 		return
 	for i in data.pits:
 		var h: Vector2 = hearts[i % hearts.size()]
-		var p := w.find_spot("spawner", h + Vector2.from_angle((World.START - h).angle() + randf_range(-1.5, 1.5)) * randf_range(7, 9), 14, DB.ENEMY, true)
+		var p := w.find_spot("spawner", h + Vector2.from_angle((World.START - h).angle() + _dice.randf_range(-1.5, 1.5)) * _dice.randf_range(7, 9), 14, DB.ENEMY, true)
 		if p != Vector2.INF:
 			w.place_building(DB.ENEMY, "spawner", p)
 	for i in data.spines:
 		var h: Vector2 = hearts[i % hearts.size()]
-		var a := (World.START - h).angle() + randf_range(-1.1, 1.1)
-		var p := w.find_spot("spine", h + Vector2.from_angle(a) * randf_range(10, 13), 12, DB.ENEMY, true)
+		var a := (World.START - h).angle() + _dice.randf_range(-1.1, 1.1)
+		var p := w.find_spot("spine", h + Vector2.from_angle(a) * _dice.randf_range(10, 13), 12, DB.ENEMY, true)
 		if p != Vector2.INF:
 			w.place_building(DB.ENEMY, "spine", p)
 	for h in w.ai.buildings("heart"):
 		for i in maxi(1, data.gatherers / data.hearts):
-			w.ai.spawn_gatherer(h)
+			_gatherer(h)
 	var left: int = data.start
 	while left > 0:
-		var t := w.ai.pick_type()
+		var t := _pick_type()
 		left -= DB.UNITS[t].cost
-		var h: Vector2 = hearts.pick_random()
-		w.spawn_unit(DB.ENEMY, t, w.nearest_free(h + Vector2.from_angle(randf() * TAU) * randf_range(5, 11)))
+		var h: Vector2 = hearts[_dice.randi() % hearts.size()]
+		w.spawn_unit(DB.ENEMY, t, w.nearest_free(h + Vector2.from_angle(_dice.randf() * TAU) * _dice.randf_range(5, 11)))
+
+
+## Like EnemyAI.spawn_gatherer, with this map's own random numbers.
+func _gatherer(h: Building) -> void:
+	var best: ResourceNode = null
+	var bd := INF
+	for n in w.nodes:
+		var dd: float = n.pos.distance_to(h.pos) + _dice.randf() * 3.0
+		if n.kind == "ore" and dd < minf(bd, 18.0):
+			bd = dd
+			best = n
+	if best:
+		var u := w.spawn_unit(DB.ENEMY, "gatherer", w.nearest_free(h.pos + Vector2.from_angle(_dice.randf() * TAU) * 3.6))
+		u.give({k = "gather", n = best, kind = "ore", at = best.pos})
+
+
+## Like EnemyAI.pick_type, with this map's own random numbers.
+func _pick_type() -> String:
+	var mix: Dictionary = w.stage.mix
+	var r := _dice.randi() % int(mix.values().reduce(func(a, b): return a + b, 0))
+	for k in mix:
+		r -= mix[k]
+		if r < 0:
+			return k
+	return "skitter"
 
 
 func _chests() -> void:
@@ -140,11 +174,11 @@ func _chests() -> void:
 	for ti in 3:
 		for i in data.chests[ti]:
 			for tries in 80:
-				var p := Vector2(randf_range(9, 119), randf_range(9, 119))
+				var p := Vector2(_dice.randf_range(9, 119), _dice.randf_range(9, 119))
 				var ds := p.distance_to(World.START)
 				# two small chests are always close to home
 				if ti == 0 and i < 2:
-					p = World.START + Vector2.from_angle(randf_range(-1.7, 0.4)) * randf_range(13, 22)
+					p = World.START + Vector2.from_angle(_dice.randf_range(-1.7, 0.4)) * _dice.randf_range(13, 22)
 				elif ds < 24.0 + ti * 10.0:
 					continue
 				if w.solid(p) or taken.any(func(q): return q.distance_to(p) < 9.0):
@@ -156,7 +190,7 @@ func _chests() -> void:
 				if ti > 0 and data.hearts > 0:
 					# better chests are guarded
 					for g in ti + 1 + int(Run.stage / 2.0):
-						w.spawn_unit(DB.ENEMY, "spitter" if g % 3 == 2 else "skitter", w.nearest_free(p + Vector2.from_angle(randf() * TAU) * 2.5))
+						w.spawn_unit(DB.ENEMY, "spitter" if g % 3 == 2 else "skitter", w.nearest_free(p + Vector2.from_angle(_dice.randf() * TAU) * 2.5))
 				break
 
 

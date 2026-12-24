@@ -8,6 +8,9 @@ signal stage_done              # the base has left the planet
 signal run_over(won: bool)
 signal cleared
 signal boss_spawned(b: Unit)
+signal pause_changed(on: bool, player: int)
+signal ordered(cmd: Dictionary)          # guests only: this order has to go to the host
+signal refused(text: String)             # guests only: the host turned one down, for this reason (may be "")
 
 const SIZE := 128
 const START := Vector2(28.5, 99.5)   # centre of the first Core on every map
@@ -26,6 +29,9 @@ var stats := [{}, {}]
 var ents: Array = []
 var nodes: Array = []
 var chests: Array = []
+var map_seed := -1                     # stage + this number give the same map in every copy; -1 = pick one
+var by_id := {}                        # number -> entity, resource node or chest
+var _next_id := 1
 var fx: Fx
 var ai: EnemyAI
 var boss: Unit = null
@@ -72,9 +78,58 @@ func _ready() -> void:
 	grid.update()
 	ai = EnemyAI.new()
 	ai.w = self
+	if map_seed < 0:
+		map_seed = randi()
 	MapGen.new().build(self)
 	_make_fog_quad()
 	_land()
+
+
+# -------------------------------------------------------------- player orders
+var why := ""                          # why the last order was refused, for the player; may be ""
+var paused_by := -1                    # the player who paused, or -1
+var lift_votes := {}                   # player -> true
+
+
+## The one way for players to change anything. `cmd` is plain data, see commands.gd.
+func command(player: int, cmd: Variant) -> bool:
+	why = ""
+	return Commands.run(self, player, cmd)
+
+
+## What is missing for this building, or "".
+func cannot_afford(type: String) -> String:
+	var b := DB.info(type)
+	if b.has("needs") and not has_ready(b.needs):
+		return "Build a %s first" % DB.info(b.needs).name
+	if not Run.can_afford(b):
+		return "Not enough %s" % ("ore" if Run.ore < b.ore else "flux")
+	return ""
+
+
+## Anyone may stop the game for everyone, and anyone may start it again.
+func set_pause(on: bool, player: int) -> bool:
+	if on == (paused_by >= 0) or (on and phase == Phase.OVER):
+		return false
+	paused_by = player if on else -1
+	get_tree().paused = on
+	pause_changed.emit(on, player)
+	if Run.players.size() > 1:
+		message.emit("%s %s the game" % [Run.player_name(player), "paused" if on else "resumed"], Color("ffc04d"))
+	return true
+
+
+## The host leaves at once. Guests need more than half of all players.
+func vote_lift_off(player: int) -> bool:
+	if not can_lift_off():
+		return false
+	lift_votes[player] = true
+	var votes := lift_votes.keys().filter(func(p): return Run.players.has(p)).size()
+	if player == 0 or votes * 2 > Run.players.size():
+		lift_off()
+	else:
+		message.emit("%s wants to lift off (%d of %d)" % [Run.player_name(player), votes, Run.players.size() / 2 + 1], Color("ffc04d"))
+	return true
 
 
 # ------------------------------------------------------------------- stats
@@ -138,6 +193,20 @@ func _enemy_mods(t: String, _u: Dictionary, s: Dictionary) -> Dictionary:
 	return s
 
 
+# -------------------------------------------------------------------- numbers
+## Gives something its number. Numbers go up only, so an old one never means something new.
+func enlist(o: Node3D) -> void:
+	o.id = _next_id
+	by_id[_next_id] = o
+	_next_id += 1
+
+
+## The living entity, resource node or unopened chest with this number, or null.
+func find(id: int) -> Variant:
+	var o: Variant = by_id.get(id)
+	return o if is_instance_valid(o) and not o.is_queued_for_deletion() else null
+
+
 # -------------------------------------------------------------------- spawning
 func spawn_unit(team: int, type: String, at: Vector2) -> Unit:
 	var u: Unit = Boss.new() if type == "boss" else Unit.new()
@@ -145,6 +214,7 @@ func spawn_unit(team: int, type: String, at: Vector2) -> Unit:
 	u.setup(self, team, type, at)
 	_turn += 1
 	u.turn = _turn
+	enlist(u)
 	ents.append(u)
 	if team == DB.ENEMY:
 		u.seen = false
@@ -160,6 +230,7 @@ func place_building(team: int, type: String, at: Vector2, progress := 1.0) -> Bu
 		b.hp = b.max_hp * (0.1 + 0.9 * progress)
 	b.cell = Vector2i((at - Vector2.ONE * b.size * 0.5).round())
 	set_cells(b.cell, b.size, true)
+	enlist(b)
 	ents.append(b)
 	if team == DB.ENEMY:
 		b.seen = false
@@ -432,6 +503,7 @@ func deposit(u: Unit) -> void:
 
 func remove_node3(n: ResourceNode) -> void:
 	nodes.erase(n)
+	by_id.erase(n.id)
 	for c in _disc(n.pos, 0.95):
 		grid.set_point_solid(c, false)
 	blocked_build.clear()
@@ -704,6 +776,7 @@ func kill(e: Entity, _src: Variant) -> void:
 func _forget(e: Entity) -> void:
 	e.dead = true
 	ents.erase(e)
+	by_id.erase(e.id)
 	if e.hkey >= 0:
 		_cells[e.team][e.hkey].erase(e)
 
@@ -791,6 +864,7 @@ func add_chest(tier: String, at: Vector2) -> Chest:
 	var c := Chest.new()
 	add_child(c)
 	c.setup(self, tier, at)
+	enlist(c)
 	chests.append(c)
 	return c
 
@@ -820,6 +894,7 @@ func buy_chest(c: Chest, buyer: Unit) -> bool:
 	fx.burst(Vector3(c.pos.x, 1.0, c.pos.y), DB.CHESTS[c.tier].color, 2.2, 18)
 	c.open()
 	chests.erase(c)
+	by_id.erase(c.id)
 	return true
 
 

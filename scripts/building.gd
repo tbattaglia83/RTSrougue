@@ -56,6 +56,15 @@ func train(unit: String) -> String:
 	return ""
 
 
+## Every id this kind of building can put in its queue: whatever the lists in its DB entry name.
+static func offers(type_: String) -> Array:
+	var out := []
+	for v in DB.BUILDINGS[type_].values():
+		if v is Array:
+			out.append_array(v)
+	return out
+
+
 func cancel_last() -> void:
 	if not queue.is_empty():
 		Run.pay(DB.UNITS[queue.pop_back()], -1.0)

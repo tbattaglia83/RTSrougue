@@ -1,6 +1,7 @@
 class_name Chest
 extends Node3D
 
+var id := 0              # see Entity.id
 var tier := "small"
 var pos := Vector2.ZERO
 var cost := 25
@@ -17,7 +18,7 @@ func setup(w: World, tier_: String, at: Vector2) -> void:
 	cost = Run.chest_cost(tier)
 	position = Vector3(at.x, 0, at.y)
 	model = Models.make(DB.CHESTS[tier].model)
-	model.rotation.y = PI + randf_range(-0.5, 0.5)
+	model.rotation.y = PI + fposmod(at.x * 0.37 + at.y * 0.73, 1.0) - 0.5     # looks random, but is the same in every copy
 	model.scale = Vector3.ONE * 1.2
 	add_child(model)
 	ring = w.fx.make_ring(3.6, DB.CHESTS[tier].color, 0.05)
