@@ -3,6 +3,7 @@ extends Node3D
 ## Camera, selection and orders.
 
 signal selection_changed
+signal mining_ordered          # the player sent a Rig to ore
 
 var w: World
 var cam: Camera3D
@@ -337,6 +338,8 @@ func smart_order(at: Vector2, t: Variant, queue := false) -> void:
 		for u in us:
 			if u.is_worker():
 				u.give({k = "gather", n = t, kind = t.kind, at = t.pos}, queue)
+				if t.kind == "ore":
+					mining_ordered.emit()
 		us = us.filter(func(u): return not u.is_worker())
 		w.fx.ring_burst(t.pos, 1.6, Color("6ff2ff"))
 		if us.is_empty():

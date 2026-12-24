@@ -230,6 +230,7 @@ func t_menu() -> void:
 	check("a double click starts only one run", main.get_children().filter(func(n): return n is World and not n.is_queued_for_deletion()).size() == 1)
 	skip(6)
 	await frames(3)
+	check("the mining step waits for the player", not hud._steps_done.has("mine"))
 	check("landed and mining", w.phase == World.Phase.PLAY and w.mine("worker").all(func(e): return e.order_kind() == "gather"))
 
 
@@ -287,6 +288,7 @@ func t_orders() -> void:
 	var n: ResourceNode = w.nearest_node(World.START, "ore", 20)
 	await click(at(n.pos, 0.6), RIGHT)
 	check("right-click on ore mines", u.order_kind() == "gather" and u.orders[0].n == n)
+	check("and ticks the mining step", hud._steps_done.has("mine"))
 	var core := w.main_core()
 	core.hp = core.max_hp * 0.8
 	await click(on(core), RIGHT)
