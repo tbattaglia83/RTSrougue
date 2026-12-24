@@ -114,6 +114,9 @@ func _play_stage() -> void:
 		print("  [%s] %s" % [_clock(w.time), t])
 		if t.begins_with("The hive is attacking"):
 			_event("attack", [0.3, 1.5, 3.0])
+			for i in 5:
+				get_tree().create_timer(1.0 + 3.0 * i).timeout.connect(func():
+					print("    on the move: ", w.ents.filter(func(e): return e.team == DB.ENEMY and not e.is_building and e.moving and e.d.get("cost", 0) > 0).map(func(e): return Vector2i(e.pos)), " arrow ", main.hud.incoming()))
 		elif t.contains("under attack"):
 			_go(w.under_attack_pos, 5.0)
 			_event("under_attack", [0.6, 1.8])

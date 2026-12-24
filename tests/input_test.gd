@@ -450,7 +450,7 @@ func t_build() -> void:
 	await frames(2)
 	var ore := Run.ore
 	await key(KEY_V)
-	check("V cancels a building and refunds it", not Entity.ok(half) and Run.ore == ore + int(DB.BUILDINGS.habitat.ore * 0.75))
+	check("V cancels a building and refunds it", not Entity.ok(half) and absi(Run.ore - ore - int(DB.BUILDINGS.habitat.ore * 0.75)) <= 20, "%d, was %d" % [Run.ore, ore])      # a Rig may bring ore in the same moment
 	# the newer buildings have their own keys, and one of them ticks a first step
 	w.place_building(0, "barracks", w.find_spot("barracks", World.START + Vector2(-4, -12))).name = "Temp"
 	Run.flux = 500
@@ -783,6 +783,7 @@ func t_hive_list() -> void:
 func t_pause() -> void:
 	await key(KEY_ESCAPE)
 	check("Esc pauses", get_tree().paused and hud._pause.visible)
+	check("no stage title lies over the pause panel", not hud.show.visible)
 	await frames(3)
 	await snap("pause")
 	var t := w.time
@@ -793,6 +794,7 @@ func t_pause() -> void:
 	check("the game stands still while paused", w.time == t and Run.ore == ore)
 	await key(KEY_P)
 	check("P resumes", not get_tree().paused and not hud._pause.visible)
+	check("and the titles are back after it", hud.show.visible)
 	await key(KEY_P)
 	await click(mid(find_button(hud._pause, "Resume")))
 	check("the Resume button works", not get_tree().paused)

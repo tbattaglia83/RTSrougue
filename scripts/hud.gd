@@ -115,6 +115,7 @@ func setup(world: World, controls: Controls) -> void:
 	_refresh_items()
 	show = StageShow.new()
 	add_child(show)
+	show.visible = w.paused_by < 0
 	show.setup(self)
 	root.modulate.a = 1.0 - show.film
 
@@ -691,6 +692,8 @@ func _on_pause(on: bool, player: int) -> void:
 	if is_instance_valid(_settings):
 		_settings.close()
 	_pause.visible = on
+	if show:
+		show.visible = not on       # its big words would lie over the panel
 	_pause_title.text = "Paused" if player == Run.me else "%s paused the game" % Run.player_name(player)
 	_sound.text = "Sound: off" if Sfx.muted else "Sound: on"
 
@@ -1219,16 +1222,20 @@ func incoming() -> Vector2:
 ## Follows an announced attack, and sets the music. Once it has reached the base, the fight speaks for itself.
 func _watch_attack() -> void:
 	_hot = 0
-	var front := Vector2.INF
+	var sum := Vector2.ZERO        # the middle of everything on the move, so that one stray doesn't turn the arrow
+	var n := 0
+	var close := INF
 	for e in w.ents:
 		if e.seen and w.time - e.last_hit < 2.5:
 			_hot += 1
-		if e.team == DB.ENEMY and not e.is_building and e.moving and e.d.get("cost", 0) > 0 and (front == Vector2.INF or e.pos.distance_to(World.START) < front.distance_to(World.START)):
-			front = e.pos
+		if e.team == DB.ENEMY and not e.is_building and e.moving and e.d.get("cost", 0) > 0:
+			sum += e.pos
+			n += 1
+			close = minf(close, e.pos.distance_to(World.START))
 	Sfx.heat(1.0 if w.phase == World.Phase.PLAY and (_hot >= 4 or Entity.ok(w.boss)) else 0.0)
-	if w.time < _wave_until and front != Vector2.INF:
-		_wave_from = front
-		if front.distance_to(World.START) < 17.0:
+	if w.time < _wave_until and n > 0:
+		_wave_from = sum / n
+		if close < 17.0:
 			_wave_until = -1.0
 
 
