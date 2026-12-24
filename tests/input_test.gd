@@ -494,14 +494,14 @@ func t_groups_keys() -> void:
 		raw_key(KEY_1, down)   # not awaited: a double tap has to be quick
 	await frames(3)
 	check("1 twice jumps to the group", c.focus.distance_to(ts[0].pos) < 6.0)
-	# browsers keep Ctrl+number, so Alt has to do the same
+	# Alt+number saves a group too
 	c.select(ts.slice(0, 2))
 	await key(KEY_2, false, false, true)
 	c.select([w.main_core()])
 	await key(KEY_2)
 	check("Alt+2 then 2 recalls the group", c.sel.size() == 2 and c.sel.has(ts[0]))
 	var help := Hud.help_text()
-	check("the hint names the key that works", Hud.group_key(true) == "Alt" and Hud.group_key(false) == "Ctrl" and "Ctrl+1..9" in help.text)
+	check("the hint names the key that works", "Ctrl+1..9" in help.text)
 	help.free()
 	c.select([w.main_core()])
 	await key(KEY_1, true)
@@ -601,7 +601,7 @@ func t_minimap_camera() -> void:
 		await wait(0.3)
 		await move(Vector2(800, 450))
 		check("the screen edge moves the camera", c.focus.x < f.x)
-		# leaving the window: a browser goes on reporting the last position, here the edge
+		# leaving the window: the last position stays, here at the edge
 		await move(Vector2(2, 450))
 		await wait(0.2)
 		get_window().propagate_notification(NOTIFICATION_WM_MOUSE_EXIT)

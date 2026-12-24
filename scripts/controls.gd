@@ -27,7 +27,7 @@ var _double := false
 var _last_type := ""
 var _idle_i := 0
 var _group_tap := {}
-static var _mouse_in := true    # a browser keeps reporting the last position after the pointer has left the page
+static var _mouse_in := true    # false once the pointer has left the window
 
 
 func setup(world: World) -> void:

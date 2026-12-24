@@ -210,11 +210,10 @@ func show_menu() -> void:
 	m.custom_minimum_size = Vector2(120, 46)
 	m.pressed.connect(func(): Sfx.toggle_mute(); m.text = "Sound: off" if Sfx.muted else "Sound: on")
 	row2.add_child(m)
-	if not OS.has_feature("web"):
-		var q := UI.button("Quit", 19, UI.LINE)
-		q.custom_minimum_size = Vector2(120, 46)
-		q.pressed.connect(func(): get_tree().quit())
-		row2.add_child(q)
+	var q := UI.button("Quit", 19, UI.LINE)
+	q.custom_minimum_size = Vector2(120, 46)
+	q.pressed.connect(func(): get_tree().quit())
+	row2.add_child(q)
 	help = UI.panel(Color(0.04, 0.055, 0.09, 0.95), UI.ORANGE, 1, 14, 24)
 	help.visible = false
 	r.add_child(help)
