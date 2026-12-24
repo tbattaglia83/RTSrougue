@@ -35,6 +35,7 @@ func build(world: World) -> void:
 		w.place_building(DB.ENEMY, "heart", h)
 	_hive()
 	_chests()
+	_flush_props()
 	w.ai.start()
 
 
@@ -52,8 +53,7 @@ func _resources(at: Vector2, dir: float, ore: int, flux: int, amount: int) -> vo
 		n.setup(w, kind, p, amount * (2 if kind == "flux" else 1))
 		w.nodes.append(n)
 		w.block_disc(p, 0.95)
-		for c in w._disc(p, 3.0):
-			w.blocked_build[c] = true
+		w.block_building_near(n)
 
 
 func _far_from_important(p: Vector2, r: float) -> bool:
@@ -113,13 +113,13 @@ func _hive() -> void:
 		return
 	for i in data.pits:
 		var h: Vector2 = hearts[i % hearts.size()]
-		var p := w.find_spot("spawner", h + Vector2.from_angle((World.START - h).angle() + randf_range(-1.5, 1.5)) * randf_range(7, 9), 14, DB.ENEMY)
+		var p := w.find_spot("spawner", h + Vector2.from_angle((World.START - h).angle() + randf_range(-1.5, 1.5)) * randf_range(7, 9), 14, DB.ENEMY, true)
 		if p != Vector2.INF:
 			w.place_building(DB.ENEMY, "spawner", p)
 	for i in data.spines:
 		var h: Vector2 = hearts[i % hearts.size()]
 		var a := (World.START - h).angle() + randf_range(-1.1, 1.1)
-		var p := w.find_spot("spine", h + Vector2.from_angle(a) * randf_range(10, 13), 12, DB.ENEMY)
+		var p := w.find_spot("spine", h + Vector2.from_angle(a) * randf_range(10, 13), 12, DB.ENEMY, true)
 		if p != Vector2.INF:
 			w.place_building(DB.ENEMY, "spine", p)
 	for h in w.ai.buildings("heart"):
@@ -161,89 +161,101 @@ func _chests() -> void:
 
 
 # -------------------------------------------------------------------- scenery
+# Everything here is only for show. It has its own random numbers, so that maps are the
+# same with and without a screen, and it is drawn with a few MultiMeshes.
+const CHUNK := 44.0          # MultiMeshes are split into squares, so that far ones are culled
+
+var _rng := RandomNumberGenerator.new()
+var _props := {}             # [model, chunk] -> transforms
+
+
 func _scenery_base() -> void:
 	if not w.fx.enabled:
 		return
-	var data := w.stage
-	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-52, 38, 0)
-	sun.light_color = data.sun
-	sun.light_energy = 0.95
-	sun.shadow_enabled = true
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	sun.directional_shadow_max_distance = 95.0
-	sun.shadow_bias = 0.06
-	w.add_child(sun)
-	var env := Environment.new()
-	env.background_mode = Environment.BG_COLOR
-	env.background_color = data.sky.darkened(0.6)
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = data.sky.lerp(Color.WHITE, 0.45)
-	env.ambient_light_energy = 0.45
-	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.tonemap_white = 1.4
-	env.glow_enabled = true
-	env.glow_intensity = 0.5
-	env.glow_bloom = 0.04
-	env.glow_hdr_threshold = 0.95
-	env.adjustment_enabled = true
-	env.adjustment_saturation = 1.12
-	env.adjustment_contrast = 1.05
-	var we := WorldEnvironment.new()
-	we.environment = env
-	w.add_child(we)
-
+	_rng.seed = hash(w.stage.name)
+	Models.light(w, w.stage)
 	var g := MeshInstance3D.new()
 	var pm := PlaneMesh.new()
 	pm.size = Vector2(230, 230)
 	g.mesh = pm
 	g.position = Vector3(64, 0, 64)
-	var mat := ShaderMaterial.new()
-	mat.shader = preload("res://shaders/ground.gdshader")
-	var noise := FastNoiseLite.new()
-	noise.seed = randi()
-	noise.frequency = 0.02
-	noise.fractal_octaves = 4
-	var img := noise.get_seamless_image(256, 256)
-	img.generate_mipmaps()
-	mat.set_shader_parameter("noise_tex", ImageTexture.create_from_image(img))
-	for i in 3:
-		mat.set_shader_parameter(["col_a", "col_b", "col_c"][i], data.ground[i])
-	g.material_override = mat
-	w.ground_mat = mat
+	g.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	w.ground_mat = Models.ground_material(w.stage)
+	g.material_override = w.ground_mat
 	w.add_child(g)
-
-	# border wall
-	for i in 60:
-		var k := i / 60.0 * 4.0
+	# border wall, on the four blocked cells along each edge
+	for i in 100:
+		var k := i / 100.0 * 4.0
 		var side := int(k)
 		var t := (k - side) * 128.0
 		var p: Vector2 = [Vector2(t, 0), Vector2(128, t), Vector2(128 - t, 128), Vector2(0, 128 - t)][side]
-		_prop(["rock_a", "rock_b", "spire", "rock_a"].pick_random(), p + Vector2(randf_range(-1.5, 1.5), randf_range(-1.5, 1.5)), randf_range(1.9, 3.0), data.rock)
-	for i in 150:
-		var p := Vector2(randf_range(5, 123), randf_range(5, 123))
-		if p.distance_to(World.START) > 12:
-			_prop("plant", p, randf_range(0.6, 1.3), data.plant)
+		_prop(_pick(w.stage.rocks), p + Vector2(_rng.randf_range(-1, 1), _rng.randf_range(-1, 1)), _rng.randf_range(2.2, 3.4))
 
 
-func _prop(model: String, p: Vector2, scale: float, tint: Color) -> void:
+func _pick(list: Array) -> String:
+	return list[_rng.randi() % list.size()]
+
+
+func _prop(model: String, p: Vector2, scale: float, tall := 1.0, sink := 0.1) -> void:
 	if not w.fx.enabled:
 		return
-	var m := Models.make(model)
-	m.position = Vector3(p.x, -0.1, p.y)
-	m.rotation.y = randf() * TAU
-	m.scale = Vector3(scale, scale * randf_range(0.85, 1.25), scale)
-	Models.set_param(Models.meshes(m), &"tint", tint)
-	if model == "plant":
-		for x in Models.meshes(m):
-			x.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	w.add_child(m)
+	var b := Basis(Vector3.UP, _rng.randf() * TAU).scaled(Vector3(scale, scale * tall * _rng.randf_range(0.85, 1.15), scale))
+	_props.get_or_add([model, Vector2i(p / CHUNK)], []).append(Transform3D(b, Vector3(p.x, -sink, p.y)))
 
 
+## A pile of rocks that covers the blocked circle: the rubble under it marks the edge.
 func _rock_cluster(p: Vector2, r: float) -> void:
-	var main: String = ["rock_a", "rock_b", "spire", "arch", "rock_a"].pick_random()
-	_prop(main, p, r * (0.62 if main != "arch" else 0.55), w.stage.rock)
-	var n := int(r * 1.8)
+	if not w.fx.enabled:
+		return
+	_prop("rubble", p, r + 0.1, 1.0 / r, 0.0)
+	var list: Array = w.stage.rocks
+	_prop(list[0] if _rng.randf() < 0.7 else _pick(list), p + Vector2.from_angle(_rng.randf() * TAU) * r * 0.12, r * 0.62)
+	var n := int(r * 1.6) + 1
+	var a := _rng.randf() * TAU
 	for i in n:
-		var q := p + Vector2.from_angle(TAU * i / n + randf() * 0.4) * r * randf_range(0.6, 0.8)
-		_prop(["rock_a", "rock_b", "rock_a", "spire"].pick_random(), q, r * randf_range(0.2, 0.36), w.stage.rock)
+		var k := _rng.randf_range(0.22, 0.34)
+		_prop(list[1 + _rng.randi() % (list.size() - 1)], p + Vector2.from_angle(a + TAU * i / n + _rng.randf_range(-0.2, 0.2)) * r * (0.92 - k), r * k)
+
+
+## Small plants and stones, in loose groups of one or two kinds.
+func _scatter() -> void:
+	for i in 60:
+		var at := Vector2(_rng.randf_range(6, 122), _rng.randf_range(6, 122))
+		var kind := _pick(w.stage.props)
+		for j in _rng.randi_range(2, 5):
+			var p := at + Vector2.from_angle(_rng.randf() * TAU) * _rng.randf_range(0.6, 3.2)
+			var spots_near := w.chests.any(func(c): return c.pos.distance_to(p) < 2.2) or w.nodes.any(func(n): return n.pos.distance_to(p) < 1.8)
+			if p.distance_to(World.START) < 9.0 or w.solid(p) or spots_near:
+				continue
+			_prop(kind if _rng.randf() < 0.75 else _pick(w.stage.props), p, _rng.randf_range(0.7, 1.35), 1.0, 0.03)
+
+
+## Turns everything collected by _prop into MultiMeshes. Call once, at the end.
+func _flush_props() -> void:
+	if not w.fx.enabled:
+		return
+	_scatter()
+	var mats := []
+	for tint in [w.stage.rock, Color.WHITE]:
+		var mat := ShaderMaterial.new()
+		mat.shader = preload("res://shaders/scenery.gdshader")
+		mat.set_shader_parameter(&"tint", tint)
+		mats.append(mat)
+	for key in _props:
+		var list: Array = _props[key]
+		var small: bool = key[0] in w.stage.props
+		var node := Models.scene(key[0]).instantiate()
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = Models.meshes(node)[0].mesh
+		node.free()
+		mm.instance_count = list.size()
+		for i in list.size():
+			mm.set_instance_transform(i, list[i])
+		var m := MultiMeshInstance3D.new()
+		m.multimesh = mm
+		m.material_override = mats[1 if small else 0]
+		if small or key[0] == "rubble":
+			m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		w.add_child(m)
+	_props.clear()

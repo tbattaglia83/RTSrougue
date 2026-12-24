@@ -36,6 +36,8 @@ var recoil := 0.0
 var bank := 0.0
 var position_lift := 0.0     # height while boarding or landing
 var parts := {}
+var siege_k := 0.0           # 0..1, how far the struts are out
+var _puff_t := 0.0
 
 
 func setup(world: World, team_: int, type_: String, at: Vector2) -> void:
@@ -64,8 +66,6 @@ func give(o: Dictionary, queue := false) -> void:
 	if queue and not orders.is_empty():
 		orders.append(o)
 		return
-	if sieged and o.k == "move" and Run.n("gyro_treads") == 0:
-		toggle_siege()
 	orders = [o]
 	_begin()
 
@@ -83,6 +83,8 @@ func _begin() -> void:
 	mine_t = 0.0
 	if orders.is_empty():
 		home = pos
+	elif sieged and orders[0].k in ["move", "buy"] and Run.n("gyro_treads") == 0:
+		toggle_siege()
 
 
 func order_kind() -> String:
@@ -164,9 +166,9 @@ func engage(t: Entity, dt: float) -> void:
 		if cd <= 0:
 			if d.has("heal"):
 				w.heal(self, t)
-				cd = st.rate
+				cd = maxf(cd, -dt) + st.rate
 			elif can_hit(t):
-				cd = st.rate / (1.6 if drive_t > 0 else 1.0)
+				cd = maxf(cd, -dt) + st.rate / (1.6 if drive_t > 0 else 1.0)
 				recoil = 1.0
 				w.attack(self, t)
 	else:
@@ -175,6 +177,9 @@ func engage(t: Entity, dt: float) -> void:
 
 func _tick_idle(dt: float) -> void:
 	if is_worker():
+		return
+	if type == "courier":
+		w.courier_home(self)
 		return
 	if team == DB.ENEMY and pos.distance_to(home) > 24.0:
 		give({k = "move", p = home})
@@ -252,8 +257,7 @@ func _tick_build(dt: float) -> void:
 	var needs_work: bool = b.progress < 1.0 or b.hp < b.max_hp
 	if not needs_work:
 		done()
-		if orders.is_empty() and is_instance_valid(gather_node):
-			give({k = "gather", n = gather_node, kind = gather_node.kind, at = gather_node.pos})
+		_back_to_work()
 		return
 	if dist_to(b) > 0.8:
 		step_to(b.pos, b.radius + radius + 0.5, dt)
@@ -273,6 +277,11 @@ func _tick_build(dt: float) -> void:
 		b.hp = minf(b.max_hp, b.hp + 14.0 * dt)
 
 
+func _back_to_work() -> void:
+	if orders.is_empty() and is_worker() and is_instance_valid(gather_node):
+		give({k = "gather", n = gather_node, kind = gather_node.kind, at = gather_node.pos})
+
+
 func _tick_buy(dt: float) -> void:
 	var c: Variant = orders[0].c
 	if not is_instance_valid(c) or c.opened:
@@ -284,6 +293,7 @@ func _tick_buy(dt: float) -> void:
 	face(c.pos)
 	w.buy_chest(c, self)
 	done()
+	_back_to_work()
 
 
 # ------------------------------------------------------------------ abilities
@@ -402,7 +412,7 @@ func _separate() -> void:
 	if sieged or order_kind() == "gather":
 		return
 	var push := Vector2.ZERO
-	for e in w.near(pos, radius + 1.1):
+	for e in w.near(pos, radius + 1.1, true):
 		if e == self or e.is_building or e.air != air or e.order_kind() == "gather":
 			continue
 		var v: Vector2 = pos - e.pos
@@ -451,10 +461,16 @@ func update_visual(delta: float) -> void:
 	if parts.has("RotorL"):
 		parts.RotorL.rotation.y += delta * 30.0
 		parts.RotorR.rotation.y -= delta * 30.0
+		model.rotation.z = lerpf(model.rotation.z, clampf(angle_difference(model.rotation.y, facing) * 0.8, -0.45, 0.45), minf(1.0, delta * 6.0))
 	if parts.has("WingL"):
 		var f := sin(w.time * 34.0) * 0.5
 		parts.WingL.rotation.z = -f
 		parts.WingR.rotation.z = f
+	if parts.has("Struts"):
+		_show_siege(delta)
+	if parts.has("Spin"):
+		parts.Spin.rotation.y += delta * 3.0
+	_trail(delta)
 	if d.proj == "melee" and not is_worker():
 		model.position = Vector3(-sin(model.rotation.y), 0, -cos(model.rotation.y)) * recoil * 0.4
 
@@ -462,3 +478,37 @@ func update_visual(delta: float) -> void:
 func _swing(part: String, a: float) -> void:
 	if parts.has(part):
 		parts[part].rotation.x = lerpf(parts[part].rotation.x, a, 0.4)
+
+
+## The feet swing out and down, then push the hull up and the gun rises.
+func _show_siege(delta: float) -> void:
+	var was := siege_k
+	siege_k = move_toward(siege_k, 1.0 if sieged else 0.0, delta * 2.2)
+	if was < 0.7 and siege_k >= 0.7:
+		w.fx.dust(pos, 1.6)
+	var out := smoothstep(0.0, 0.7, siege_k)
+	var up := smoothstep(0.6, 1.0, siege_k)
+	parts.Struts.visible = siege_k > 0.01
+	parts.Struts.scale = Vector3(lerpf(0.45, 1.0, out), 1.0, lerpf(0.6, 1.0, out))
+	parts.Struts.position.y = (1.0 - out) * 0.45
+	parts.Body.position.y = up * 0.22
+	parts.Turret.position.y = 0.85 + up * 0.22
+	parts.Turret.rotation.x = up * 0.3
+
+
+## Engine flames while landing or leaving, gold dust behind couriers, the boss's footsteps.
+func _trail(delta: float) -> void:
+	_puff_t -= delta
+	if _puff_t > 0:
+		return
+	if position_lift > 0.3:
+		_puff_t = 0.09
+		w.fx.thrust(position, radius * 0.9)
+	elif type == "courier":
+		_puff_t = 0.12
+		w.fx.puff(false, position + Vector3(randf_range(-0.5, 0.5), 1.0, randf_range(-0.5, 0.5)), Vector3(0, 1.5, 0), 0.22, 0.04, 0.9, Color("ffc83c"))
+	elif type == "boss":
+		_puff_t = 0.45
+		w.fx.puff(false, position + Vector3(randf_range(-2, 2), 4.0, randf_range(-2, 2)), Vector3(0, 9, 0), 0.4, 0.1, 1.6, Color("ff6a3c"))
+		if moving:
+			w.fx.dust(pos + Vector2.from_angle(randf() * TAU) * 4.2, 1.5, Color("9a7a78"), 3)

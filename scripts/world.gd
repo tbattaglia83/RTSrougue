@@ -38,6 +38,7 @@ var _hash := {}
 var _bursts: Array = []
 var _path_budget := 0
 var _strike_t := 0.0
+var _scale_t := 10.0
 var _vis_t := 0.0
 var _vision := PackedByteArray()       # 1 where the player sees now
 var _fog := PackedByteArray()          # smoothed brightness, 0..255
@@ -189,16 +190,27 @@ func can_place(type: String, at: Vector2, team := DB.PLAYER) -> bool:
 	return true
 
 
-func find_spot(type: String, around: Vector2, max_r := 24.0, team := DB.PLAYER) -> Vector2:
+## `roomy` keeps one free cell all around, so that nothing gets walled in.
+func find_spot(type: String, around: Vector2, max_r := 24.0, team := DB.PLAYER, roomy := false) -> Vector2:
 	var r := 0.0
 	while r <= max_r:
 		var steps := maxi(1, int(r * 4))
 		for i in steps:
 			var p := snap(type, around + Vector2.from_angle(TAU * i / steps) * r)
-			if can_place(type, p, team):
+			if can_place(type, p, team) and (not roomy or _has_room(type, p)):
 				return p
 		r += 1.0
 	return Vector2.INF
+
+
+func _has_room(type: String, at: Vector2) -> bool:
+	var s: int = DB.BUILDINGS[type].size
+	var c := Vector2i((at - Vector2.ONE * s * 0.5).round())
+	for i in range(-1, s + 1):
+		for p in [Vector2i(i, -1), Vector2i(i, s), Vector2i(-1, i), Vector2i(s, i)]:
+			if not grid.is_in_boundsv(c + p) or grid.is_point_solid(c + p):
+				return false
+	return true
 
 
 ## Player places a building. Workers then have to construct it.
@@ -221,7 +233,9 @@ func building_finished(b: Building) -> void:
 
 
 func cancel_building(b: Building) -> void:
-	Run.pay(b.d, -0.75 * (1.0 if b.progress < 1.0 else 0.0))
+	if b.dead or b.progress >= 1.0:
+		return
+	Run.pay(b.d, -0.75)
 	kill(b, null)
 
 
@@ -237,11 +251,16 @@ func has_ready(type: String) -> bool:
 	return false
 
 
+## The oldest finished Core, or one still being built if that is all there is.
 func main_core() -> Building:
+	var half_built: Building = null
 	for e in ents:
 		if e.team == DB.PLAYER and e.type == "core" and not e.dead:
-			return e
-	return null
+			if e.progress >= 1.0:
+				return e
+			if half_built == null:
+				half_built = e
+	return half_built
 
 
 func supply_used() -> int:
@@ -277,11 +296,10 @@ func _hkey(p: Vector2) -> int:
 
 
 ## Entities whose edge is within r of p.
-func near(p: Vector2, r: float) -> Array:
+func near(p: Vector2, r: float, small_only := false) -> Array:
 	var out := []
-	var reach := r + 3.2    # biggest radius
-	if r < 2.5:
-		reach = r + 1.1     # crowding checks only care about small units
+	# biggest radius; crowding checks only care about small units
+	var reach := r + (1.1 if small_only else 3.2)
 	for cx in range(maxi(0, int((p.x - reach) * 0.25)), mini(31, int((p.x + reach) * 0.25)) + 1):
 		for cy in range(maxi(0, int((p.y - reach) * 0.25)), mini(31, int((p.y + reach) * 0.25)) + 1):
 			var cell: Variant = _hash.get(cx * 64 + cy)
@@ -360,7 +378,15 @@ func remove_node3(n: ResourceNode) -> void:
 	nodes.erase(n)
 	for c in _disc(n.pos, 0.95):
 		grid.set_point_solid(c, false)
+	blocked_build.clear()
+	for other in nodes:
+		block_building_near(other)
 	n.queue_free()
+
+
+func block_building_near(n: ResourceNode) -> void:
+	for c in _disc(n.pos, 3.0):
+		blocked_build[c] = true
 
 
 # ---------------------------------------------------------------- pathfinding
@@ -461,7 +487,7 @@ func attack(a: Entity, t: Entity) -> void:
 			_shoot(a, t, dmg)
 			if a.team == DB.PLAYER and a.type in ["trooper", "turret"]:
 				for i in Run.n("twin_barrels"):
-					var others := foes_in(a.pos, a.st.range + a.radius, a.team).filter(func(e): return a.can_hit(e))
+					var others := foes_in(a.pos, a.st.range + a.radius, a.team).filter(func(e): return e != t and a.can_hit(e))
 					if not others.is_empty():
 						_shoot(a, others.pick_random(), dmg)
 			Sfx.at("shot" if a.type != "turret" else "turret", a.pos)
@@ -492,11 +518,10 @@ func _shoot(a: Entity, t: Entity, dmg: float) -> void:
 	hit(t, dmg, a)
 	if a.team == DB.PLAYER and a.type == "trooper" and randf() < 0.15 * Run.n("arc_coil"):
 		var last := t
-		for e in foes_in(t.pos, 5.0, a.team).slice(0, 4):
-			if e != t:
-				fx.tracer(last.center(), e.center(), Color("8fd8ff"), 0.14)
-				last = e
-				hit(e, dmg * 0.8, a)
+		for e in foes_in(t.pos, 5.0, a.team).filter(func(x): return x != t).slice(0, 3):
+			fx.tracer(last.center(), e.center(), Color("8fd8ff"), 0.14)
+			last = e
+			hit(e, dmg * 0.8, a)
 
 
 func _launch(a: Entity, t: Entity, dmg: float, splash: float, spd: float, arc: float, col: Color, size: float, tag := "", delay := 0.0) -> void:
@@ -572,6 +597,7 @@ func hit(t: Entity, dmg: float, src: Variant) -> void:
 		var s := minf(t.shield, dmg)
 		t.shield -= s
 		dmg -= s
+	var dealt := minf(dmg, t.hp)
 	t.hp -= dmg
 	t.last_hit = time
 	t.hit_flash()
@@ -579,7 +605,7 @@ func hit(t: Entity, dmg: float, src: Variant) -> void:
 		fx.text(t.center(), str(roundi(dmg)), Color("ffd23c"))
 	if src != null and not src.dead:
 		if src.st.leech > 0 and not src.is_building:
-			src.hp = minf(src.max_hp, src.hp + dmg * src.st.leech)
+			src.hp = minf(src.max_hp, src.hp + dealt * src.st.leech)
 		if not t.is_building:
 			t.alert(src)
 		if t.team == DB.ENEMY:
@@ -602,8 +628,7 @@ func heal(src: Unit, t: Entity) -> void:
 func kill(e: Entity, _src: Variant) -> void:
 	if e.dead:
 		return
-	e.dead = true
-	ents.erase(e)
+	_forget(e)
 	var big := 3.2 if e.is_building else e.radius * 2.0
 	if e.seen:
 		fx.burst(e.center(), Color("ff9a4a") if e.team == DB.PLAYER or e.is_building else Color("d64a9a"), big, 14 if big > 1.5 else 7)
@@ -615,14 +640,28 @@ func kill(e: Entity, _src: Variant) -> void:
 		_enemy_died(e)
 	else:
 		_friend_died(e)
-	e.set_process(false)
 	e.queue_free()
+
+
+## Takes an entity out of the simulation. Nothing may find it once it is freed.
+func _forget(e: Entity) -> void:
+	e.dead = true
+	ents.erase(e)
+	if _hash.has(e.hkey):
+		_hash[e.hkey].erase(e)
+
+
+## A Courier is back at the hive: it hands in what it didn't spend and leaves the map.
+func courier_home(u: Unit) -> void:
+	ai.money += u.carried_credits
+	_forget(u)
+	u.queue_free()
 
 
 func _enemy_died(e: Entity) -> void:
 	if phase == Phase.PLAY:
 		Run.kills += 1
-		if Run.n("lucky_coin") > 0 and not e.is_building:
+		if Run.n("lucky_coin") > 0:
 			Run.credits += Run.n("lucky_coin")
 	if e is Unit and e.carried_credits > 0:
 		Run.credits += e.carried_credits
@@ -657,11 +696,13 @@ func _friend_died(e: Entity) -> void:
 		Sfx.play("lose")
 		run_over.emit(false)
 		return
-	if e is Unit and e.type != "worker" and Run.n("second_wind") > 0 and randf() < 1.0 - pow(0.8, Run.n("second_wind")):
+	if e is Unit and Run.n("second_wind") > 0 and randf() < 1.0 - pow(0.8, Run.n("second_wind")):
 		var c := main_core()
 		if c:
 			var u := spawn_unit(DB.PLAYER, e.type, nearest_free(c.pos + Vector2(4, 4)))
 			u.hp = u.max_hp * 0.5
+			if u.is_worker():
+				_send_mining(u)
 			fx.ring_burst(u.pos, 2.0, Color("7dffa0"))
 			message.emit("Second Wind: %s is back" % u.d.name, Color("7dffa0"))
 
@@ -734,13 +775,13 @@ func _land() -> void:
 		for i in 6:
 			spawn_unit(DB.PLAYER, "worker", START + Vector2(-2.5 + i, 3.6))
 	else:
-		# biggest first, so that anything that no longer fits is small and easy to move
+		# The main Core first, then the biggest, so that anything that no longer fits is
+		# small and easy to move
 		var list := Run.saved_buildings.duplicate()
-		list.sort_custom(func(a, b): return DB.BUILDINGS[a.type].size > DB.BUILDINGS[b.type].size)
+		var order := func(s): return 1000.0 if s.type == "core" and s.off == Vector2.ZERO else DB.BUILDINGS[s.type].size * 100.0 - minf(s.off.length(), 99.0)
+		list.sort_custom(func(a, b): return order.call(a) > order.call(b))
 		for s in list:
-			var at := snap(s.type, START + s.off)
-			if not can_place(s.type, at):
-				at = find_spot(s.type, at, 40.0)
+			var at := _landing_spot(s.type, START + s.off)
 			if at == Vector2.INF:
 				continue
 			var b := place_building(DB.PLAYER, s.type, at, s.progress)
@@ -760,6 +801,25 @@ func _land() -> void:
 	Sfx.play("engines")
 
 
+## Where a carried building comes down: its old place if that is free, on the map and
+## away from the hive, otherwise the nearest place towards home.
+func _landing_spot(type: String, want: Vector2) -> Vector2:
+	want = want.clamp(Vector2(8, 8), Vector2(SIZE - 8, SIZE - 8))
+	var hive := ents.filter(func(e): return e.team == DB.ENEMY)
+	while want.distance_to(START) > 2.0 and hive.any(func(e): return e.pos.distance_to(want) < 17.0):
+		want = want.move_toward(START, 2.0)
+	var at := snap(type, want)
+	if not can_place(type, at):
+		at = find_spot(type, at, 30.0)
+	return at if at != Vector2.INF else find_spot(type, START, 60.0)
+
+
+func _send_mining(u: Unit) -> void:
+	var nn := nearest_node(u.pos, "ore", 22.0)
+	if nn:
+		u.give({k = "gather", n = nn, kind = "ore", at = nn.pos})
+
+
 func _landed() -> void:
 	phase = Phase.PLAY
 	for e in ents:
@@ -768,9 +828,7 @@ func _landed() -> void:
 				fx.ring_burst(e.pos, e.size * 1.5, Color("ffd9b0"), 0.7)
 				fx.burst(Vector3(e.pos.x, 0.3, e.pos.y), Color("c9a888"), 2.0, 14)
 			elif e.is_worker():
-				var nn := nearest_node(e.pos, "ore", 22.0)
-				if nn:
-					e.give({k = "gather", n = nn, kind = "ore", at = nn.pos})
+				_send_mining(e)
 	Sfx.play("thud")
 	message.emit("Stage %d: %s" % [Run.stage, stage.name], Color("ffc04d"))
 	if Run.is_boss_stage():
@@ -819,9 +877,6 @@ func _animate_flight(dt: float) -> void:
 		else:
 			e.position_lift = h
 			e.prev = e.pos
-		if h > 0.2 and h < 20.0 and randf() < dt * 14.0:
-			fx.burst(Vector3(e.pos.x, h, e.pos.y), Color("ffb060"), 0.9 * e.radius, 0)
-			fx.ring_burst(e.pos, e.radius * 2.4, Color(0.9, 0.8, 0.7, 0.5), 0.6)
 
 
 # ------------------------------------------------------------------- main loop
@@ -851,6 +906,7 @@ func _physics_process(dt: float) -> void:
 	_hash.clear()
 	for e in ents:
 		var k := _hkey(e.pos)
+		e.hkey = k
 		if _hash.has(k):
 			_hash[k].append(e)
 		else:
@@ -859,6 +915,10 @@ func _physics_process(dt: float) -> void:
 		Run.tick(dt)
 		ai.tick(dt)
 		_tick_orbital(dt)
+		_scale_t -= dt
+		if _scale_t <= 0:
+			_scale_t = 10.0
+			recalc_stats()   # the hive toughens with time
 	for e in ents.duplicate():
 		if not e.dead:
 			e.tick(dt)
@@ -880,7 +940,9 @@ func _tick_orbital(dt: float) -> void:
 	_strike_t -= dt * Run.n("orbital")
 	if _strike_t > 0:
 		return
-	var foes := ents.filter(func(e): return e.team == DB.ENEMY and e.seen and e.type != "gatherer")
+	var foes := ents.filter(func(e): return e.team == DB.ENEMY and (sees(e.pos) or e.type == "boss"))
+	if foes.any(func(e): return e.type != "gatherer"):
+		foes = foes.filter(func(e): return e.type != "gatherer")
 	if foes.is_empty():
 		return
 	_strike_t = 9.0

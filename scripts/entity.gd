@@ -24,6 +24,7 @@ var dead := false
 var seen := true         # visible to the player right now
 var selected := false
 var last_hit := -99.0
+var hkey := 0             # cell in the world's position hash
 var model: Node3D
 var mesh_list: Array = []
 var flash := 0.0
@@ -55,8 +56,19 @@ func center() -> Vector3:
 	return Vector3(pos.x, (AIR_HEIGHT if air else 0.0) + height * 0.55, pos.y)
 
 
+## Distance between edges. Buildings are squares, so their corners count too.
 func dist_to(e: Entity) -> float:
-	return maxf(0.0, pos.distance_to(e.pos) - radius - e.radius)
+	var v := (pos - e.pos).abs()
+	var r := 0.0
+	if is_building:
+		v -= Vector2(radius, radius)
+	else:
+		r += radius
+	if e.is_building:
+		v -= Vector2(e.radius, e.radius)
+	else:
+		r += e.radius
+	return maxf(0.0, v.max(Vector2.ZERO).length() - r)
 
 
 func can_hit(e: Entity) -> bool:

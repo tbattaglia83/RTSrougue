@@ -41,11 +41,15 @@ func work(dt: float) -> void:
 func train(unit: String) -> String:
 	## Queues a unit. Returns an error message, or "" when it worked.
 	var u: Dictionary = DB.UNITS[unit]
+	if not ready_to_use():
+		return "Still under construction"
 	if queue.size() >= 5:
 		return "Queue is full"
 	if not Run.can_afford(u):
 		return "Not enough ore" if Run.ore < u.ore else "Not enough flux"
-	if w.supply_used() + u.supply > w.supply_cap():
+	# the first few Rigs ignore supply, so a ruined base can always recover
+	var rescue: bool = u.get("worker", false) and w.mine("worker").size() + queue.size() < 4
+	if w.supply_used() + u.supply > w.supply_cap() and not rescue:
 		return "Not enough supply: build a Habitat"
 	Run.pay(u)
 	queue.append(unit)
@@ -83,7 +87,7 @@ func tick(dt: float) -> void:
 			if target == null:
 				target = w.find_target(self, st.range)
 		if target != null and cd <= 0:
-			cd = st.rate
+			cd = maxf(cd, -dt) + st.rate
 			w.attack(self, target)
 
 
@@ -92,6 +96,10 @@ func _finish_unit(unit: String) -> void:
 	var u := w.spawn_unit(team, unit, exit if DB.UNITS[unit].get("air", false) else w.nearest_free(exit))
 	if u.is_worker() and is_instance_valid(rally_node) and rally_node.amount > 0:
 		u.give({k = "gather", n = rally_node, kind = rally_node.kind, at = rally_node.pos})
+	elif u.is_worker() and typeof(rally_node) == TYPE_OBJECT and w.nearest_node(rally, "ore", 16.0):
+		# the rally node has run dry
+		var next := w.nearest_node(rally, "ore", 19.0)
+		u.give({k = "gather", n = next, kind = "ore", at = next.pos})
 	elif rally != Vector2.INF:
 		u.give({k = "move", p = rally + Vector2(randf_range(-1.5, 1.5), randf_range(-1.5, 1.5))})
 	elif u.is_worker():
@@ -101,6 +109,10 @@ func _finish_unit(unit: String) -> void:
 	Sfx.at("ready", pos)
 
 
+var _puff_t := 0.0
+var _flying := false
+
+
 func update_visual(delta: float) -> void:
 	super(delta)
 	visible = seen
@@ -108,6 +120,14 @@ func update_visual(delta: float) -> void:
 		return
 	position = Vector3(pos.x, lift, pos.y)
 	model.position.y = -(1.0 - progress) * height * 0.95
+	_puff_t -= delta
+	if lift > 0.15 and _puff_t <= 0:
+		_puff_t = 0.05
+		for i in 1 if size < 4 else 2:
+			w.fx.thrust(position + Vector3(randf_range(-0.6, 0.6) * radius, 0, randf_range(-0.6, 0.6) * radius), 0.55 + size * 0.14)
+	if _flying and lift <= 0.15:
+		w.fx.dust(pos, radius * 1.5, Color("c9ac90"), 6 + size * 2)
+	_flying = lift > 0.15
 	if parts.has("Spin") and progress >= 1.0:
 		parts.Spin.rotation.y += delta * (2.5 if not queue.is_empty() else 0.6)
 	if parts.has("Pulse"):
