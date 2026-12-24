@@ -402,7 +402,13 @@ func _extra_building(have: Dictionary, t: float) -> String:
 func _research(b: Building) -> void:
 	if Run.ore < 300 or Run.flux < 120 or not b.queue.is_empty():
 		return
-	for line in ["trooper_arms", "infantry_armour", "crawler_arms", "vehicle_armour", "gunship_arms", "defence_arms"]:
+	# what the army is made of comes first
+	var s := _shares()
+	var worth := {trooper_arms = s.trooper, infantry_armour = s.trooper * 0.8, crawler_arms = s.crawler, gunship_arms = s.gunship,
+			vehicle_armour = (s.crawler + s.gunship) * 0.7, defence_arms = 0.15}
+	var lines := worth.keys()
+	lines.sort_custom(func(a, b): return worth[a] / (1 + Run.level(a)) > worth[b] / (1 + Run.level(b)))
+	for line in lines:
 		var id := w.next_research(line)
 		if id != "" and DB.info(id).level <= Run.stage and Run.can_afford(DB.info(id)):
 			b.train(id)

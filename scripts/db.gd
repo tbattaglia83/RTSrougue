@@ -29,7 +29,7 @@ const UNITS := {
 		speed = 3.6, radius = 0.5, sight = 7, supply = 0, proj = "melee", worker = true, cost = 0},
 	"courier": {name = "Courier", desc = "On its way to buy a chest for the hive. Kill it to take its credits.", hp = 170, armor = 1, dmg = 0, range = 0.8, rate = 1.0,
 		speed = 3.3, radius = 0.7, sight = 8, supply = 0, proj = "", cost = 0},
-	"boss": {name = "The Worldhive", desc = "The hive that walks. Kill it to end the run.", hp = 215000, armor = 1, dmg = 34, range = 5.0, rate = 3.2,
+	"boss": {name = "The Worldhive", desc = "The hive that walks. Kill it to end the run.", hp = 240000, armor = 1, dmg = 34, range = 5.0, rate = 3.2,
 		speed = 1.25, radius = 3.2, sight = 15, supply = 0, proj = "", hits_air = true, cost = 0},
 	"pod": {name = "Brood Pod", desc = "Shields the Worldhive while it grows. Kill it before it hatches.", hp = 420, armor = 1, dmg = 1, range = 0.0, rate = 9.0,
 		speed = 0.0, radius = 1.0, sight = 4, supply = 0, proj = "", cost = 0, scale = 0.6},
@@ -70,14 +70,14 @@ const BUILDINGS := {
 ## What the Workshop researches, three levels each. A level is an entry like "trooper_arms_2" in
 ## RESEARCH and goes through a building's queue the way a unit does. Order = order on the card.
 const RESEARCH_LINES := {
-	"trooper_arms": {name = "Trooper Weapons", desc = "Troopers deal +15% damage.", ore = 100, flux = 50},
-	"infantry_armour": {name = "Infantry Armour", desc = "Troopers and Menders gain +1 armour and +8% health.", ore = 100, flux = 50},
-	"crawler_arms": {name = "Crawler Weapons", desc = "Crawlers deal +15% damage.", ore = 125, flux = 75},
-	"gunship_arms": {name = "Gunship Weapons", desc = "Gunships deal +15% damage, rockets too.", ore = 125, flux = 75},
-	"vehicle_armour": {name = "Vehicle Armour", desc = "Crawlers and Gunships gain +1 armour and +8% health.", ore = 125, flux = 75},
-	"defence_arms": {name = "Defence Weapons", desc = "Sentries and Mortars deal +15% damage and reach 0.5 further.", ore = 100, flux = 25},
+	"trooper_arms": {name = "Trooper Weapons", desc = "Troopers deal +15% damage.", ore = 125, flux = 50},
+	"infantry_armour": {name = "Infantry Armour", desc = "Troopers and Menders gain +1 armour and +8% health.", ore = 125, flux = 50},
+	"crawler_arms": {name = "Crawler Weapons", desc = "Crawlers deal +15% damage.", ore = 150, flux = 75},
+	"gunship_arms": {name = "Gunship Weapons", desc = "Gunships deal +15% damage, rockets too.", ore = 150, flux = 75},
+	"vehicle_armour": {name = "Vehicle Armour", desc = "Crawlers and Gunships gain +1 armour and +8% health.", ore = 150, flux = 75},
+	"defence_arms": {name = "Defence Weapons", desc = "Sentries and Mortars deal +15% damage and reach 0.5 further.", ore = 125, flux = 50},
 }
-const RESEARCH_TIME := [35.0, 50.0, 65.0]
+const RESEARCH_TIME := [45.0, 75.0, 110.0]
 static var RESEARCH := _research()
 
 
