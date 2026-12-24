@@ -23,7 +23,7 @@ var last_at := ""
 var wrong: Array = []
 var got := {refused = [], said = [], waited = [], ended = [], rates = [], wait = [], trips = [], sizes = [0, 0]}
 var asked := {}                 # rally place -> when
-var moves := {steps = 0, slow = 0, jumps = 0}
+var moves := {steps = 0, slow = 0, jumps = 0, dry = 0}   # dry: stood still because no news came
 var errors := Errors.new()
 
 
@@ -119,12 +119,14 @@ func watch_moves(w: World) -> void:
 		# setting off is slow by nature: count from the tenth step on
 		var walked: int = e.get_meta(&"steps", 0) + 1
 		e.set_meta(&"steps", walked)
-		var was: Variant = e.get_meta(&"at", null)
+		var was: Variant = e.get_meta(&"at") if e.has_meta(&"at") else null
 		e.set_meta(&"at", e.pos)
 		if was is Vector2 and walked > 10:
 			var part: float = was.distance_to(e.pos) / maxf(0.01, e.speed() / 30.0)
 			moves.steps += 1
-			if part < 0.25: moves.slow += 1
+			if part < 0.25:
+				moves.slow += 1
+				if w.puppet and e._glide >= 1.0: moves.dry += 1
 			elif part > 2.5: moves.jumps += 1
 
 

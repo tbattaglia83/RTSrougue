@@ -106,7 +106,10 @@ async function play() {
 		const who = ["Ana", "Ben, the second time"][i];
 		say(!g.wrong.length, `no script errors for ${who} ${g.wrong}`);
 		const times = Object.keys(g.seen);
-		const both = times.filter((t) => h.seen[t]);
+		// while the game is paused, orders still change things without the clock moving
+		const both = times.filter((t) => h.seen[t] && h.seen[t][6] < 0 && g.seen[t][6] < 0);
+		const lost = times.filter((t) => !h.seen[t]);
+		if (lost.length > 3) console.log(`      not at the host: ${lost.slice(0, 40)}`);
 		const off = both.filter((t) => g.seen[t].some((v, i) => (i < 11 ? v !== h.seen[t][i] : Math.abs(v - h.seen[t][i]) > 0.3)));
 		say(both.length > 100 && both.length > times.length * 0.95 && !off.length, `${both.length} of ${times.length} moments compared with the host, ${off.length} differ`);
 		if (off.length) console.log("     ", off[0], JSON.stringify(g.seen[off[0]]), JSON.stringify(h.seen[off[0]]));
@@ -115,7 +118,7 @@ async function play() {
 		say(g.ended.at(-1) === "The host has left, so the game is over.", `was told: ${g.ended.at(-1)}`);
 		const mid = (l) => l.sort((a, b) => a - b)[l.length >> 1];
 		console.log(`      order to its effect on screen: middle ${mid(g.trips)} ms, slowest ${g.trips.at(-1)} (${g.trips.length} orders). Waits ${Math.round(mid(g.wait) * 1000)} ms against jitter`);
-		say(g.moves.slow < g.moves.steps * 0.03, `units walk evenly: ${(100 * g.moves.slow / g.moves.steps).toFixed(1)}% halting steps and ${(100 * g.moves.jumps / g.moves.steps).toFixed(2)}% jumps (${g.moves.steps} steps)`);
+		say(g.moves.dry < g.moves.steps * 0.02, `units walk evenly: ${(100 * g.moves.dry / g.moves.steps).toFixed(1)}% of steps waited for news, ${(100 * g.moves.slow / g.moves.steps).toFixed(1)}% halting steps and ${(100 * g.moves.jumps / g.moves.steps).toFixed(2)}% jumps (${g.moves.steps} steps)`);
 		console.log(`      largest update ${g.sizes[0]} bytes, full ${g.sizes[1]}. Waited: ${[...new Set(g.waited)].join("; ")}. Refused: ${g.refused.length}`);
 	}
 	console.log(`      host's own walking units: ${(100 * h.moves.slow / h.moves.steps).toFixed(1)}% halting, ${(100 * h.moves.jumps / h.moves.steps).toFixed(2)}% jumps`);

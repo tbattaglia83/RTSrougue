@@ -446,6 +446,7 @@ func _net_roster(list: Dictionary, places: Dictionary, chosen: Dictionary, playi
 	settings = chosen
 	if playing and state == State.LOBBY:
 		_begin()
+	_stand_still()
 	roster_changed.emit()
 
 
@@ -535,7 +536,7 @@ func waiting_for() -> Array:
 			return [1]
 		if _host:
 			return _peer.away.keys().filter(func(id): return players.has(id))
-	return _others_away
+	return _others_away.filter(func(id): return players.has(id))
 
 
 ## Seconds until the wait is given up.
