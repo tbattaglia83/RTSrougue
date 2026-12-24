@@ -1,6 +1,8 @@
 extends Node
 ## Menu, stage changes, and the end screen.
 
+signal stage_ready(world: World)  # a new stage is loaded, before its first step. Online: send Snapshot.full(world) now
+
 var world: World
 var controls: Controls
 var hud: Hud
@@ -37,7 +39,7 @@ func _ready() -> void:
 func _fade(to: float, time: float) -> void:
 	if _fade_tw:
 		_fade_tw.kill()
-	_fade_tw = create_tween()
+	_fade_tw = create_tween().set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)     # a guest can join a paused game
 	_fade_tw.tween_property(fade, "modulate:a", to, time)
 	await _fade_tw.finished
 
@@ -67,16 +69,35 @@ func start_run(diff: int) -> void:
 	await load_stage()
 
 
-func load_stage() -> void:
+## Online guest: show the stage in these bytes (from Snapshot.full), whatever is on screen now.
+## False if they don't fit this version of the game.
+func join_stage(full: PackedByteArray) -> bool:
+	if Snapshot.stage_of(full) == 0:
+		return false
+	_starting = true
 	_job += 1
 	var job := _job
+	get_tree().paused = false
+	await _fade(1.0, 0.3)
+	if job == _job:
+		Sfx.music(true)
+		await load_stage(full)
+	return true
+
+
+## With `full`, a guest's copy of the host's stage instead of a new one.
+func load_stage(full := PackedByteArray()) -> void:
+	_job += 1
+	var job := _job
+	if not full.is_empty():
+		Run.stage = Snapshot.stage_of(full)
 	fade_label.text = "Stage %d\n%s" % [Run.stage, Run.stage_data().name] if not Run.is_boss_stage() else "Final stage\n%s" % Run.stage_data().name
 	clear_game()
 	await get_tree().process_frame
 	await get_tree().process_frame
 	if job != _job:
 		return
-	world = World.new()
+	world = World.new() if full.is_empty() else World.guest(full)
 	add_child(world)
 	controls = Controls.new()
 	add_child(controls)
@@ -88,6 +109,7 @@ func load_stage() -> void:
 	world.stage_done.connect(_next_stage)
 	world.run_over.connect(_run_over)
 	world.process_mode = Node.PROCESS_MODE_DISABLED
+	stage_ready.emit(world)
 	await get_tree().create_timer(0.9).timeout
 	if job != _job:
 		return
@@ -100,6 +122,10 @@ func load_stage() -> void:
 
 
 func _next_stage() -> void:
+	if world.puppet:
+		fade_label.text = "Waiting for the host"     # join_stage() comes next
+		_fade(1.0, 0.5)
+		return
 	Run.stage += 1
 	fade_label.text = ""
 	var job := _job
@@ -148,6 +174,9 @@ func _run_over(won: bool) -> void:
 	v.add_child(h)
 	var a := UI.button("New run", 22, UI.ORANGE, true)
 	a.pressed.connect(func(): start_run(Run.difficulty))
+	if world.puppet:
+		a.disabled = true
+		a.text = "The host starts the next run"
 	h.add_child(a)
 	var b := UI.button("Menu", 22)
 	b.pressed.connect(show_menu)
@@ -210,11 +239,10 @@ func show_menu() -> void:
 	m.custom_minimum_size = Vector2(120, 46)
 	m.pressed.connect(func(): Sfx.toggle_mute(); m.text = "Sound: off" if Sfx.muted else "Sound: on")
 	row2.add_child(m)
-	if not OS.has_feature("web"):
-		var q := UI.button("Quit", 19, UI.LINE)
-		q.custom_minimum_size = Vector2(120, 46)
-		q.pressed.connect(func(): get_tree().quit())
-		row2.add_child(q)
+	var q := UI.button("Quit", 19, UI.LINE)
+	q.custom_minimum_size = Vector2(120, 46)
+	q.pressed.connect(func(): get_tree().quit())
+	row2.add_child(q)
 	help = UI.panel(Color(0.04, 0.055, 0.09, 0.95), UI.ORANGE, 1, 14, 24)
 	help.visible = false
 	r.add_child(help)

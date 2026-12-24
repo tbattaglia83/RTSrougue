@@ -27,6 +27,10 @@ var time := 0.0
 var kills := 0
 var chests := 0
 var enemy_chests := 0
+# Co-op. These belong to the group, not to the run, so reset() leaves them alone.
+var players := {0: "Host"}   # player number -> name; the host is always 0
+var me := 0                  # which of them sits at this computer
+var hosting := false         # someone else is watching: worlds record what happens for them
 
 
 func reset(diff := 1) -> void:
@@ -53,6 +57,10 @@ func reset(diff := 1) -> void:
 ## How many of an item a side has. Every item effect asks this.
 func count(team: int, id: String) -> int:
 	return (items if team == DB.PLAYER else enemy_items).get(id, 0)
+
+
+func player_name(p: int) -> String:
+	return players.get(p, "Player %d" % (p + 1))
 
 
 ## Finished levels of a research line.

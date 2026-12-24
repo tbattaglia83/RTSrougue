@@ -379,6 +379,10 @@ func t_build() -> void:
 	await look(World.START + Vector2(4, 0))
 	Run.ore = 1000
 	Run.flux = 500
+	for ch in w.chests.duplicate():     # on some maps one stands where this test builds
+		if ch.pos.distance_to(World.START) < 26:
+			w.chests.erase(ch)
+			ch.queue_free()
 	var ws := w.mine("worker")
 	c.select([ws[0]])
 	await frames(12)
@@ -431,6 +435,29 @@ func t_build() -> void:
 	var ore := Run.ore
 	await key(KEY_V)
 	check("V cancels a building and refunds it", not Entity.ok(half) and Run.ore == ore + int(DB.BUILDINGS.habitat.ore * 0.75))
+	# the newer buildings have their own keys, and one of them ticks a first step
+	w.place_building(0, "barracks", w.find_spot("barracks", World.START + Vector2(-4, -12))).name = "Temp"
+	Run.flux = 500
+	for k in {KEY_Z: "airfield", KEY_X: "workshop", KEY_C: "uplink", KEY_V: "mortar"}:
+		Run.ore = 1000
+		c.select([ws[0]])
+		await key(k)
+		check("%s places a new building" % OS.get_keycode_string(k), c.mode == "place" and c.place_type == {KEY_Z: "airfield", KEY_X: "workshop", KEY_C: "uplink", KEY_V: "mortar"}[k], c.place_type)
+		c.cancel_mode()
+	var shop := w.place_building(0, "workshop", w.find_spot("workshop", World.START + Vector2(-4, 14)))
+	c.select([shop])
+	await key(KEY_Q)
+	check("Q starts research in the Workshop", shop.queue == ["trooper_arms_1"], str(shop.queue))
+	await frames(14)
+	await key(KEY_Q)
+	check("the next level comes up at once", shop.queue == ["trooper_arms_1", "trooper_arms_2"], str(shop.queue))
+	await snap("research")
+	await key(KEY_V)
+	await key(KEY_V)
+	check("V takes research back", shop.queue.is_empty())
+	await frames(14)
+	for b in w.mine("barracks"):
+		w.kill(b, null)
 	# needs a Barracks first
 	c.select([ws[0]])
 	await key(KEY_E)
@@ -494,14 +521,14 @@ func t_groups_keys() -> void:
 		raw_key(KEY_1, down)   # not awaited: a double tap has to be quick
 	await frames(3)
 	check("1 twice jumps to the group", c.focus.distance_to(ts[0].pos) < 6.0)
-	# browsers keep Ctrl+number, so Alt has to do the same
+	# Alt+number saves a group too
 	c.select(ts.slice(0, 2))
 	await key(KEY_2, false, false, true)
 	c.select([w.main_core()])
 	await key(KEY_2)
 	check("Alt+2 then 2 recalls the group", c.sel.size() == 2 and c.sel.has(ts[0]))
 	var help := Hud.help_text()
-	check("the hint names the key that works", Hud.group_key(true) == "Alt" and Hud.group_key(false) == "Ctrl" and "Ctrl+1..9" in help.text)
+	check("the hint names the key that works", "Ctrl+1..9" in help.text)
 	help.free()
 	c.select([w.main_core()])
 	await key(KEY_1, true)
@@ -601,7 +628,7 @@ func t_minimap_camera() -> void:
 		await wait(0.3)
 		await move(Vector2(800, 450))
 		check("the screen edge moves the camera", c.focus.x < f.x)
-		# leaving the window: a browser goes on reporting the last position, here the edge
+		# leaving the window: the last position stays, here at the edge
 		await move(Vector2(2, 450))
 		await wait(0.2)
 		get_window().propagate_notification(NOTIFICATION_WM_MOUSE_EXIT)
@@ -632,7 +659,7 @@ func t_panels() -> void:
 	Run.items = {}
 	for id in DB.ITEMS:
 		Run.items[id] = 2
-	for id in DB.ENEMY_ITEMS:
+	for id in DB.ITEMS:
 		Run.enemy_items[id] = 2
 	Run.items_changed.emit()
 	await frames(12)
@@ -644,13 +671,13 @@ func t_panels() -> void:
 	check("the gaps in the middle column let clicks through", c.sel == [t])
 	c.focus = f
 	# tooltips
-	for n in [["command card", slot(KEY_Q), "Overdrive"], ["sell button", hud._sell_ore, "Sell ore"], ["item", hud._items_row.get_child(0), DB.item(Run.items.keys()[0]).name],
-			["hive item", hud._enemy_row.get_child(0), DB.item(Run.enemy_items.keys()[0]).name]]:
+	for n in [["command card", slot(KEY_Q), "Overdrive"], ["sell button", hud._sell_ore, "Sell ore"], ["item", hud._items_row.get_child(0), DB.item(Run.items.keys()[0]).name]]:
 		await move(mid(n[1]))
 		await frames(3)
 		var tip := hud._tip.get_global_rect()
 		check("tooltip: " + n[0], hud._tip.visible and n[2] in hud._tip_text.get_parsed_text() and get_viewport().get_visible_rect().encloses(tip), hud._tip_text.get_parsed_text())
 		check("tooltip doesn't cover its owner: " + n[0], not tip.intersects(n[1].get_global_rect()))
+	await t_hive_list()
 	await move(mid(slot(KEY_Q)))
 	c.select([w.main_core()])
 	await frames(14)
@@ -682,7 +709,7 @@ func t_panels() -> void:
 			var b: Rect2 = parts[ks[j]].get_global_rect()
 			if a.intersects(b) and parts[ks[i]].is_visible_in_tree() and parts[ks[j]].is_visible_in_tree():
 				bad.append("%s/%s" % [ks[i], ks[j]])
-	check("nothing overlaps with 22 + 9 items", bad.is_empty(), ", ".join(bad))
+	check("nothing overlaps with every item on both sides", bad.is_empty(), ", ".join(bad))
 	check("the bars, LIFT OFF and a toast were really showing", hud._boss_box.is_visible_in_tree() and hud._lift.is_visible_in_tree() and hud._toast_box.size.y > 50)
 	await snap("full")
 	hud.set_process(true)
@@ -691,6 +718,43 @@ func t_panels() -> void:
 	Run.items = {}
 	Run.enemy_items = {}
 	Run.items_changed.emit()
+
+
+## The hive icon: a count, a list on hover, a click to pin it, a flash for something new.
+func t_hive_list() -> void:
+	await move(Vector2(800, 420))
+	await frames(2)
+	check("the hive's list is closed", not hud._enemy_list.visible and hud._enemy_count.text == str(DB.ITEMS.size() * 2))
+	Run.enemy_items = {dressing = 1, volatile = 2, broodcore = 1}
+	Run.items_changed.emit()
+	await frames(2)
+	await move(mid(hud._enemy_box))
+	await frames(3)
+	var text := " ".join(hud._enemy_list.find_children("*", "Label", true, false).map(func(l): return l.text))
+	check("hovering the icon opens it, with names and descriptions", hud._enemy_list.visible and DB.ITEMS.volatile.name in text and DB.ITEMS.broodcore.desc in text and "x2" in text, text)
+	check("it stays on the screen and beside the icon", get_viewport().get_visible_rect().encloses(hud._enemy_list.get_global_rect()) and not hud._enemy_list.get_global_rect().intersects(hud._enemy_box.get_global_rect()))
+	await snap("hive_list")
+	await move(mid(hud._enemy_list))
+	await frames(3)
+	check("it stays open under the mouse", hud._enemy_list.visible)
+	await move(Vector2(800, 600))
+	await frames(3)
+	check("and closes when the mouse leaves", not hud._enemy_list.visible)
+	await click(mid(hud._enemy_box))
+	await move(Vector2(800, 600))
+	await frames(3)
+	check("a click pins it", hud._enemy_list.visible)
+	await click(mid(hud._enemy_box))
+	await move(Vector2(800, 600))
+	await frames(3)
+	check("another one lets go", not hud._enemy_list.visible)
+	hud._on_item("stasis", true)
+	await frames(2)
+	check("a new hive item flashes with its name", hud._enemy_new.visible and DB.ITEMS.stasis.name in hud._enemy_new.text)
+	for id in DB.ITEMS:
+		Run.enemy_items[id] = 2
+	Run.items_changed.emit()
+	await frames(4)
 
 
 func t_pause() -> void:
@@ -832,13 +896,13 @@ func t_end_screens() -> void:
 
 
 func t_steps() -> void:
-	check("the first steps ticked off so far: mine, build, train, sell, chest", hud._steps_done.size() == 6 and not hud._steps_done.has("courier"), str(hud._steps_done.keys()))
+	check("the first steps ticked off so far: mine, build, train, sell, chest, tech", hud._steps_done.size() == 7 and not hud._steps_done.has("courier"), str(hud._steps_done.keys()))
 	var u := w.spawn_unit(1, "courier", World.START + Vector2(12, -6))
 	u.carried_credits = 40
 	var cr := Run.credits
 	Run.items.lucky_coin = 1   # pays for every kill, on top of what the Courier carries
 	w.kill(u, null)
-	check("killing a Courier pays and ticks its step", Run.credits == cr + 40 + Run.n("lucky_coin") and hud._steps_done.has("courier"))
+	check("killing a Courier pays and ticks its step", Run.credits == cr + 40 + Run.count(DB.PLAYER, "lucky_coin") and hud._steps_done.has("courier"))
 	await frames(2)
 	await snap("steps_done")
 	check("the list won't come back once it is done", Hud.tips_off())

@@ -11,6 +11,7 @@ var rally_node: Variant = null
 var cd := 0.0
 var think := 0.0
 var target: Variant = null
+var aim_id := 0              # guests: number of the target
 var lift := 0.0              # height above ground while flying
 var parts := {}
 var pulse_t := 0.0           # until the next scan or repair
@@ -63,6 +64,15 @@ func train(unit: String) -> String:
 	Run.pay(u)
 	queue.append(unit)
 	return ""
+
+
+## Every id this kind of building can put in its queue: whatever the lists in its DB entry name.
+static func offers(type_: String) -> Array:
+	var out := []
+	for v in DB.BUILDINGS[type_].values():
+		if v is Array:
+			out.append_array(v)
+	return out
 
 
 func cancel_last() -> void:

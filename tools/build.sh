@@ -1,7 +1,6 @@
 #!/bin/bash
 # Builds the game into build/ (git-ignored). Needs Godot 4.8 with its export templates, and Python 3.
 #   tools/build.sh                 everything
-#   tools/build.sh web             build/RTSRougue.html (one self-contained file) and build/web/
 #   tools/build.sh windows linux   build/RTSRougue-windows.zip, build/RTSRougue-linux.zip
 # Set GODOT if Godot is not on the PATH, for example: GODOT=/opt/godot/godot tools/build.sh
 set -euo pipefail
@@ -55,9 +54,9 @@ with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
 PY
 }
 
-[ $# -gt 0 ] || set -- web windows linux
+[ $# -gt 0 ] || set -- windows linux
 for t in "$@"; do
-	case "$t" in web|windows|linux) ;; *) echo "Unknown target: $t (use web, windows or linux)" >&2; exit 1 ;; esac
+	case "$t" in windows|linux) ;; *) echo "Unknown target: $t (use windows or linux)" >&2; exit 1 ;; esac
 done
 
 echo "Importing assets"
@@ -67,9 +66,6 @@ echo "Importing assets"
 for t in "$@"; do
 	echo "Building $t"
 	case "$t" in
-		web)
-			export_preset Web web index.html
-			python3 tools/make_single_html.py build/web build/RTSRougue.html ;;
 		windows)
 			export_preset Windows windows RTSRougue.exe
 			zip_folder windows RTSRougue-windows.zip ;;
@@ -81,4 +77,4 @@ for t in "$@"; do
 done
 
 echo "Done:"
-ls -l build/*.html build/*.zip 2>/dev/null || true
+ls -l build/*.zip 2>/dev/null || true

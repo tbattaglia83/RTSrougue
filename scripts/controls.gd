@@ -27,7 +27,7 @@ var _double := false
 var _last_type := ""
 var _idle_i := 0
 var _group_tap := {}
-static var _mouse_in := true    # a browser keeps reporting the last position after the pointer has left the page
+static var _mouse_in := true    # false once the pointer has left the window
 
 
 func setup(world: World) -> void:
@@ -319,60 +319,50 @@ func next_idle() -> void:
 
 
 # -------------------------------------------------------------------- orders
+## Everything below only asks: World.command decides. The rings and sounds are for this player.
+func ids(list: Array) -> Array:
+	return list.map(func(e): return e.id)
+
+
+## Sends an order. Returns false when it is refused right here; a guest hears from the host later.
+func order(cmd: Dictionary) -> bool:
+	return w.command(Run.me, cmd)
+
+
 func smart_order(at: Vector2, t: Variant, queue := false) -> void:
 	if not can_command():
 		return
 	var us := units()
-	var bs := buildings()
 	if us.is_empty():
-		for b in bs:
-			if b.d.has("trains") and not b.d.has("research"):
-				b.rally = at
-				b.rally_node = t if t is ResourceNode else null
-				w.fx.ring_burst(at, 1.0, Color("7dffa0"))
+		var bs := buildings().filter(func(b): return b.d.has("trains") and not b.d.has("research"))
+		if not bs.is_empty() and order({k = "rally", u = ids(bs), x = at.x, y = at.y, t = t.id if t is ResourceNode else 0}):
+			w.fx.ring_burst(at, 1.0, Color("7dffa0"))
 		return
 	Sfx.play("order")
+	_order_ring(us, at, t)
+	order({k = "smart", u = ids(us), x = at.x, y = at.y, t = t.id if t != null else 0, q = int(queue)})
+	if t is ResourceNode and t.kind == "ore" and us.any(func(u): return u.is_worker()):
+		mining_ordered.emit()
+
+
+## Shows where the group is going and why.
+func _order_ring(us: Array, at: Vector2, t: Variant) -> void:
+	var rest := us
 	if t is Chest:
-		# one unit is enough to buy it; the closest goes
-		us.sort_custom(func(a, b): return a.pos.distance_to(t.pos) < b.pos.distance_to(t.pos))
-		us[0].give({k = "buy", c = t}, queue)
-		if us[0].is_worker() and is_instance_valid(us[0].gather_node):
-			var n: ResourceNode = us[0].gather_node
-			us[0].give({k = "gather", n = n, kind = n.kind, at = n.pos}, true)
 		w.fx.ring_burst(t.pos, 2.0, Color("ffc04d"))
 		return
 	if t is ResourceNode:
-		for u in us:
-			if u.is_worker():
-				u.give({k = "gather", n = t, kind = t.kind, at = t.pos}, queue)
-				if t.kind == "ore":
-					mining_ordered.emit()
-		us = us.filter(func(u): return not u.is_worker())
 		w.fx.ring_burst(t.pos, 1.6, Color("6ff2ff"))
-		if us.is_empty():
-			return
-	if t is Entity and t.team == DB.ENEMY:
-		for u in us:
-			if u.can_hit(t):
-				u.give({k = "attack", t = t}, queue)
-			else:
-				u.give({k = "amove", p = t.pos}, queue)
+		rest = us.filter(func(u): return not u.is_worker())
+	elif t is Entity and t.team == DB.ENEMY:
 		w.fx.ring_burst(t.pos, t.radius + 0.6, Color("ff5a5a"))
 		return
-	if t is Building:
-		if t.progress < 1.0 or t.hp < t.max_hp:
-			for u in us:
-				if u.is_worker():
-					u.give({k = "build", b = t}, queue)
-			us = us.filter(func(u): return not u.is_worker())
-			w.fx.ring_burst(t.pos, t.radius + 0.6, Color("7dffa0"))
-		elif t.type == "core":
-			for u in us:
-				if u.is_worker() and u.cargo > 0:
-					u.give({k = "gather", n = u.gather_node, kind = u.cargo_kind, at = u.pos}, queue)
-			us = us.filter(func(u): return not (u.is_worker() and u.cargo > 0))
-	spread(us, at, "move", queue)
-	if not us.is_empty():
+	elif t is Building and (t.progress < 1.0 or t.hp < t.max_hp):
+		w.fx.ring_burst(t.pos, t.radius + 0.6, Color("7dffa0"))
+		rest = us.filter(func(u): return not u.is_worker())
+	elif t is Building and t.type == "core":
+		rest = us.filter(func(u): return not (u.is_worker() and u.cargo > 0))
+	if not rest.is_empty():
 		w.fx.ring_burst(at, 1.0, Color("7dffa0"))
 
 
@@ -383,53 +373,22 @@ func attack_order(at: Vector2, t: Variant, queue := false) -> void:
 	if t is Entity and t.team == DB.ENEMY:
 		smart_order(at, t, queue)
 		return
-	spread(units(), at, "amove", queue)
+	var us := units()
+	if not us.is_empty():
+		order({k = "attack", u = ids(us), x = at.x, y = at.y, t = 0, q = int(queue)})
 	w.fx.ring_burst(at, 1.0, Color("ff5a5a"))
 
 
-## Sends a group to a spot in a loose block, so they don't fight over one point.
-func spread(us: Array, at: Vector2, kind: String, queue := false) -> void:
-	if us.is_empty():
-		return
-	var mid := Vector2.ZERO
-	for u in us:
-		mid += u.pos
-	mid /= us.size()
-	var dir := (at - mid).normalized() if at.distance_to(mid) > 1.0 else Vector2.UP
-	var right := dir.orthogonal()
-	# tanks and guns in front, menders behind
-	us.sort_custom(func(a, b): return a.d.range * (0.0 if a.d.has("heal") else 1.0) > b.d.range * (0.0 if b.d.has("heal") else 1.0))
-	var cols := ceili(sqrt(us.size() * 1.6))
-	var gap := 1.15
-	for u in us:
-		gap = maxf(gap, u.radius * 2.0 + 0.1 if us.size() < 8 else u.radius * 1.5)
-	for i in us.size():
-		var row := i / cols
-		var col := i % cols
-		var in_row := mini(cols, us.size() - row * cols)
-		var p: Vector2 = at + right * (col - (in_row - 1) * 0.5) * gap - dir * row * gap
-		if not us[i].air:
-			p = w.nearest_free(p)
-		us[i].give({k = kind, p = p}, queue)
-
-
 func stop() -> void:
-	for u in units():
-		u.orders = []
-		u._begin()
+	order({k = "stop", u = ids(units())})
 
 
 func hold() -> void:
-	for u in units():
-		u.give({k = "hold"})
+	order({k = "hold", u = ids(units())})
 
 
 func use_ability(id: String) -> void:
-	var any := false
-	for u in units():
-		if u.ability == id and u.use_ability():
-			any = true
-	if not any:
+	if not order({k = "ability", u = ids(units()), a = id}):
 		Sfx.play("deny")
 
 
@@ -439,12 +398,9 @@ func start_place(type: String) -> void:
 	if not can_command():
 		return
 	var b := DB.info(type)
-	if b.has("needs") and not w.has_ready(b.needs):
-		w.message.emit("Build a %s first" % DB.info(b.needs).name, Color("ff6a5a"))
-		Sfx.play("deny")
-		return
-	if not Run.can_afford(b):
-		w.message.emit("Not enough %s" % ("ore" if Run.ore < b.ore else "flux"), Color("ff6a5a"))
+	var missing := w.cannot_afford(type)
+	if missing != "":
+		w.message.emit(missing, Color("ff6a5a"))
 		Sfx.play("deny")
 		return
 	mode = "place"
@@ -483,9 +439,9 @@ func _place(screen: Vector2, again: bool) -> void:
 		w.message.emit("Can't build there", Color("ff6a5a"))
 		Sfx.play("deny")
 		return
-	# the nearest worker builds; the others keep working
-	ws.sort_custom(func(a, b): return a.pos.distance_to(at) < b.pos.distance_to(at))
-	w.order_building(place_type, at, [ws[0]], again)
+	if not order({k = "build", u = ids(ws), b = place_type, x = at.x, y = at.y, q = int(again)}) and w.why != "":
+		w.message.emit(w.why, Color("ff6a5a"))
+		Sfx.play("deny")
 	if not again or not Run.can_afford(DB.info(place_type)):
 		cancel_mode()
 

@@ -1,6 +1,6 @@
 extends Node
 ## Proves that the rules do what db.gd says. PASS/FAIL per case, exit code 1 on failure.
-## godot --headless --fixed-fps 30 res://tests/rules.tscn [-- items hive abilities economy chests stages maps paths perf fights]
+## godot --headless --fixed-fps 30 res://tests/rules.tscn [-- items hive buildings abilities economy chests stages maps paths perf fights]
 ## Numbers come from DB and from the item descriptions, so tuning the game does not break this.
 
 const C := Vector2(64, 64)
@@ -46,7 +46,7 @@ func _ready() -> void:
 	OS.add_logger(errors)
 	seed(7)
 	var only := OS.get_cmdline_user_args()
-	for s in ["items", "hive", "abilities", "economy", "chests", "stages", "maps", "paths", "perf", "fights"]:
+	for s in ["items", "hive", "buildings", "abilities", "economy", "chests", "stages", "maps", "paths", "perf", "fights"]:
 		if only.is_empty() or s in only:
 			print("== ", s)
 			var before := errors.list.size()
@@ -664,6 +664,193 @@ func _hive() -> void:
 	await run(11.0)
 	near("Hive health grows with time without a new item", br.max_hp, DB.UNITS.brute.hp * Run.enemy_hp_mult(), 0.01)
 	ok("Growth keeps the health share", br.max_hp > hp0 and is_equal_approx(br.hp, br.max_hp))
+
+
+# ------------------------------------------------- buildings that came later
+func _buildings() -> void:
+	var B := DB.BUILDINGS
+	ok("The Foundry makes Crawlers, the Airfield Gunships", B.foundry.trains == ["crawler"] and B.airfield.trains == ["gunship"])
+	ok("The Workshop offers all research", B.workshop.trains == DB.RESEARCH.keys())
+	var keys := Hud.BUILD_LIST.map(func(x): return x[1])
+	var all: Array = B.keys().filter(func(t): return B[t].has("ore"))
+	ok("Every building is on the card, each with its own key", all.all(func(t): return Hud.BUILD_LIST.any(func(x): return x[0] == t))
+		and keys.all(func(k): return keys.count(k) == 1 and k in Hud.CARD_KEYS and not k in [KEY_A, KEY_S, KEY_D]))
+
+	# Airfield
+	await arena()
+	var a := w.place_building(DB.PLAYER, "airfield", C)
+	var up := unit("gunship", C + Vector2(5, 0))
+	var ground := unit("crawler", C + Vector2(5, 3))
+	up.hp = 50
+	ground.hp = 50
+	await run(5.0)
+	near("An Airfield repairs Gunships", up.hp - 50, B.airfield.repair * 5, 0.12)
+	near("But nothing on the ground", ground.hp, 50)
+	for i in 3:
+		w.place_building(DB.PLAYER, "habitat", C + Vector2(-20, i * 4))
+	ok("It trains Gunships only", a.train("gunship") == "" and a.train("crawler") != "" and a.queue == ["gunship"])
+
+	# Workshop
+	await arena()
+	var shop := w.place_building(DB.PLAYER, "workshop", C + Vector2(0.5, 0.5))
+	var two := w.place_building(DB.PLAYER, "workshop", C + Vector2(8.5, 0.5))
+	var t := unit("trooper")
+	var d1: Dictionary = DB.RESEARCH.trooper_arms_1
+	var supply := w.supply_used()
+	ok("Levels come in order", shop.train("trooper_arms_2") != "" and shop.queue.is_empty() and Run.ore == 5000)
+	ok("Research goes into the queue and costs its price", shop.train("trooper_arms_1") == "" and Run.ore == 5000 - d1.ore and Run.flux == 5000 - d1.flux)
+	ok("It takes no supply", w.supply_used() == supply)
+	ok("Nobody researches it twice", two.train("trooper_arms_1") != "" and two.train("trooper_arms_2") == "")
+	two.cancel_last()
+	shop.cancel_last()
+	ok("Cancelling refunds it all", Run.ore == 5000 and Run.flux == 5000 and w.next_research("trooper_arms") == "trooper_arms_1")
+	shop.train("trooper_arms_1")
+	await run(d1.time + 0.2)
+	near("Trooper Weapons 1", t.st.dmg, DB.UNITS.trooper.dmg * (1 + num(d1.desc) / 100))
+	ok("The next level is up", w.next_research("trooper_arms") == "trooper_arms_2")
+	var gun := w.place_building(DB.PLAYER, "turret", C + Vector2(0, 8))
+	for id in DB.RESEARCH:
+		Run.research[id] = true
+	w.recalc_stats()
+	near("All levels: Mender armour", unit("mender").st.armor, 3)
+	near("All levels: Crawler health", unit("crawler").max_hp, DB.UNITS.crawler.hp * 1.24)
+	near("All levels: Gunship damage", w.stats[0].gunship.dmg, DB.UNITS.gunship.dmg * 1.45)
+	near("All levels: Sentry", gun.st.dmg, B.turret.dmg * 1.45)
+	near("All levels: Sentry range", gun.st.range, B.turret.range + 1.5)
+	near("The hive gets nothing from it", w.stats[1].trooper.dmg, DB.UNITS.trooper.dmg * Run.enemy_dmg_mult())
+	ok("Then there is nothing left", w.next_research("trooper_arms") == "")
+
+	# Uplink
+	await arena()
+	Run.ore = 1000
+	near("Selling without an Uplink", Run.sell("ore", 10), 5)
+	Run.market.ore = 1.0
+	var c1 := w.add_chest("small", C + Vector2(B.uplink.scan - 2, 0))
+	var c2 := w.add_chest("small", C + Vector2(0, B.uplink.scan + 4))
+	var pit := w.place_building(DB.ENEMY, "spawner", C + Vector2(20.5, 20.5))
+	var courier := unit("courier", C + Vector2(20, 0), DB.ENEMY)
+	courier.give({k = "hold"})
+	var half := w.place_building(DB.PLAYER, "uplink", C + Vector2(0.5, 0.5), 0.5)
+	await run(0.7)
+	ok("Half an Uplink does nothing", not c1.known and Run.uplinks == 0 and courier.slow_t == 0)
+	half.work(100)
+	await run(0.7)
+	ok("An Uplink shows chests in range", c1.known and not c2.known)
+	ok("And hive buildings", pit.seen)
+	near("It slows Couriers", courier.speed(), courier.st.speed * (1 - num(B.uplink.desc, 1) / 100))
+	near("Sales pay more", Run.price("ore"), Run.ORE_PRICE * (1 + num(B.uplink.desc, 2) / 100))
+	for i in 4:
+		w.place_building(DB.PLAYER, "uplink", C + Vector2(0.5 + 5 * i, -9.5))
+	near("Up to three count", Run.price("ore"), Run.ORE_PRICE * 1.3)
+	for u in alive("uplink", DB.PLAYER):
+		w.kill(u, null)
+	near("And none when they are gone", Run.price("ore"), Run.ORE_PRICE)
+
+	# Mortar
+	await arena()
+	var m := w.place_building(DB.PLAYER, "mortar", C)
+	unit("worker", C + Vector2(9, 3)).give({k = "hold"})
+	var close_by := dummy(C + Vector2(3, 0))
+	var far := dummy(C + Vector2(12, 0))
+	var beside := dummy(C + Vector2(12, 1.8))
+	var flyer := dummy(C + Vector2(8, 0), DB.ENEMY, 0.0, "wasp")
+	await run(12.0)
+	ok("A Mortar hits far away, with splash", far.hits.size() >= 3 and beside.hits.size() >= 3, "%d hits" % far.hits.size())
+	ok("But not what is close, and nothing in the air", close_by.hits.is_empty() and m.target != close_by and m.target != flyer)
+	near("Mortar damage", far.hits[0], B.mortar.dmg)
+	ok("It outranges Spitters and Spines", B.mortar.range > DB.UNITS.spitter.range + 4 and B.mortar.range > B.spine.range + 4)
+
+	# lift-off
+	await arena()
+	for x in [["airfield", 10], ["workshop", 15], ["uplink", 20], ["mortar", 25]]:
+		w.place_building(DB.PLAYER, x[0], w.snap(x[0], World.START + Vector2(x[1], 0)))
+	w.place_building(DB.PLAYER, "workshop", World.START + Vector2(12, -10), 0.4)
+	Run.research = {trooper_arms_1 = true}
+	alive("workshop", DB.PLAYER)[0].train("trooper_arms_2")
+	Run.items = {guard_dog = 1}
+	w._guard_dog(DB.PLAYER, World.START + Vector2(0, -14))
+	w.kill(w.place_building(DB.ENEMY, "heart", Vector2(90.5, 40.5)), null)
+	await next_stage()
+	await run(4.0)
+	ok("The new buildings travel, finished or not", ["airfield", "uplink", "mortar"].all(func(ty): return alive(ty, DB.PLAYER).size() == 1) and alive("workshop", DB.PLAYER).size() == 2)
+	ok("Research stays, and a level in the queue is refunded", Run.research.size() == 1 and Run.ore == 5000 and w.next_research("trooper_arms") == "trooper_arms_2")
+	ok("The Uplink still works, the Guard Dog stayed behind", Run.uplinks == 1 and alive("turret", DB.PLAYER).is_empty())
+
+	# Hoard
+	await arena()
+	var heart := w.place_building(DB.ENEMY, "heart", C + Vector2(0.5, 0.5))
+	w.ai.money = 0
+	w.ai.deposit(100)
+	var plain := w.ai.money
+	var hoard := w.place_building(DB.ENEMY, "hoard", C + Vector2(0.5, 14.5))
+	w.ai.money = 0
+	w.ai.deposit(100)
+	near("A Hoard earns the hive more", w.ai.money / plain, 1 + num(B.hoard.desc) / 100)
+	for round_ in 2:
+		w.ai.money = 1000
+		w.ai.courier_t = 0
+		var ch := w.add_chest("small", C + Vector2(14, 6))
+		await until(func(): return Entity.ok(w.ai.courier), 2.0)
+		courier = w.ai.courier
+		await until(func(): return ch.opened, 15.0)
+		ok("With a Hoard, the item comes when the Courier is home", Run.enemy_items.size() == 0 and courier.carried_item != "")
+		if round_ == 0:
+			var where := courier.pos
+			w.kill(courier, null)
+			ok("Killed on the way back, it drops its chest", Run.enemy_items.is_empty() and w.chests.size() == 1 and w.chests[0].cost == 0 and w.chests[0].known and w.chests[0].pos.distance_to(where) < 2)
+			w.chests[0].queue_free()
+			w.chests.clear()
+		else:
+			await until(func(): return alive("courier").is_empty(), 25.0)
+			ok("Home, it hands the item in", Run.enemy_items.size() == 1 and Run.enemy_chests == 2)
+	Run.add_item("leech", true)
+	Run.add_item("leech", true)
+	w.kill(hoard, null)
+	ok("Without its Hoard the hive loses its last item", Run.count(DB.ENEMY, "leech") == 1 and w.chests.is_empty())
+	Run.enemy_items = {}
+	Run.enemy_log = []
+	w.kill(w.place_building(DB.ENEMY, "hoard", C + Vector2(0.5, 14.5)), null)
+	ok("Or leaves a free chest if there is none", w.chests.size() == 1 and w.chests[0].cost == 0 and w.phase == World.Phase.PLAY)
+
+	# Shroud
+	Run.items_changed.emit()
+	var veil := w.place_building(DB.ENEMY, "shroud", C + Vector2(8, 0))
+	var bug := unit("brute", C + Vector2(8, 5), DB.ENEMY)
+	var off := unit("brute", C + Vector2(8, 25), DB.ENEMY)
+	for e in [bug, off]:
+		e.give({k = "hold"})
+	await run(0.8)
+	for e in [bug, off, heart, veil]:
+		e.hp = e.max_hp
+		w.hit(e, 100.0, null)
+	near("A Shroud covers the hive's units", bug.max_hp - bug.hp, 100 * (1 - num(B.shroud.desc, 1) / 100) - bug.st.armor)
+	near("And its buildings", heart.max_hp - heart.hp, 100 * (1 - num(B.shroud.desc, 1) / 100) - heart.st.armor)
+	near("Not itself", veil.max_hp - veil.hp, 100)
+	near("Nor what is far away", off.max_hp - off.hp, 100 - off.st.armor)
+	w.kill(veil, null)
+	await run(0.8)
+	bug.hp = bug.max_hp
+	w.hit(bug, 100.0, null)
+	near("Dead, it covers nothing", bug.max_hp - bug.hp, 100 - bug.st.armor)
+
+	# hive bases differ
+	var kinds := {}
+	for stage in range(1, 6):
+		for i in 6:
+			close()
+			Run.reset(1)
+			Run.stage = stage
+			w = World.new()
+			add_child(w)
+			var h := alive("hoard").size()
+			var s := alive("shroud").size()
+			kinds["%d/%d" % [h, s]] = true
+			if stage == 1:
+				if h != 1 or s != 0:
+					ok("Stage 1 has a Hoard", false, "%d %d" % [h, s])
+			elif s < 1 or h + s != w.stage.extras.size():
+				ok("Stage %d has its special buildings" % stage, false, "%d %d" % [h, s])
+	ok("Bases differ from run to run", kinds.size() >= 5, str(kinds.keys()))
 
 
 # ----------------------------------------------------------------- abilities
@@ -1291,10 +1478,17 @@ func _perf() -> void:
 	for i in 3:
 		best = minf(best, await _measure())
 	ok("Physics step with 180+ units", best < 4.0, "best median %.2f ms, limit 4" % best)
+	var all := {}
+	for id in DB.ITEMS:
+		all[id] = 1
+	best = INF
+	for i in 2:
+		best = minf(best, await _measure(all, all))
+	ok("With every item on both sides", best < 4.0, "best median %.2f ms, limit 4" % best)
 
 
-func _measure() -> float:
-	await arena({twin_barrels = 1, volatile = 1, cluster = 1, arc_coil = 1}, {glands = 1}, 5)
+func _measure(items := {twin_barrels = 1, volatile = 1, cluster = 1, arc_coil = 1}, hive := {glands = 1}) -> float:
+	await arena(items, hive, 5)
 	for i in 90:
 		var u := unit(["trooper", "trooper", "trooper", "mender", "crawler", "gunship"][i % 6], C + Vector2(-12 - i / 12 * 1.3, i % 12 * 1.4 - 8))
 		u.give({k = "amove", p = C + Vector2(30, 0)})
