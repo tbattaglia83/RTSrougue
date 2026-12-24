@@ -26,6 +26,15 @@ func _ready() -> void:
 	add_child(_music)
 
 
+## Sounds still playing when the game quits would be reported as leaks.
+func _exit_tree() -> void:
+	for p: AudioStreamPlayer in _players + [_music]:
+		p.stop()
+		p.stream = null
+	_streams.clear()
+	OS.delay_msec(80)   # the mixer lets go of them on its next turns
+
+
 func music(on: bool) -> void:
 	if on and not _music.playing:
 		_music.play()

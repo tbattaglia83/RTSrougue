@@ -75,6 +75,7 @@ func setup(world: World, controls: Controls) -> void:
 	w.run_over.connect(_on_run_over)
 	w.item_found.connect(_on_item)
 	w.cleared.connect(func(): _lift.visible = true)
+	c.mining_ordered.connect(step_done.bind("mine"))
 	w.boss_spawned.connect(func(_b): _boss_box.visible = true)
 	_boss_box.visible = Entity.ok(w.boss)
 	_lift.visible = w.phase == World.Phase.CLEARED     # a guest can join this late
@@ -158,7 +159,7 @@ func _build_top() -> void:
 # --------------------------------------------------------------- first steps
 ## [id, text]. Shown on stage 1 until every step is done once, or the player hides them.
 const STEPS := [
-	["mine", "Mine ore with your Rigs"],
+	["mine", "Send a Rig to mine (right-click ore)"],
 	["habitat", "Build a Habitat (Rig, then Q)"],
 	["barracks", "Build a Barracks (Rig, then W)"],
 	["trooper", "Train 4 Troopers (Barracks, then Q)"],
@@ -226,8 +227,6 @@ func step_done(id: String) -> void:
 func _check_steps() -> void:
 	if _hints == null:
 		return
-	if w.phase == World.Phase.PLAY and w.mine("worker").any(func(u): return u.cargo > 0):
-		step_done("mine")
 	for t in ["habitat", "barracks"]:
 		if w.has_ready(t):
 			step_done(t)
@@ -391,6 +390,11 @@ func _build_pause() -> void:
 	h.add_child(q)
 
 
+## Browsers on Windows keep Ctrl+number for their own tabs. Alt+number saves groups too, so name that one there.
+static func group_key(web := OS.has_feature("web")) -> String:
+	return "Alt" if web else "Ctrl"
+
+
 static func help_text() -> RichTextLabel:
 	var t := RichTextLabel.new()
 	t.bbcode_enabled = true
@@ -407,7 +411,7 @@ static func help_text() -> RichTextLabel:
 		["G / T", "Sell ore / flux for credits (Shift sells all)"],
 		["Arrows, screen edge", "Move the camera. Wheel zooms"],
 		["Tab / F2 / Space", "Idle Rig / whole army / base or latest attack"],
-		["Ctrl+1..9, 1..9", "Save and recall a group"],
+		[group_key() + "+1..9, 1..9", "Save and recall a group"],
 		["Hold Shift", "Queue orders, add to the selection, train 5"],
 		["Esc or P / M", "Pause / sound on or off"],
 	]

@@ -18,15 +18,9 @@ The last commit holds it as work in progress. Goal on Standard: the bot wins hal
 - Run: `godot --headless --fixed-fps 30 res://tests/autoplay.tscn -- seed=11 diff=1 runs=8`
 
 ## Known problems
-- `tests/rules` passes in full on Windows. The old failure was the test not counting the three spare Rigs.
-- `tests/input_test` on Windows: 131 passed, 3 failed (Shift+click adds, Shift+click removes, Courier step). Not looked into.
-- An unfinished Core counts as a Core, so placing a foundation prevents defeat.
-- Regrowth heals the boss at a tenth of what its text says.
-- Edge scrolling may keep going after the mouse leaves the game in a browser page (from reading the code, not tested).
-- Chrome keeps Ctrl+1-9 for its tabs, so saving groups needs another key in the browser version. Shift+number adds to a group and works.
-- "Mine ore" in the first-steps list ticks by itself. "THE WORLDHIVE HAS AWOKEN" is in capitals, unlike other messages.
-- The top of the boss runs under the interface at the default camera position. Purple Brutes stand out least on stage 5.
-- Never checked: a person playing it, real frame rate on a graphics card, how it sounds, the Windows .exe, Firefox and Safari.
+- Purple Brutes stand out least on stage 5.
+- In the browser version groups are saved with Alt+number, because Chrome keeps Ctrl+number. Not tried in a real browser; Chrome on Linux may keep Alt+number too.
+- Never checked: a person playing it, how it sounds, the Windows .exe, Firefox and Safari. Export templates are not installed on Tim's PC.
 
 ## Next: online co-op
 Decided: 3 players, one team, sharing one base. Nothing is built yet. The plan is join codes through a Cloudflare relay, following the multiplayer guide in the project's files (not in this repository).

@@ -190,6 +190,6 @@ func wake_boss() -> void:
 	var b := w.spawn_unit(DB.ENEMY, "boss", Vector2(98, 30))
 	w.boss = b
 	b.seen = true
-	w.message.emit("THE WORLDHIVE HAS AWOKEN", Color("ff3b4e"))
+	w.message.emit("The Worldhive has awoken", Color("ff3b4e"))
 	Sfx.play("roar")
 	w.boss_spawned.emit(b)

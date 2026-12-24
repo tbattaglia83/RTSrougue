@@ -227,7 +227,8 @@ func _enemy_mods(t: String, _u: Dictionary, s: Dictionary) -> Dictionary:
 	s.dmg *= Run.enemy_dmg_mult() * (1.0 + 0.08 * Run.en("fury"))
 	s.speed *= 1.0 + 0.1 * minf(Run.en("fury"), 6)
 	s.rate /= 1.0 + 0.08 * Run.en("adrenal")
-	s.regen = s.hp * 0.01 * Run.en("regrowth") * (0.1 if t == "boss" else 1.0)
+	# the boss has so much health that even 0.1% a second would beat a good army
+	s.regen = s.hp * 0.01 * Run.en("regrowth") * (0.01 if t == "boss" else 1.0)
 	match t:
 		"skitter":
 			s.dmg *= 1.0 + 0.2 * Run.en("mandibles")
@@ -377,7 +378,7 @@ func has_ready(type: String) -> bool:
 	return false
 
 
-## The oldest finished Core, or one still being built if that is all there is.
+## The oldest finished Core. A foundation doesn't count, except before the base has landed.
 func main_core() -> Building:
 	var half_built: Building = null
 	for e in ents:
@@ -386,7 +387,7 @@ func main_core() -> Building:
 				return e
 			if half_built == null:
 				half_built = e
-	return half_built
+	return half_built if phase == Phase.LANDING else null
 
 
 func supply_used() -> int:
