@@ -71,8 +71,11 @@ func _around(spread: float, up: float) -> Vector3:
 	return Vector3(cos(a) * spread, up, sin(a) * spread) * randf_range(0.4, 1.0)
 
 
-## Dust rolling outwards over the ground.
+## Dust rolling outwards over the ground, mostly in the colour of this stage's ground.
 func dust(p: Vector2, r: float, col := Color("c9ac90"), n := 8) -> void:
+	var w := get_parent() as World
+	if w:
+		col = col.lerp(w.stage.ground[2].lightened(0.3), 0.75)
 	for i in n:
 		var a := TAU * i / n + randf() * 0.6
 		var v := Vector3(cos(a), 0.12, sin(a))

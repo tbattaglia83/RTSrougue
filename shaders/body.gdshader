@@ -10,6 +10,8 @@ void fragment() {
 	float lit = COLOR.a;
 	vec3 c = COLOR.rgb * tint.rgb;
 	float edge = 1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0);
+	// white hulls in full sun would burn out to a flat patch, so the brightest colours give a little
+	c *= mix(1.0, 0.84, smoothstep(0.55, 0.95, min(c.r, min(c.g, c.b))) * lit);
 	ALBEDO = c * lit;
 	ROUGHNESS = 0.7;
 	SPECULAR = 0.3 * lit;
