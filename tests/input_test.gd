@@ -843,6 +843,7 @@ func t_lift_off() -> void:
 	check("killing the hive clears the stage", w.phase == World.Phase.CLEARED and hud._lift.visible)
 	await snap("cleared")
 	await wait(2.8)
+	check("the first steps rest once a stage is won", hud._hints == null or not hud._hints.visible)
 	check("then the summary shows what this stage brought", hud._summary.visible and hud._summary.find_children("*", "Label", true, false).any(func(l): return l.text == w.stage.name + " is yours"))
 	check("LIFT OFF stays clear of it", not hud._summary.get_global_rect().intersects(hud._lift.get_global_rect()))
 	var worlds := w

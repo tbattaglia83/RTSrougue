@@ -330,6 +330,7 @@ const STEPS := [
 	["courier", "Kill a Courier", "The hive buys chests too. Stop its Courier and take the money."],
 ]
 const STEPS_SHOWN := 2
+const CHEST_HINT := "You can pay for a chest. Right-click it with any unit."
 
 static var settings_path := "user://settings.cfg"
 
@@ -1247,6 +1248,10 @@ func _give_advice() -> void:
 		_idle_since = -1.0
 	elif _idle_since < 0:
 		_idle_since = w.time
+	var buying := w.ents.any(func(e): return e.team == DB.PLAYER and not e.is_building and e.order_kind() == "buy")
+	if buying and _advice.visible and _advice.text == CHEST_HINT:       # someone is on the way: enough said
+		_advice_tw.kill()
+		_advice.visible = false
 	if w.time < _advice_t:
 		return
 	var used := w.supply_used()
@@ -1258,8 +1263,8 @@ func _give_advice() -> void:
 		advise("idle", "%d Rig%s nothing to do. Press Tab, then right-click ore." % [n, " has" if n == 1 else "s have"], 60.0)
 	elif _hot > 0:
 		return            # no small talk in a fight
-	elif Run.stage <= 2 and w.chests.any(func(x): return x.known and x.cost <= Run.credits) and not w.ents.any(func(e): return e.team == DB.PLAYER and not e.is_building and e.order_kind() == "buy"):
-		advise("chest", "You can pay for a chest. Right-click it with any unit.", 90.0)
+	elif Run.stage <= 2 and w.chests.any(func(x): return x.known and x.cost <= Run.credits) and not buying:
+		advise("chest", CHEST_HINT, 90.0)
 	elif Run.stage <= 2 and Run.ore > 450:
 		advise("ore", "%d ore is lying around. Build, train, or sell some for chests (G)." % Run.ore, 90.0)
 
@@ -1284,6 +1289,8 @@ func advise(key: String, text: String, again: float) -> void:
 ## The stage is won: LIFT OFF, and a moment later what it brought and what comes next.
 func _on_cleared() -> void:
 	_lift.visible = true
+	if _hints:
+		_hints.visible = false         # no Couriers left to kill here; the next stage brings the list back
 	_banner.visible = false
 	_hive_card.visible = false
 	Sfx.heat(0.0)
