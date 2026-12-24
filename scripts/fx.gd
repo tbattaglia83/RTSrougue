@@ -6,6 +6,7 @@ extends Node3D
 
 const MAX_GLOW := 640
 const MAX_SMOKE := 384
+const GUNFIRE := Color("ffd08a")   # tracers in this colour get a muzzle flash
 
 var enabled := DisplayServer.get_name() != "headless"
 var live: Array = []          # {n, t, life, kind, ...}
@@ -154,6 +155,10 @@ func tracer(a: Vector3, b: Vector3, col: Color, thick := 0.07) -> void:
 	m.look_at_from_position((a + b) * 0.5, b, Vector3.UP if absf((b - a).normalized().y) < 0.99 else Vector3.RIGHT)
 	m.scale = Vector3(thick, thick, a.distance_to(b))
 	m.material_override.albedo_color = col
+	if col == GUNFIRE:
+		var big := 5.0 * thick + 0.12
+		puff(false, a, Vector3.ZERO, big, big * 1.9, 0.09, Color("ffc070"))
+		puff(false, b, _around(3.0, 3.0), 0.09, 0.03, 0.25, Color("ffe0a0"), 12.0, 1.5)
 	live.append({n = m, t = 0.0, life = 0.09, kind = "tracer", col = col})
 
 

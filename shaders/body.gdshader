@@ -13,7 +13,11 @@ void fragment() {
 	// white hulls in full sun would burn out to a flat patch, so the brightest colours give a little
 	c *= mix(1.0, 0.84, smoothstep(0.55, 0.95, min(c.r, min(c.g, c.b))) * lit);
 	ALBEDO = c * lit;
-	ROUGHNESS = 0.7;
-	SPECULAR = 0.3 * lit;
+	// bare grey metal shines, paint has a soft sheen, dark rubber and skin stay dull
+	float top = max(c.r, max(c.g, c.b));
+	float grey = 1.0 - smoothstep(0.08, 0.35, (top - min(c.r, min(c.g, c.b))) / max(top, 0.01));
+	float metal = grey * smoothstep(0.12, 0.3, top) * (1.0 - smoothstep(0.55, 0.75, top));
+	ROUGHNESS = mix(0.62, 0.38, metal);
+	SPECULAR = mix(0.3, 0.75, metal) * lit;
 	EMISSION = c * (1.0 - lit) * 1.15 + rim_col * edge * edge * edge * rim_amount * lit + vec3(1.0, 0.8, 0.7) * flash * 0.22;
 }

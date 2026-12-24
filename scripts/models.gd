@@ -21,6 +21,9 @@ static func make(model_name: String) -> Node3D:
 	var root: Node3D = scene(model_name).instantiate()
 	for m: MeshInstance3D in meshes(root):
 		m.material_override = _hive if model_name in HIVE else _body
+	# models face away from the camera: turn buildings round, so that doors and windows show
+	if DB.BUILDINGS.has(model_name) and model_name not in HIVE and root.find_child("Turret", true, false) == null:
+		root.rotation.y = PI
 	return root
 
 
@@ -37,6 +40,49 @@ static func meshes(root: Node) -> Array:
 static func set_param(list: Array, param: StringName, value: Variant) -> void:
 	for m: MeshInstance3D in list:
 		m.set_instance_shader_parameter(param, value)
+
+
+## Working parts of a building, by name: Lit (windows and gates) shows and Pump moves while it
+## trains, Barrel kicks back with each shot. Badly hurt buildings burn.
+static func animate_building(b: Building, delta: float) -> void:
+	var busy: bool = b.progress >= 1.0 and not b.queue.is_empty()
+	if b.parts.has("Lit"):
+		b.parts.Lit.visible = busy
+	if b.parts.has("Pump"):
+		var up := absf(sin(b.w.time * 5.0)) * 0.22 if busy else 0.0
+		b.parts.Pump.position.y = lerpf(b.parts.Pump.position.y, _rest(b.parts.Pump).y + up, minf(1.0, delta * 12.0))
+	if b.parts.has("Barrel"):
+		b.parts.Barrel.position.z = _rest(b.parts.Barrel).z + 0.26 * clampf(1.0 - (b.st.rate - b.cd) / 0.22, 0.0, 1.0)
+	if b.lift > 0.1 or b.progress < 1.0:
+		return
+	if b.type == "foundry" and busy and randf() < delta * 7.0:
+		var at: Vector3 = [Vector3(-0.62, 2.9, -1.3), Vector3(-1.3, 2.6, -1.3)].pick_random()
+		b.w.fx.puff(true, b.position + at, Vector3(0.8, 2.6, 0.2), 0.2, 0.75, 1.8, Color(0.3, 0.28, 0.28, 0.5))
+	var hurt := 1.0 - b.hp / b.max_hp
+	if hurt > 0.5 and randf() < delta * 9.0 * hurt:
+		var p := b.position + Vector3(randf_range(-0.5, 0.5) * b.size * 0.7, b.height * 0.7, randf_range(-0.5, 0.5) * b.size * 0.7)
+		b.w.fx.puff(true, p, Vector3(0.9, 3.2, 0.2), 0.3, 1.1, 1.7, Color(0.13, 0.12, 0.13, 0.6))
+		b.w.fx.puff(false, p, Vector3(0, 2.2, 0), 0.5, 0.15, 0.5, Color("ff8a3c"))
+
+
+## Barrel recoil, the drill of a Rig at work, and the bounce of infantry on the march.
+static func animate_unit(u: Unit, delta: float) -> void:
+	if u.parts.has("Barrel"):
+		u.parts.Barrel.position.z = _rest(u.parts.Barrel).z + u.recoil * 0.4
+	if u.parts.has("Drill") and u.mine_t > 0.0:
+		u.parts.Drill.rotation.z += delta * 22.0
+		if randf() < delta * 9.0:
+			var tip := Vector3(-sin(u.model.rotation.y), 0.55, -cos(u.model.rotation.y)) * Vector3(1.4, 1, 1.4)
+			u.w.fx.puff(false, u.position + tip, Vector3(randf_range(-2, 2), randf_range(2, 4), randf_range(-2, 2)), 0.09, 0.03, 0.4, Color("8ff3ff"), 12.0, 1.0)
+	if u.parts.has("LegL") and u.d.get("ability", "") != "" and u.moving:
+		u.model.position.y = absf(cos(u.walk)) * 0.07
+		u.model.rotation.z = sin(u.walk) * 0.035
+
+
+static func _rest(part: Node3D) -> Vector3:
+	if not part.has_meta(&"rest"):
+		part.set_meta(&"rest", part.position)
+	return part.get_meta(&"rest")
 
 
 ## Sun, ambient light and tonemapping for a stage.
