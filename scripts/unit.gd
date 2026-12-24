@@ -5,6 +5,7 @@ var orders: Array = []       # current order first; empty = idle
 var target: Variant = null   # Entity being attacked, healed or chased
 var cd := 0.0
 var think := 0.0
+var wait := 0.0              # in range and reloading: nothing to decide until then
 var home := Vector2.ZERO
 var facing := 0.0
 var aim := 0.0
@@ -78,6 +79,7 @@ func done() -> void:
 
 func _begin() -> void:
 	target = null
+	wait = 0.0
 	path = PackedVector2Array()
 	path_goal = Vector2.INF
 	stuck_t = 0.0
@@ -114,6 +116,10 @@ func tick(dt: float) -> void:
 	repath_t -= dt
 	ability_cd = maxf(0.0, ability_cd - dt)
 	drive_t = maxf(0.0, drive_t - dt)
+	wait -= dt
+	if wait > 0 and cd > 0 and Entity.ok(target):
+		_separate()
+		return
 	match order_kind():
 		"idle": _tick_idle(dt)
 		"move":
@@ -172,6 +178,7 @@ func engage(t: Entity, dt: float) -> void:
 				cd = maxf(cd, -dt) + st.rate / (1.6 if drive_t > 0 else 1.0)
 				recoil = 1.0
 				w.attack(self, t)
+		wait = minf(cd, 0.2)
 	else:
 		step_to(t.pos, attack_range() + radius + t.radius - 0.1, dt)
 

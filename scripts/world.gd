@@ -48,6 +48,7 @@ var _fog := PackedByteArray()          # smoothed brightness, 0..255
 var _explored := PackedByteArray()
 var _fog_tex: ImageTexture
 var _stamps := {}
+var _offsets := {}
 var ground_mat: ShaderMaterial
 
 
@@ -1025,6 +1026,12 @@ func _update_vision(dt: float) -> void:
 		if done.has(key):
 			continue
 		done[key] = true
+		if cx >= r and cy >= r and cx < FOG - r and cy < FOG - r:
+			var at := cy * FOG + cx
+			for o in _stamp_offsets(r):
+				_vision[at + o] = 1
+				_explored[at + o] = 1
+			continue
 		for o: Vector2i in _stamp(r):
 			var x := cx + o.x
 			var y := cy + o.y
@@ -1051,6 +1058,15 @@ func _update_vision(dt: float) -> void:
 			if have != want:
 				_fog[i] = mini(have + 60, want) if have < want else maxi(have - 24, want)
 		_fog_tex.update(Image.create_from_data(FOG, FOG, false, Image.FORMAT_R8, _fog))
+
+
+func _stamp_offsets(r: int) -> PackedInt32Array:
+	if not _offsets.has(r):
+		var a := PackedInt32Array()
+		for o in _stamp(r):
+			a.append(o.y * FOG + o.x)
+		_offsets[r] = a
+	return _offsets[r]
 
 
 func _stamp(r: int) -> Array:
