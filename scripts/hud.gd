@@ -1060,7 +1060,11 @@ func _next_toast() -> void:
 	h.add_child(v)
 	v.add_child(UI.label(DB.TIER_NAMES[d.tier] + " item", 15, col, true))
 	v.add_child(UI.label(d.name, 25, UI.TEXT, true))
-	v.add_child(UI.label(d.desc, 17, UI.DIM))
+	var text := UI.label(d.desc, 17, UI.DIM)
+	if text.get_minimum_size().x > 540:      # a wider one would push into the panels at the sides
+		text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		text.custom_minimum_size.x = 540
+	v.add_child(text)
 	_toast_box.add_child(p)
 	p.modulate.a = 0.0
 	var tw := p.create_tween()

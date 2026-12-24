@@ -31,10 +31,15 @@ var scout_goal := Vector2.INF
 var hive_shut := 0.0          # credits recovered from Couriers
 
 
+var gifts := {}
+
+
 func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		var kv := a.split("=")
-		if kv.size() == 2 and opt.has(kv[0]):
+		if kv.size() == 2 and kv[0] in ["mine", "hive"]:
+			gifts[kv[0]] = kv[1].split(",")        # item ids that a side starts the run with
+		elif kv.size() == 2 and opt.has(kv[0]):
 			opt[kv[0]] = float(kv[1])
 	var wins := 0
 	for i in int(opt.runs):
@@ -47,6 +52,9 @@ func _ready() -> void:
 func _play(s: int) -> bool:
 	seed(s)
 	Run.reset(int(opt.diff))
+	for side in gifts:
+		for id in gifts[side]:
+			Run.add_item(id, side == "hive")
 	while true:
 		await _stage(s)
 		if result == "next" and Run.stage < int(opt.stop):
