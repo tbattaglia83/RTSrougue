@@ -74,7 +74,7 @@ func _play(s: int) -> bool:
 			continue
 		print("RUN seed %d diff %d: %s at stage %d, %s, kills %d, items %s, hive %s" % [s, opt.diff, "WON" if result == "won" else result.to_upper(),
 				Run.stage, _clock(Run.time), Run.kills, _bag(Run.items), str(_bag(Run.enemy_items)) + " " + str(Run.enemy_items) if opt.v else _bag(Run.enemy_items)])
-		print("BUILD seed %d mix %d shares %s trained %s items %s hive %s" % [s, opt.mix, str(_shares()), str(trained), str(Run.items), str(Run.enemy_items)])
+		print("BUILD seed %d mix %d research %d shares %s trained %s items %s hive %s" % [s, opt.mix, Run.research.size(), str(_shares()), str(trained), str(Run.items), str(Run.enemy_items)])
 		w.queue_free()
 		await get_tree().process_frame
 		await get_tree().process_frame
