@@ -588,6 +588,17 @@ func t_minimap_camera() -> void:
 		await wait(0.3)
 		await move(Vector2(800, 450))
 		check("the screen edge moves the camera", c.focus.x < f.x)
+		# leaving the window: a browser goes on reporting the last position, here the edge
+		await move(Vector2(2, 450))
+		await wait(0.2)
+		get_window().propagate_notification(NOTIFICATION_WM_MOUSE_EXIT)
+		f = c.focus
+		await wait(0.3)
+		check("the camera stops when the pointer leaves the window", c.focus == f, str(c.focus - f))
+		get_window().propagate_notification(NOTIFICATION_WM_MOUSE_ENTER)
+		await wait(0.2)
+		check("and goes on when it comes back", c.focus.x < f.x)
+		await move(Vector2(800, 450))
 	else:
 		print("SKIP  arrow keys and screen edge: the window has no focus here")
 

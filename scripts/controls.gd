@@ -25,6 +25,7 @@ var _double := false
 var _last_type := ""
 var _idle_i := 0
 var _group_tap := {}
+static var _mouse_in := true    # a browser keeps reporting the last position after the pointer has left the page
 
 
 func setup(world: World) -> void:
@@ -58,7 +59,7 @@ func _process(delta: float) -> void:
 		if Input.is_key_pressed(KEY_DOWN): v.y += 1
 		var m := get_viewport().get_mouse_position()
 		var s := get_viewport().get_visible_rect().size
-		if not dragging and Rect2(Vector2.ZERO, s).has_point(m):
+		if _mouse_in and not dragging and Rect2(Vector2.ZERO, s).has_point(m):
 			if m.x < 6: v.x -= 1
 			if m.x > s.x - 6: v.x += 1
 			if m.y < 6: v.y -= 1
@@ -156,6 +157,8 @@ func can_command() -> bool:
 # --------------------------------------------------------------------- input
 ## A drag that has started belongs to the map, even when the pointer is over a panel.
 func _input(ev: InputEvent) -> void:
+	if ev is InputEventMouseMotion:
+		_mouse_in = true
 	if drag_from == Vector2.INF and pan_from == Vector2.INF:
 		return
 	if ev is InputEventMouseMotion or (ev is InputEventMouseButton and not ev.pressed and ev.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_MIDDLE]):
@@ -164,6 +167,10 @@ func _input(ev: InputEvent) -> void:
 
 
 func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_MOUSE_EXIT:
+		_mouse_in = false
+	elif what == NOTIFICATION_WM_MOUSE_ENTER:
+		_mouse_in = true
 	if what == NOTIFICATION_PAUSED or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
 		drag_from = Vector2.INF
 		pan_from = Vector2.INF
