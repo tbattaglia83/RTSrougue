@@ -2,7 +2,7 @@ class_name EnemyAI
 extends RefCounted
 ## The hive: mines, grows an army, attacks in waves, and sends Couriers to buy chests.
 
-const MONEY_PER_ORE := 0.11
+const MONEY_PER_ORE := 0.22
 const COURIER_GAP := 45.0
 
 var w: World
@@ -150,6 +150,7 @@ func _shop() -> void:
 	u.give({k = "buy", c = best})
 	u.give({k = "move", p = from.pos}, true)
 	courier = u
+	w.message.emit("A Courier is off to buy a chest for the hive", DB.ENEMY_COLOR)
 
 
 func _attack_wave() -> void:
@@ -157,7 +158,7 @@ func _attack_wave() -> void:
 	wave_no += 1
 	var list := army().filter(func(u): return u.orders.is_empty())
 	list.shuffle()
-	var frac := minf(0.85, (0.45 + 0.08 * wave_no) * (1.0 + 0.12 * Run.en("swarm")))
+	var frac := minf(0.85, 0.45 + 0.08 * wave_no) * (1.0 + 0.12 * Run.en("swarm"))
 	var n := clampi(int(ceil(list.size() * frac)), 0, list.size())
 	if n == 0:
 		return
@@ -180,7 +181,7 @@ func pick_goal() -> Vector2:
 func on_hit(t: Entity, src: Entity) -> void:
 	if src.is_building:
 		return
-	for e in w.near(t.pos, 8.0):
+	for e in w.near(t.pos, 12.0):
 		if e.team == DB.ENEMY and not e.is_building:
 			e.alert(src)
 

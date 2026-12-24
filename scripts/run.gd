@@ -4,7 +4,10 @@ extends Node
 signal items_changed
 
 const ORE_PRICE := 0.5
-const FLUX_PRICE := 1.0
+const FLUX_PRICE := 0.7
+# Enemy strength per stage. Stage 6 is lower because the boss has its own numbers.
+const HP_BY_STAGE := [1.0, 2.1, 3.8, 6.0, 8.6, 1.8]
+const DMG_BY_STAGE := [1.0, 1.5, 2.0, 2.7, 3.4, 1.5]
 
 var stage := 1
 var difficulty := 1
@@ -61,15 +64,15 @@ func diff() -> Dictionary:
 
 ## Enemies get tougher every stage and, slowly, every minute.
 func enemy_hp_mult() -> float:
-	return (1.0 + 0.16 * (stage - 1) + time / 60.0 * 0.008) * diff().hp
+	return (HP_BY_STAGE[stage - 1] + time / 60.0 * 0.008) * diff().hp
 
 
 func enemy_dmg_mult() -> float:
-	return (1.0 + 0.10 * (stage - 1) + time / 60.0 * 0.005) * diff().dmg
+	return (DMG_BY_STAGE[stage - 1] + time / 60.0 * 0.005) * diff().dmg
 
 
 func chest_cost(tier: String) -> int:
-	var scale: float = [1.0, 1.3, 1.7, 2.1, 2.6, 2.6][stage - 1]
+	var scale: float = [1.0, 1.6, 2.5, 3.6, 5.0, 5.0][stage - 1]
 	return int(round(DB.CHESTS[tier].cost * scale))
 
 
@@ -82,17 +85,23 @@ func sell(kind: String, amount: int) -> int:
 	amount = mini(amount, have)
 	if amount <= 0:
 		return 0
-	var got := maxi(1, int(round(amount * price(kind))))
 	set(kind, have - amount)
+	# in lots of 50, so that one big sale pays the same as many small ones
+	var sum := 0.0
+	while amount > 0:
+		var lot := mini(amount, 50)
+		sum += lot * price(kind)
+		market[kind] = maxf(0.4, market[kind] * (1.0 - 0.05 * lot / 50.0))
+		amount -= lot
+	var got := maxi(1, int(round(sum)))
 	credits += got
-	market[kind] = maxf(0.4, market[kind] * (1.0 - 0.05 * amount / 50.0))
 	return got
 
 
 func tick(dt: float) -> void:
 	time += dt
 	for k in market:
-		market[k] = minf(1.0, market[k] + 0.006 * dt)
+		market[k] = minf(1.0, market[k] + 0.004 * dt)
 
 
 func can_afford(d: Dictionary) -> bool:

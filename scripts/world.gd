@@ -131,7 +131,7 @@ func _enemy_mods(t: String, _u: Dictionary, s: Dictionary) -> Dictionary:
 		"skitter":
 			s.dmg *= 1.0 + 0.2 * Run.en("mandibles")
 		"brute":
-			s.armor += 2 * Run.en("hide")
+			s.armor += Run.en("hide")
 		"spitter":
 			if Run.en("glands") > 0:
 				s.splash = 1.0 + 0.4 * Run.en("glands")
@@ -648,7 +648,7 @@ func hit(t: Entity, dmg: float, src: Variant) -> void:
 	if src != null and src.st.crit > 0 and randf() < src.st.crit:
 		dmg *= 2.0
 		crit = true
-	dmg = maxf(0.5, dmg - t.st.armor)
+	dmg = maxf(dmg * 0.2, dmg - t.st.armor)   # armour never stops everything
 	if t.shield > 0:
 		var s := minf(t.shield, dmg)
 		t.shield -= s
@@ -844,7 +844,11 @@ func _land() -> void:
 			var b := place_building(DB.PLAYER, s.type, at, s.progress)
 			b.hp = b.max_hp * minf(1.0, s.hp + 0.35)
 		var i := 0
-		for s in Run.saved_units:
+		# the Core always has a few spare Rigs, so a stage never starts without an economy
+		var crew := Run.saved_units.duplicate()
+		for n in 3 - crew.filter(func(s): return s.type == "worker").size():
+			crew.append({type = "worker", hp = 1.0})
+		for s in crew:
 			var a := i * 2.4
 			var u := spawn_unit(DB.PLAYER, s.type, nearest_free(START + Vector2.from_angle(a) * (4.5 + 0.55 * sqrt(i) * 1.6)))
 			u.hp = u.max_hp * minf(1.0, s.hp + 0.35)
