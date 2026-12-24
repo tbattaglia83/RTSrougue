@@ -1,9 +1,11 @@
 extends Node3D
 ## Contact sheets of the Blender models in game light. Usage, as for tests/shot.gd:
 ##   res://tests/contact.tscn -- <out_dir> <stage 1-6> <sheet>
-## Sheets: units, hive, buildings, scenery, fx (moments in the real game), or a list of model names such as brute,wasp
+## Sheets: army, base, units, hive, buildings, scenery, fx (moments in the real game), or a list of model names such as brute,wasp
 
 const SHEETS := {
+	"army": ["worker", "trooper", "mender", "crawler", "gunship"],
+	"base": ["core", "barracks", "foundry", "habitat", "turret"],
 	"units": ["worker", "trooper", "mender", "crawler", "gunship", "turret", "chest_small", "chest_large", "chest_legend"],
 	"hive": ["skitter", "spitter", "brute", "wasp", "gatherer", "courier", "spine", "spawner"],
 	"buildings": ["core", "barracks", "foundry", "habitat", "heart", "ore_a", "ore_b", "vent"],
@@ -50,7 +52,7 @@ func _ready() -> void:
 	cam.fov = 30
 	add_child(cam)
 	for shot in [["close", 0.5], ["top", 0.98]]:
-		var dist: float = at.x * 1.12 + tall
+		var dist: float = at.x * 0.95 + tall
 		var mid := Vector3(at.x * 0.5, tall * 0.3, 0)
 		cam.look_at_from_position(mid + Vector3(0, sin(shot[1]), cos(shot[1])) * dist, mid)
 		for i in 3:

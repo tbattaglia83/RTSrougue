@@ -6,6 +6,8 @@ extends Node3D
 
 const MAX_GLOW := 640
 const MAX_SMOKE := 384
+const MAX_LIGHTS := 14
+const GUNFIRE := Color("ffd08a")   # tracers in this colour get a muzzle flash
 
 var enabled := DisplayServer.get_name() != "headless"
 var live: Array = []          # {n, t, life, kind, ...}
@@ -19,6 +21,7 @@ var _now := 0.0
 var _glow: MultiMeshInstance3D
 var _smoke: MultiMeshInstance3D
 var _next := [0, 0]
+var _lit := 0                 # flashes of light burning now
 var _glint_t := 0.0
 var _beam_mat := ShaderMaterial.new()
 var _quad_up := QuadMesh.new()
@@ -36,6 +39,27 @@ func _init() -> void:
 	if enabled:
 		_glow = _swarm(MAX_GLOW, preload("res://shaders/puff.gdshader"))
 		_smoke = _swarm(MAX_SMOKE, preload("res://shaders/puff_smoke.gdshader"))
+
+
+## A flash that lights up the ground and everyone around. Forward+ only.
+func flash(at: Vector3, col: Color, reach: float, power: float, life: float) -> void:
+	if not enabled or not Models.fancy() or _lit >= MAX_LIGHTS:
+		return
+	var pool: Array = _pool.get_or_add("light", [])
+	var l: OmniLight3D
+	if pool.is_empty():
+		l = OmniLight3D.new()
+		l.light_specular = 0.3
+		add_child(l)
+	else:
+		l = pool.pop_back()
+		l.visible = true
+	l.position = at + Vector3(0, 0.8, 0)
+	l.light_color = col
+	l.omni_range = reach
+	l.light_energy = power
+	_lit += 1
+	live.append({n = l, t = 0.0, life = life, kind = "light", power = power})
 
 
 func _swarm(count: int, shader: Shader) -> MultiMeshInstance3D:
@@ -74,8 +98,11 @@ func _around(spread: float, up: float) -> Vector3:
 	return Vector3(cos(a) * spread, up, sin(a) * spread) * randf_range(0.4, 1.0)
 
 
-## Dust rolling outwards over the ground.
+## Dust rolling outwards over the ground, mostly in the colour of this stage's ground.
 func dust(p: Vector2, r: float, col := Color("c9ac90"), n := 8) -> void:
+	var w := get_parent() as World
+	if w:
+		col = col.lerp(w.stage.ground[2].lightened(0.3), 0.75)
 	for i in n:
 		var a := TAU * i / n + randf() * 0.6
 		var v := Vector3(cos(a), 0.12, sin(a))
@@ -169,7 +196,55 @@ func corpse(e: Entity) -> void:
 		m.queue_free())
 
 
-func _splat(p: Vector2, r: float) -> void:
+## What is left of the player's machines: soldiers fall over, gunships crash, vehicles and
+## buildings slump, burn for a while and sink into the ground.
+func wreck(e: Entity) -> void:
+	if not enabled or not e.seen or _corpses >= 48:
+		return
+	_corpses += 1
+	var m: Node3D = e.model
+	m.reparent(self)
+	var skins: Array = e.mesh_list
+	Models.set_param(skins, &"flash", 0.0)
+	for part in ["Lit", "Cargo"]:
+		var p := m.find_child(part, true, false)
+		if p:
+			p.visible = false
+	var soldier: bool = e.type in ["trooper", "mender"]
+	var side := 1.0 if randf() < 0.5 else -1.0
+	var tw := m.create_tween()
+	if soldier:
+		tw.tween_property(m, "rotation:x", 1.5, 0.45).set_trans(Tween.TRANS_BOUNCE).set_ease(Tween.EASE_OUT)
+		tw.parallel().tween_property(m, "position:y", 0.3, 0.3)
+	elif e.is_building:
+		tw.tween_property(m, "position:y", -e.height * 0.32, 0.9).set_trans(Tween.TRANS_BOUNCE).set_ease(Tween.EASE_OUT)
+		tw.parallel().tween_property(m, "rotation:z", 0.09 * side, 0.9)
+	else:
+		tw.tween_property(m, "position:y", 0.0 if e.air else -0.15, 0.6 if e.air else 0.25).set_ease(Tween.EASE_IN)
+		tw.parallel().tween_property(m, "rotation:z", (0.5 if e.air else 0.14) * side, 0.5)
+		if e.air:
+			tw.parallel().tween_property(m, "rotation:y", m.rotation.y + 2.4 * side, 0.6)
+	tw.parallel().tween_method(func(k: float): Models.set_param(skins, &"tint", Color.WHITE.lerp(Color(0.4, 0.37, 0.36), k)), 0.0, 1.0, 0.35)
+	if not soldier:
+		_splat(e.pos, e.radius * 1.3, Color("1c1614"))
+		if e.air:
+			tw.tween_callback(burst.bind(Vector3(e.pos.x, 0.5, e.pos.y), Color("ff9a4a"), 1.6, 8))
+		var wide := e.radius * 0.5
+		var top := maxf(1.0, e.height * (0.5 if e.is_building else 0.9))
+		for i in (16 if e.is_building else 9):
+			tw.tween_callback(func():
+				puff(true, m.position + _around(wide, 0.0) + Vector3(0, top, 0), Vector3(0.3, 1.9, 0.2), 0.6, 1.8, 1.7, Color(0.13, 0.12, 0.12, 0.7))
+				puff(false, m.position + _around(wide, 0.0) + Vector3(0, top, 0), Vector3(0, 1.8, 0), 0.6, 0.12, 0.5, Color("ff8a3c")))
+			tw.tween_interval(0.2)
+	else:
+		tw.tween_interval(randf_range(1.6, 2.6))
+	tw.tween_property(m, "position:y", -maxf(1.6, e.height), 1.6).set_ease(Tween.EASE_IN)
+	tw.tween_callback(func():
+		_corpses -= 1
+		m.queue_free())
+
+
+func _splat(p: Vector2, r: float, stain := Color.TRANSPARENT) -> void:
 	var pool: Array = _pool.get_or_add("splat", [])
 	var m: MeshInstance3D
 	if pool.is_empty():
@@ -184,7 +259,7 @@ func _splat(p: Vector2, r: float) -> void:
 	m.position = Vector3(p.x, 0.03 + 0.03 * randf(), p.y)
 	m.rotation.y = randf() * TAU
 	m.set_instance_shader_parameter(&"kind", randf() * 9.0)
-	live.append({n = m, t = 0.0, life = 9.0, kind = "splat", col = Color("3d1030").lerp(Color("541529"), randf()), size = r * 2.6})
+	live.append({n = m, t = 0.0, life = 9.0, kind = "splat", col = stain if stain.a > 0.0 else Color("3d1030").lerp(Color("541529"), randf()), size = r * 2.6})
 
 
 func _glints() -> void:
@@ -236,6 +311,10 @@ func tracer(a: Vector3, b: Vector3, col: Color, thick := 0.07) -> void:
 	m.look_at_from_position((a + b) * 0.5, b, Vector3.UP if absf((b - a).normalized().y) < 0.99 else Vector3.RIGHT)
 	m.scale = Vector3(thick, thick, a.distance_to(b))
 	m.material_override.albedo_color = col
+	if col == GUNFIRE:
+		var big := 5.0 * thick + 0.12
+		puff(false, a, Vector3.ZERO, big, big * 1.9, 0.09, Color("ffc070"))
+		puff(false, b, _around(3.0, 3.0), 0.09, 0.03, 0.25, Color("ffe0a0"), 12.0, 1.5)
 	live.append({n = m, t = 0.0, life = 0.09, kind = "tracer", col = col})
 
 
@@ -246,6 +325,8 @@ func burst(at: Vector3, col: Color, size := 1.0, sparks := 8) -> void:
 	puff(false, at, Vector3.ZERO, size * 0.6, size * 1.1, 0.2, Color(1, 0.95, 0.85))
 	for i in sparks:
 		puff(false, at, _around(4.5, randf_range(2, 7)) * sqrt(size), 0.13, 0.05, randf_range(0.4, 0.8), col.lightened(0.2), 14.0, 1.6)
+	if size >= 0.9:
+		flash(at, col.lerp(Color("ffb060"), 0.4), 3.0 + size * 2.4, 0.5 + size * 0.6, 0.16 + size * 0.06)
 	if size < 1.4:
 		return
 	var grey := col.lerp(Color("4a4244"), 0.72)
@@ -318,6 +399,8 @@ func _process(delta: float) -> void:
 		var k: float = e.t / e.life
 		if k >= 1.0:
 			live.remove_at(i)
+			if e.kind == "light":
+				_lit -= 1
 			if e.kind == "tele":
 				e.n.queue_free()
 			else:
@@ -327,6 +410,8 @@ func _process(delta: float) -> void:
 		match e.kind:
 			"tracer":
 				e.n.material_override.albedo_color = Color(e.col, 1.0 - k)
+			"light":
+				e.n.light_energy = e.power * (1.0 - k) * (1.0 - k)
 			"ring":
 				var s: float = e.size * (0.25 + 0.75 * sqrt(k))
 				e.n.scale = Vector3(s, 1, s)

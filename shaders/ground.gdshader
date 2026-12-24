@@ -2,6 +2,7 @@ shader_type spatial;
 // Calm ground: two close base colours in big soft patches, fine grain, thin cracks,
 // and one accent (sand ripples, snow, puddles, embers, veins) that differs per stage.
 // detail_tex: r = soft clouds, g = distance to a crack, b = grain, a = second clouds.
+#include "res://shaders/paint.gdshaderinc"
 uniform sampler2D detail_tex : repeat_enable, filter_linear_mipmap;
 uniform vec3 col_a : source_color;
 uniform vec3 col_b : source_color;
@@ -13,12 +14,21 @@ uniform float ripples = 0.0;
 uniform float crack = 0.25;              // darkness of the cracks
 uniform vec3 crack_glow : source_color = vec3(0.0);
 uniform float grain = 0.22;
+uniform float bump = 0.6;                // how much light picks out dunes, stones and crack edges
 uniform vec4 creep[14]; // xy = centre, z = radius
 uniform int creep_count = 0;
 varying vec2 wp;
 
 void vertex() {
 	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz;
+}
+
+// Height of the ground, only for lighting: soft swells, small stones and sunken cracks.
+float height_at(vec2 p) {
+	vec4 mid = texture(detail_tex, p.yx * 0.047 + 0.37);
+	vec4 near = texture(detail_tex, p * 0.19);
+	float wave = sin(p.x * 2.1 + p.y * 3.4 + (mid.a - 0.5) * 9.0);
+	return mid.r * 1.1 + near.r * 0.11 + smoothstep(0.0, 0.09, mid.g) * 0.06 * smoothstep(0.35, 0.65, mid.r) + wave * ripples * 0.05;
 }
 
 void fragment() {
@@ -45,8 +55,12 @@ void fragment() {
 	}
 	float vein = 1.0 - smoothstep(0.02, 0.16, texture(detail_tex, wp * 0.1).g);
 	vec3 creep_col = mix(vec3(0.24, 0.185, 0.26), vec3(0.37, 0.23, 0.35), vein * 0.8) * (1.0 + fine * 0.3);
-	c = mix(c, creep_col, cr);
+	c = mix(c, paint(creep_col), cr);
 	ALBEDO = c;
+	float h = height_at(wp);
+	vec2 slope = vec2(height_at(wp + vec2(0.12, 0.0)) - h, height_at(wp + vec2(0.0, 0.12)) - h) / 0.12;
+	slope *= 1.0 - 0.85 * acc * min(1.0, accent_shine * 2.0) * (1.0 - cr);     // puddles and ice lie flat
+	NORMAL = normalize(mat3(VIEW_MATRIX) * normalize(vec3(-slope.x, 1.0 / bump, -slope.y)));
 	EMISSION = glow * (1.0 - cr);
 	ROUGHNESS = mix(mix(0.95, 0.35, acc * accent_shine), 0.55, cr);
 	SPECULAR = mix(mix(0.1, 0.5, acc * accent_shine), 0.3, cr);

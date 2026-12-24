@@ -1,6 +1,7 @@
 shader_type spatial;
 render_mode specular_disabled;
 // Rocks and small props, drawn as MultiMeshes. Vertex alpha 0 marks a glowing face.
+#include "res://shaders/paint.gdshaderinc"
 uniform vec3 tint : source_color = vec3(1.0);
 uniform sampler2D detail_tex : repeat_enable, filter_linear_mipmap;    // see ground.gdshader
 uniform float detail = 0.0;              // stone grain and dark streaks
@@ -14,7 +15,8 @@ void vertex() {
 }
 
 void fragment() {
-	vec3 c = COLOR.rgb * tint;
+	vec3 raw = paint(COLOR.rgb);
+	vec3 c = raw * tint;
 	if (detail > 0.0) {
 		vec4 side = texture(detail_tex, vec2(wp.x + wp.z, wp.y * 2.4) * 0.13);
 		vec4 top = texture(detail_tex, wp.xz * 0.17);
@@ -23,6 +25,6 @@ void fragment() {
 		c *= 1.0 + detail * ((t.b - 0.5) * 0.7 + (t.r - 0.5) * 0.7 - (1.0 - smoothstep(0.01, 0.07, t.g)) * 0.3);
 	}
 	ALBEDO = c * COLOR.a;
-	EMISSION = COLOR.rgb * (1.0 - COLOR.a) * 0.9;
+	EMISSION = raw * (1.0 - COLOR.a) * 0.9;
 	ROUGHNESS = 0.95;
 }

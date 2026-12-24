@@ -504,6 +504,7 @@ func update_visual(delta: float) -> void:
 		_show_siege(delta)
 	if parts.has("Spin"):
 		parts.Spin.rotation.y += delta * 3.0
+	Models.animate_unit(self, delta)
 	_trail(delta)
 	if d.proj == "melee" and not is_worker():
 		model.position = Vector3(-sin(model.rotation.y), 0, -cos(model.rotation.y)) * recoil * 0.4

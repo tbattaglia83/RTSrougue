@@ -33,7 +33,7 @@ func _shoot(t: String) -> void:
 	m.rotation.y = PI + 0.6 if not t.begins_with("chest") else PI + 0.45
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-40, 35, 0)
-	sun.light_energy = 1.5
+	sun.light_energy = 2.2 if Models.fancy() else 1.5
 	vp.add_child(sun)
 	var we := WorldEnvironment.new()
 	we.environment = Environment.new()
