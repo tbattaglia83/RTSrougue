@@ -9,23 +9,21 @@ The game runs from this commit, start to finish. Open the folder in Godot 4.8 an
 - Tests in `tests/`: `rules`, `input_test`, `boss_test`, `autoplay` (a bot that plays whole runs), `smoke`, `shot`, `tour` and `contact` (pictures).
 - `tools/build.sh` makes Windows and Linux builds. There is no browser version: Tim decided against one on 24 December 2026.
 
-## State of the balance work (stopped partway)
-The last commit holds it as work in progress. Goal on Standard: the bot wins half to two thirds of runs, 5-9 minutes a stage.
-- Last batch, before the final edits: 3 of 8 runs won. Losses: three on stage 5, one on stage 4, one on stage 3. Wins took about 30 minutes. Stage 2 was short, about 4-5 minutes. Hive 2-5 chests a stage, player 7-12.
-- After it, two single reruns of lost seeds: 16 won, 18 lost on stage 4.
-- The final edits have not been measured at all: Thick Hide +1 armour (was +2), armour lets at least 20% of damage through, and the Core always lands with at least 3 Rigs.
-- Calm and Brutal still need checking against the final numbers.
-- Run: `godot --headless --fixed-fps 30 res://tests/autoplay.tscn -- seed=11 diff=1 runs=8`
+## Balance
+Goal on Standard: the bot wins half to two thirds of runs, 5-9 minutes a stage.
+- First round, before the 41 items and the new buildings: Standard 9 of 16 won, Calm 8 of 8, Brutal 2 of 8. Stage 1 took about 6 minutes and was too quiet in its first two.
+- A second round with everything in is under way. Until it is merged, prices and item strengths are only roughly tested; Orbital Contract is the harshest item in the hive's hands.
+- Run: `godot --headless --fixed-fps 30 --path . res://tests/autoplay.tscn -- seed=11 diff=1 runs=8`
 
 ## Known problems
 - Purple Brutes stand out least on stage 5.
-- Never checked: a person playing it, how it sounds, the Windows .exe. Export templates are not installed on Tim's PC.
+- The Windows .exe builds and starts on Tim's PC. Never checked: a person playing it, how it sounds, weaker graphics cards.
 
 ## Online co-op
-3 players, one team, sharing one base, by join code through a Cloudflare relay. It works on one PC with a local relay and is not online yet: `relay/README.md` has the steps, and until `ADDRESS` in `scripts/net/relay_link.gd` is filled in, "Play with friends" stays hidden.
+3 players, one team, sharing one base, by join code through a Cloudflare relay. The relay is online since 24 December 2026 (`relay/README.md`), and three copies on one PC have played through it.
 - `scripts/net/` is the connection, `scripts/coop.gd` joins it to the game. `node tests/net_test.mjs play` lets three copies play together over bad lines and compares them.
 - A cut stops the game for everyone for up to a minute. Whoever left or crashed can join again with the same code and name and gets their seat back. If the host leaves, the game is over.
-- Not tried: the real relay, two homes, three people, a guest on a much slower PC, big fights over the network.
+- Not tried: two homes, three people, a guest on a much slower PC, big fights over the network.
 - Host decides everything: only the host runs the rules. A guest's `World` (`puppet = true`) glides, draws and plays events, nothing else.
 - Every player order is plain data and goes through `World.command(player, cmd)`; the formats are at the top of `commands.gd`. The host checks each one as if a stranger had sent it. In a guest's world the same call only emits `ordered(cmd)`.
 - `snapshot.gd` turns the game into bytes: `full()` when a stage starts or someone joins, `update()` several times a second. Measured with 270 entities: full about 4-7 KB, update 4 KB at most. `events.gd` holds the one-off effects.
