@@ -31,6 +31,10 @@ static var _mouse_in := true    # a browser keeps reporting the last position af
 
 func setup(world: World) -> void:
 	w = world
+	if Run.is_boss_stage():
+		# further back and towards the hive's side, so the boss fits under the interface
+		zoom = 42.0
+		focus += Vector2(4, -4)
 	cam = Camera3D.new()
 	cam.fov = 40
 	cam.near = 1.0

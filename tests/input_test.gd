@@ -807,6 +807,8 @@ func t_end_screens() -> void:
 	await start_stage(6)
 	w.ai.wake_boss()
 	await frames(12)
+	var by := World.START + Vector2(1, -1).normalized() * 11.0   # where it attacks the Core
+	check("the boss at the Core fits under the boss bar", at(by, 8.0).y > hud._boss_box.get_global_rect().end.y)
 	check("the boss bar shows", hud._boss_box.visible)
 	w.boss.hp = w.boss.max_hp * 0.6
 	await frames(3)
