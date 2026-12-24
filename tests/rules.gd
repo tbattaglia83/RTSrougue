@@ -435,6 +435,8 @@ func _items() -> void:
 
 			await own(team, "barbed", n)
 			for who in [unit(HEAVY[team], C, team), w.place_building(team, "habitat", C + Vector2(20, 0))]:
+				if who is Unit:
+					who.cd = 9.0     # its own gun would add hits
 				var ring := []
 				for i in 7:
 					ring.append(dummy(who.pos + Vector2.from_angle(i) * 4, foe))
