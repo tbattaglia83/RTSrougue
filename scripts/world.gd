@@ -1402,16 +1402,22 @@ func _land() -> void:
 			b.hp = b.max_hp * minf(1.0, s.hp + 0.35)
 		var i := 0
 		var parked: Array = []
+		# Rigs stay at the Core; the army stands in the open, just outside the base, on the side the hive comes from
+		var ahead := (Vector2(SIZE, SIZE) / 2 - START).normalized()
+		var edge := 8.0
+		for b in ents:
+			if b.team == DB.PLAYER and b.is_building:
+				edge = maxf(edge, (b.pos - START).dot(ahead) + b.size * 0.7)
+		var front := START + ahead * (minf(edge, 20.0) + 6.0)
 		# the Core always has a few spare Rigs, so a stage never starts without an economy
 		var crew := Run.saved_units.duplicate()
 		for n in 3 - crew.filter(func(s): return s.type == "worker").size():
 			crew.append({type = "worker", hp = 1.0})
 		for s in crew:
 			var u := spawn_unit(DB.PLAYER, s.type, nearest_free(START + Vector2.from_angle(i * 2.4) * 4.5))
-			# Rigs stay at the Core, the army stands together on the side the hive comes from
-			var home := START if s.type == "worker" else START + (Vector2(SIZE, SIZE) / 2 - START).normalized() * 13.0
-			u.pos = _parking(u, home, parked)
+			u.pos = _parking(u, START if u.is_worker() else front, parked)
 			u.prev = u.pos
+			u.home = u.pos          # idle units walk back to their home
 			parked.append(u)
 			u.hp = u.max_hp * minf(1.0, s.hp + 0.35)
 			i += 1
@@ -1430,7 +1436,7 @@ func _parking(u: Unit, home: Vector2, parked: Array) -> Vector2:
 		var p := home + Vector2.from_angle(i * 2.4) * 0.45 * sqrt(i)
 		if solid(p) or nodes.any(func(n): return n.pos.distance_to(p) < 2.2 + u.radius):
 			continue
-		if parked.any(func(o): return o.air == u.air and o.pos.distance_to(p) < o.radius + u.radius + 0.35):
+		if parked.any(func(o): return o.air == u.air and o.pos.distance_to(p) < o.radius + u.radius + 0.6):
 			continue
 		var tight := false
 		for k in 8:

@@ -53,20 +53,19 @@ func _ready() -> void:
 		await snap("start")
 	elif what == "carried":
 		# the second landing, with a grown base and army
-		for t in ["barracks", "foundry", "habitat", "habitat", "turret", "workshop", "airfield"]:
+		for t in ["barracks", "foundry", "barracks", "airfield", "workshop", "uplink", "habitat", "habitat", "habitat", "habitat", "habitat", "turret", "turret", "mortar"]:
 			w.place_building(0, t, w.find_spot(t, World.START + Vector2(9, -4)))
-		for t in {worker = 12, trooper = 13, mender = 6, crawler = 5, gunship = 2}:
-			for i in {worker = 12, trooper = 13, mender = 6, crawler = 5, gunship = 2}[t]:
+		var crew := {worker = 18, trooper = 18, mender = 6, crawler = 5, gunship = 2}
+		for t in crew:
+			for i in crew[t]:
 				w.spawn_unit(0, t, w.nearest_free(World.START + Vector2(14, 6)))
 		w.phase = World.Phase.CLEARED
 		w.lift_off()
 		Run.stage = 2
 		await main.load_stage()
-		main.controls.zoom = 50.0
-		main.controls.focus = World.START + Vector2(6, -3)
-		skip(4.2)
-		main.controls.zoom = 50.0
-		await get_tree().create_timer(0.8).timeout
+		await get_tree().create_timer(2.9).timeout
+		await snap("landing")
+		await get_tree().create_timer(6.0).timeout
 		await snap("carried")
 	elif what == "tech":
 		w.reveal_all()

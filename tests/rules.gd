@@ -1303,6 +1303,7 @@ func _stages() -> void:
 			for k in i:
 				piled += int(crew[i].air == crew[k].air and crew[i].pos.distance_to(crew[k].pos) < (crew[i].radius + crew[k].radius) * 0.9)
 		ok("Units come down side by side" + x, piled == 0, "%d pairs overlap" % piled)
+		ok("and stay where they came down" + x, crew.all(func(u): return u.home.distance_to(u.pos) < 0.1))
 		ok("and clear of ore" + x, crew.all(func(u): return w.nodes.all(func(n): return n.pos.distance_to(u.pos) > u.radius + 1.0)))
 		ok("All buildings carried" + x, w.mine().filter(func(e): return e.is_building).size() == 8)
 		var hb := alive("barracks", DB.PLAYER).filter(func(e): return e.progress < 1)

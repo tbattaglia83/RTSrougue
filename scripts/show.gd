@@ -46,7 +46,7 @@ func setup(hud_: Hud) -> void:
 	_phase = w.phase
 	if w.phase == World.Phase.LANDING:
 		film = 1.0
-		say("Stage %d of 6" % Run.stage, w.stage.name, goal(w.stage), UI.ORANGE, 5.2, 0.68)
+		say("Stage %d of 6" % Run.stage, w.stage.name, goal(w.stage), UI.ORANGE, 5.2, 0.74)
 		Sfx.play("title")
 	_layout()
 
