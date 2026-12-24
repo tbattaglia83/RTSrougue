@@ -266,6 +266,8 @@ func _box_select(r: Rect2, add: bool) -> void:
 
 func _key(ev: InputEventKey) -> void:
 	var k := ev.keycode
+	if ev.alt_pressed and ev.physical_keycode >= KEY_0 and ev.physical_keycode <= KEY_9:
+		k = ev.physical_keycode   # on a Mac, Option+1 types another character
 	if k >= KEY_0 and k <= KEY_9:
 		if ev.ctrl_pressed or ev.meta_pressed or ev.alt_pressed:
 			groups[k] = sel.duplicate()

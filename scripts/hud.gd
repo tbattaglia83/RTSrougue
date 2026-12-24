@@ -386,6 +386,11 @@ func _build_pause() -> void:
 	h.add_child(q)
 
 
+## Browsers on Windows keep Ctrl+number for their own tabs. Alt+number saves groups too, so name that one there.
+static func group_key(web := OS.has_feature("web")) -> String:
+	return "Alt" if web else "Ctrl"
+
+
 static func help_text() -> RichTextLabel:
 	var t := RichTextLabel.new()
 	t.bbcode_enabled = true
@@ -402,7 +407,7 @@ static func help_text() -> RichTextLabel:
 		["G / T", "Sell ore / flux for credits (Shift sells all)"],
 		["Arrows, screen edge", "Move the camera. Wheel zooms"],
 		["Tab / F2 / Space", "Idle Rig / whole army / base or latest attack"],
-		["Ctrl+1..9, 1..9", "Save and recall a group"],
+		[group_key() + "+1..9, 1..9", "Save and recall a group"],
 		["Hold Shift", "Queue orders, add to the selection, train 5"],
 		["Esc or P / M", "Pause / sound on or off"],
 	]

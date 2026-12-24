@@ -89,20 +89,21 @@ func drag(a: Vector2, b: Vector2, shift := false) -> void:
 	await button(b, LEFT, false, shift)
 
 
-func raw_key(k: int, down: bool, shift := false, ctrl := false) -> void:
+func raw_key(k: int, down: bool, shift := false, ctrl := false, alt := false) -> void:
 	var ev := InputEventKey.new()
 	ev.keycode = k
 	ev.physical_keycode = k
 	ev.pressed = down
 	ev.shift_pressed = shift
 	ev.ctrl_pressed = ctrl
+	ev.alt_pressed = alt
 	await _send(ev)
 
 
-func key(k: int, shift := false, ctrl := false) -> void:
+func key(k: int, shift := false, ctrl := false, alt := false) -> void:
 	if shift: await raw_key(KEY_SHIFT, true, true)
-	await raw_key(k, true, shift, ctrl)
-	await raw_key(k, false, shift, ctrl)
+	await raw_key(k, true, shift, ctrl, alt)
+	await raw_key(k, false, shift, ctrl, alt)
 	if shift: await raw_key(KEY_SHIFT, false)
 
 
@@ -490,6 +491,15 @@ func t_groups_keys() -> void:
 		raw_key(KEY_1, down)   # not awaited: a double tap has to be quick
 	await frames(3)
 	check("1 twice jumps to the group", c.focus.distance_to(ts[0].pos) < 6.0)
+	# browsers keep Ctrl+number, so Alt has to do the same
+	c.select(ts.slice(0, 2))
+	await key(KEY_2, false, false, true)
+	c.select([w.main_core()])
+	await key(KEY_2)
+	check("Alt+2 then 2 recalls the group", c.sel.size() == 2 and c.sel.has(ts[0]))
+	var help := Hud.help_text()
+	check("the hint names the key that works", Hud.group_key(true) == "Alt" and Hud.group_key(false) == "Ctrl" and "Ctrl+1..9" in help.text)
+	help.free()
 	c.select([w.main_core()])
 	await key(KEY_1, true)
 	await key(KEY_1)
