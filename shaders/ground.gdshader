@@ -2,6 +2,7 @@ shader_type spatial;
 // Calm ground: two close base colours in big soft patches, fine grain, thin cracks,
 // and one accent (sand ripples, snow, puddles, embers, veins) that differs per stage.
 // detail_tex: r = soft clouds, g = distance to a crack, b = grain, a = second clouds.
+#include "res://shaders/paint.gdshaderinc"
 uniform sampler2D detail_tex : repeat_enable, filter_linear_mipmap;
 uniform vec3 col_a : source_color;
 uniform vec3 col_b : source_color;
@@ -54,7 +55,7 @@ void fragment() {
 	}
 	float vein = 1.0 - smoothstep(0.02, 0.16, texture(detail_tex, wp * 0.1).g);
 	vec3 creep_col = mix(vec3(0.24, 0.185, 0.26), vec3(0.37, 0.23, 0.35), vein * 0.8) * (1.0 + fine * 0.3);
-	c = mix(c, creep_col, cr);
+	c = mix(c, paint(creep_col), cr);
 	ALBEDO = c;
 	float h = height_at(wp);
 	vec2 slope = vec2(height_at(wp + vec2(0.12, 0.0)) - h, height_at(wp + vec2(0.0, 0.12)) - h) / 0.12;

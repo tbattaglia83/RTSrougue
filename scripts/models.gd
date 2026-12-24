@@ -85,6 +85,18 @@ static func _rest(part: Node3D) -> Vector3:
 	return part.get_meta(&"rest")
 
 
+## True with the Forward+ renderer, which has contact shading, soft shadows and many lights.
+static func fancy() -> bool:
+	return RenderingServer.get_current_rendering_method() == "forward_plus"
+
+
+## Forward+ smooths edges with SMAA, which is lighter than MSAA on a weak or busy card.
+static func smooth_edges(view: Viewport) -> void:
+	if fancy():
+		view.msaa_3d = Viewport.MSAA_DISABLED
+		view.screen_space_aa = Viewport.SCREEN_SPACE_AA_SMAA
+
+
 ## Sun, ambient light and tonemapping for a stage.
 static func light(parent: Node, data: Dictionary) -> void:
 	var sun := DirectionalLight3D.new()
@@ -98,8 +110,7 @@ static func light(parent: Node, data: Dictionary) -> void:
 	sun.directional_shadow_max_distance = 90.0
 	sun.shadow_bias = 0.1
 	sun.shadow_normal_bias = 2.0
-	if not OS.has_feature("web"):
-		RenderingServer.directional_shadow_atlas_set_size(4096, true)     # finer edges; costs little on a real card
+	RenderingServer.directional_shadow_atlas_set_size(4096, true)     # finer edges; costs little on a real card
 	parent.add_child(sun)
 	var env := Environment.new()
 	env.background_mode = Environment.BG_COLOR
@@ -113,6 +124,24 @@ static func light(parent: Node, data: Dictionary) -> void:
 	env.glow_intensity = 0.35
 	env.glow_bloom = 0.0
 	env.glow_hdr_threshold = 0.95
+	if fancy():
+		smooth_edges(parent.get_viewport())
+		sun.light_energy = 2.15
+		sun.shadow_opacity = 0.9
+		sun.shadow_blur = 1.6
+		sun.shadow_bias = 0.05
+		sun.shadow_normal_bias = 1.2
+		RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM)
+		env.ambient_light_energy = 0.62
+		env.ssao_enabled = true
+		env.ssao_radius = 1.8
+		env.ssao_intensity = 4.0
+		env.ssao_power = 1.4
+		env.ssao_light_affect = 0.4
+		env.glow_intensity = 0.8
+		env.glow_strength = 1.1
+		env.glow_hdr_threshold = 1.1
+		env.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
 	var we := WorldEnvironment.new()
 	we.environment = env
 	parent.add_child(we)

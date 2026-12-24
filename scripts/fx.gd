@@ -6,6 +6,7 @@ extends Node3D
 
 const MAX_GLOW := 640
 const MAX_SMOKE := 384
+const MAX_LIGHTS := 14
 const GUNFIRE := Color("ffd08a")   # tracers in this colour get a muzzle flash
 
 var enabled := DisplayServer.get_name() != "headless"
@@ -20,6 +21,7 @@ var _now := 0.0
 var _glow: MultiMeshInstance3D
 var _smoke: MultiMeshInstance3D
 var _next := [0, 0]
+var _lit := 0                 # flashes of light burning now
 var _glint_t := 0.0
 var _beam_mat := ShaderMaterial.new()
 var _quad_up := QuadMesh.new()
@@ -34,6 +36,27 @@ func _init() -> void:
 	if enabled:
 		_glow = _swarm(MAX_GLOW, preload("res://shaders/puff.gdshader"))
 		_smoke = _swarm(MAX_SMOKE, preload("res://shaders/puff_smoke.gdshader"))
+
+
+## A flash that lights up the ground and everyone around. Forward+ only.
+func flash(at: Vector3, col: Color, reach: float, power: float, life: float) -> void:
+	if not enabled or not Models.fancy() or _lit >= MAX_LIGHTS:
+		return
+	var pool: Array = _pool.get_or_add("light", [])
+	var l: OmniLight3D
+	if pool.is_empty():
+		l = OmniLight3D.new()
+		l.light_specular = 0.3
+		add_child(l)
+	else:
+		l = pool.pop_back()
+		l.visible = true
+	l.position = at + Vector3(0, 0.8, 0)
+	l.light_color = col
+	l.omni_range = reach
+	l.light_energy = power
+	_lit += 1
+	live.append({n = l, t = 0.0, life = life, kind = "light", power = power})
 
 
 func _swarm(count: int, shader: Shader) -> MultiMeshInstance3D:
@@ -169,6 +192,8 @@ func burst(at: Vector3, col: Color, size := 1.0, sparks := 8) -> void:
 	puff(false, at, Vector3.ZERO, size * 0.6, size * 1.1, 0.2, Color(1, 0.95, 0.85))
 	for i in sparks:
 		puff(false, at, _around(4.5, randf_range(2, 7)) * sqrt(size), 0.13, 0.05, randf_range(0.4, 0.8), col.lightened(0.2), 14.0, 1.6)
+	if size >= 0.9:
+		flash(at, col.lerp(Color("ffb060"), 0.4), 3.0 + size * 2.4, 1.0 + size * 0.9, 0.16 + size * 0.06)
 	if size < 1.4:
 		return
 	var grey := col.lerp(Color("4a4244"), 0.72)
@@ -241,6 +266,8 @@ func _process(delta: float) -> void:
 		var k: float = e.t / e.life
 		if k >= 1.0:
 			live.remove_at(i)
+			if e.kind == "light":
+				_lit -= 1
 			if e.kind == "tele":
 				e.n.queue_free()
 			else:
@@ -250,6 +277,8 @@ func _process(delta: float) -> void:
 		match e.kind:
 			"tracer":
 				e.n.material_override.albedo_color = Color(e.col, 1.0 - k)
+			"light":
+				e.n.light_energy = e.power * (1.0 - k) * (1.0 - k)
 			"ring":
 				var s: float = e.size * (0.25 + 0.75 * sqrt(k))
 				e.n.scale = Vector3(s, 1, s)

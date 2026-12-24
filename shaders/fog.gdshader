@@ -44,4 +44,7 @@ void fragment() {
 	seen *= 1.0 - smoothstep(0.0, 6.0, max(e.x, e.y));
 	ALBEDO = mix(fog_col, dim_col, smoothstep(0.1, 0.42, seen));
 	ALPHA = clamp((1.0 - seen) * 1.06, 0.0, 0.985);
+	#if CURRENT_RENDERER != RENDERER_COMPATIBILITY
+	ALPHA = 1.0 - pow(1.0 - ALPHA, 2.0);     // blending in linear light lets more shine through
+	#endif
 }
