@@ -24,7 +24,8 @@ var dead := false
 var seen := true         # visible to the player right now
 var selected := false
 var last_hit := -99.0
-var hkey := 0             # cell in the world's position hash
+var help_t := -99.0       # last time it called its neighbours
+var hkey := -1            # cell in the world's position hash
 var model: Node3D
 var mesh_list: Array = []
 var flash := 0.0

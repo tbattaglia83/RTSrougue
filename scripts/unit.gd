@@ -9,6 +9,7 @@ var home := Vector2.ZERO
 var facing := 0.0
 var aim := 0.0
 var moving := false
+var turn := 0                # spreads the crowding checks over the steps
 
 # movement
 var path := PackedVector2Array()
@@ -361,12 +362,13 @@ func step_to(goal: Vector2, stop: float, dt: float) -> bool:
 	var next := goal
 	if not air:
 		if path_goal == Vector2.INF or (path_goal.distance_to(goal) > maxf(1.0, dist * 0.15) and repath_t <= 0):
-			if not w.take_path_budget():
-				return false
-			path = w.find_path(pos, goal)
-			path_i = 0
-			path_goal = goal
-			repath_t = 0.4 + randf() * 0.2
+			if w.take_path_budget():
+				path = w.find_path(pos, goal)
+				path_i = 0
+				path_goal = goal
+				repath_t = 0.4 + randf() * 0.2
+			elif path_goal == Vector2.INF:
+				return false     # no path yet; otherwise keep to the old one
 		while path_i < path.size() and pos.distance_to(path[path_i]) < 0.3:
 			path_i += 1
 		if path_i >= path.size():
@@ -385,7 +387,7 @@ func step_to(goal: Vector2, stop: float, dt: float) -> bool:
 	stuck_t += dt
 	if stuck_t > 0.9:
 		if pos.distance_to(stuck_pos) < 0.35:
-			if dist < 3.5 and order_kind() in ["move", "amove"]:
+			if dist < 7.0 and order_kind() in ["move", "amove"]:
 				return true
 			path_goal = Vector2.INF
 		stuck_t = 0.0
@@ -411,20 +413,12 @@ func _separate() -> void:
 		return
 	if sieged or order_kind() == "gather":
 		return
-	var push := Vector2.ZERO
-	for e in w.near(pos, radius + 1.1, true):
-		if e == self or e.is_building or e.air != air or e.order_kind() == "gather":
-			continue
-		var v: Vector2 = pos - e.pos
-		var gap: float = radius + e.radius
-		var l := v.length()
-		if l < gap:
-			if l < 0.01:
-				v = Vector2.from_angle(randf() * TAU)
-				l = 1.0
-			push += v / l * (gap - l) * (0.5 if e.team == team else 0.3)
+	# every other step is enough, and less while standing
+	if (w.step + turn) % (2 if moving else 4) != 0:
+		return
+	var push := w.crowd_push(self)
 	if push != Vector2.ZERO:
-		_shift(push.limit_length(0.14))
+		_shift(push.limit_length(0.24))
 
 
 # --------------------------------------------------------------------- visuals

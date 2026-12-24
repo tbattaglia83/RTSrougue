@@ -19,6 +19,8 @@ enum Phase { LANDING, PLAY, CLEARED, LIFTOFF, OVER }
 var phase := Phase.LANDING
 var phase_t := 0.0
 var time := 0.0
+var step := 0
+var _turn := 0
 var stage: Dictionary
 var stats := [{}, {}]
 var ents: Array = []
@@ -34,7 +36,8 @@ var under_attack_t := -99.0
 var under_attack_pos := Vector2.ZERO
 var enemy_seen := {}                   # enemy buildings scouted so far
 
-var _hash := {}
+var _cells := [[], []]                 # per team: 32 x 32 lists of entities, 4 units a side
+var _used := [[], []]
 var _bursts: Array = []
 var _path_budget := 0
 var _strike_t := 0.0
@@ -52,6 +55,9 @@ func _ready() -> void:
 	stage = Run.stage_data()
 	fx = Fx.new()
 	add_child(fx)
+	for team in 2:
+		for i in 1024:
+			_cells[team].append([])
 	recalc_stats()
 	Run.items_changed.connect(recalc_stats)
 	_vision.resize(FOG * FOG)
@@ -136,6 +142,8 @@ func spawn_unit(team: int, type: String, at: Vector2) -> Unit:
 	var u: Unit = Boss.new() if type == "boss" else Unit.new()
 	add_child(u)
 	u.setup(self, team, type, at)
+	_turn += 1
+	u.turn = _turn
 	ents.append(u)
 	if team == DB.ENEMY:
 		u.seen = false
@@ -291,34 +299,81 @@ func objectives_left() -> Dictionary:
 	return o
 
 
-func _hkey(p: Vector2) -> int:
-	return int(p.x * 0.25) * 64 + int(p.y * 0.25)
+func _index_entities() -> void:
+	for team in 2:
+		for k in _used[team]:
+			_cells[team][k].clear()
+		_used[team].clear()
+	for e in ents:
+		var k := clampi(int(e.pos.x * 0.25), 0, 31) * 32 + clampi(int(e.pos.y * 0.25), 0, 31)
+		e.hkey = k
+		var cell: Array = _cells[e.team][k]
+		if cell.is_empty():
+			_used[e.team].append(k)
+		cell.append(e)
 
 
-## Entities whose edge is within r of p.
-func near(p: Vector2, r: float, small_only := false) -> Array:
+## Entities whose edge is within r of p; of one team, or of both.
+func near(p: Vector2, r: float, team := -1) -> Array:
 	var out := []
-	# biggest radius; crowding checks only care about small units
-	var reach := r + (1.1 if small_only else 3.2)
-	for cx in range(maxi(0, int((p.x - reach) * 0.25)), mini(31, int((p.x + reach) * 0.25)) + 1):
-		for cy in range(maxi(0, int((p.y - reach) * 0.25)), mini(31, int((p.y + reach) * 0.25)) + 1):
-			var cell: Variant = _hash.get(cx * 64 + cy)
-			if cell != null:
-				for e in cell:
-					if not e.dead and p.distance_to(e.pos) <= r + e.radius:
-						out.append(e)
+	if team != DB.ENEMY:
+		_near(_cells[DB.PLAYER], p, r, out)
+	if team != DB.PLAYER:
+		_near(_cells[DB.ENEMY], p, r, out)
 	return out
 
 
+func _near(cells: Array, p: Vector2, r: float, out: Array) -> void:
+	var reach := r + 3.2    # biggest radius
+	var y0 := maxi(0, int((p.y - reach) * 0.25))
+	var y1 := mini(31, int((p.y + reach) * 0.25)) + 1
+	for cx in range(maxi(0, int((p.x - reach) * 0.25)), mini(31, int((p.x + reach) * 0.25)) + 1):
+		for k in range(cx * 32 + y0, cx * 32 + y1):
+			for e in cells[k]:
+				if p.distance_to(e.pos) <= r + e.radius:
+					out.append(e)
+
+
+## How far u should move to stop overlapping other units.
+func crowd_push(u: Unit) -> Vector2:
+	var push := Vector2.ZERO
+	var p := u.pos
+	var rad := u.radius
+	var reach := rad + 1.1
+	var x0 := maxi(0, int((p.x - reach) * 0.25))
+	var x1 := mini(31, int((p.x + reach) * 0.25)) + 1
+	var y0 := maxi(0, int((p.y - reach) * 0.25))
+	var y1 := mini(31, int((p.y + reach) * 0.25)) + 1
+	for team in 2:
+		var cells: Array = _cells[team]
+		var give_way := 0.5 if team == u.team else 0.3
+		for cx in range(x0, x1):
+			for k in range(cx * 32 + y0, cx * 32 + y1):
+				for e in cells[k]:
+					var v: Vector2 = p - e.pos
+					var gap: float = rad + e.radius
+					if v.length_squared() >= gap * gap or e == u or e.is_building or e.air != u.air or e.order_kind() == "gather":
+						continue
+					var l := v.length()
+					if l < 0.01:
+						v = Vector2.from_angle(randf() * TAU)
+						l = 1.0
+					push += v / l * (gap - l) * give_way
+	return push
+
+
 func foes_in(p: Vector2, r: float, team: int) -> Array:
-	return near(p, r).filter(func(e): return e.team != team and (team == DB.ENEMY or e.seen))
+	var out := near(p, r, 1 - team)
+	return out if team == DB.ENEMY else out.filter(func(e): return e.seen)
 
 
 func find_target(u: Entity, reach: float) -> Variant:
 	var best: Variant = null
 	var best_s := INF
-	for e in near(u.pos, reach + u.radius):
-		if e.team == u.team or not u.can_hit(e):
+	if u.st.dmg <= 0:
+		return null
+	for e in near(u.pos, reach + u.radius, 1 - u.team):
+		if not u.can_hit(e):
 			continue
 		if u.team == DB.PLAYER and not e.seen:
 			continue
@@ -334,8 +389,8 @@ func find_target(u: Entity, reach: float) -> Variant:
 func find_hurt(u: Entity, reach: float) -> Variant:
 	var best: Variant = null
 	var worst := 0.99
-	for e in near(u.pos, reach):
-		if e.team == u.team and e != u and not e.is_building and e.hp / e.max_hp < worst:
+	for e in near(u.pos, reach, u.team):
+		if e != u and not e.is_building and e.hp / e.max_hp < worst:
 			worst = e.hp / e.max_hp
 			best = e
 	return best
@@ -580,8 +635,8 @@ func _land_projectile(p: Dictionary) -> void:
 
 func splash_hit(at: Vector2, r: float, dmg: float, src: Variant, air := true, team := -1) -> void:
 	var tm: int = team if team >= 0 else src.team
-	for e in near(at, r):
-		if e.team != tm and (air or not e.air):
+	for e in near(at, r, 1 - tm):
+		if (air or not e.air):
 			hit(e, dmg * (1.0 if e.pos.distance_to(at) - e.radius < r * 0.5 else 0.6), src)
 
 
@@ -608,7 +663,8 @@ func hit(t: Entity, dmg: float, src: Variant) -> void:
 			src.hp = minf(src.max_hp, src.hp + dealt * src.st.leech)
 		if not t.is_building:
 			t.alert(src)
-		if t.team == DB.ENEMY:
+		if t.team == DB.ENEMY and time - t.help_t > 0.5:
+			t.help_t = time
 			ai.on_hit(t, src)
 	if t.team == DB.PLAYER and time - under_attack_t > 12.0 and (t.is_building or t.is_worker()):
 		under_attack_t = time
@@ -647,8 +703,8 @@ func kill(e: Entity, _src: Variant) -> void:
 func _forget(e: Entity) -> void:
 	e.dead = true
 	ents.erase(e)
-	if _hash.has(e.hkey):
-		_hash[e.hkey].erase(e)
+	if e.hkey >= 0:
+		_cells[e.team][e.hkey].erase(e)
 
 
 ## A Courier is back at the hive: it hands in what it didn't spend and leaves the map.
@@ -882,6 +938,7 @@ func _animate_flight(dt: float) -> void:
 # ------------------------------------------------------------------- main loop
 func _physics_process(dt: float) -> void:
 	time += dt
+	step += 1
 	match phase:
 		Phase.LANDING:
 			phase_t -= dt
@@ -903,14 +960,7 @@ func _physics_process(dt: float) -> void:
 				lift_off()
 				return
 	_path_budget = 14
-	_hash.clear()
-	for e in ents:
-		var k := _hkey(e.pos)
-		e.hkey = k
-		if _hash.has(k):
-			_hash[k].append(e)
-		else:
-			_hash[k] = [e]
+	_index_entities()
 	if phase == Phase.PLAY:
 		Run.tick(dt)
 		ai.tick(dt)
@@ -964,20 +1014,23 @@ func _update_vision(dt: float) -> void:
 		return
 	_vis_t = 0.12
 	_vision.fill(0)
+	var done := {}     # crowds share a cell: stamp it once
 	for e in ents:
-		if e.team != DB.PLAYER:
+		if e.team != DB.PLAYER and e.type != "boss":     # the boss lights up its own surroundings
 			continue
 		var r := int(e.d.sight * 0.5 * (0.5 if e.is_building and e.progress < 1.0 else 1.0))
 		var cx := int(e.pos.x * 0.5)
 		var cy := int(e.pos.y * 0.5)
+		var key := (r * FOG + cy) * FOG + cx
+		if done.has(key):
+			continue
+		done[key] = true
 		for o: Vector2i in _stamp(r):
 			var x := cx + o.x
 			var y := cy + o.y
 			if x >= 0 and y >= 0 and x < FOG and y < FOG:
 				_vision[y * FOG + x] = 1
-	for i in _vision.size():
-		if _vision[i] == 1:
-			_explored[i] = 1
+				_explored[y * FOG + x] = 1
 	for e in ents:
 		if e.team == DB.ENEMY:
 			var now := sees(e.pos)
@@ -986,7 +1039,7 @@ func _update_vision(dt: float) -> void:
 					enemy_seen[e.get_instance_id()] = true
 				e.seen = now or enemy_seen.has(e.get_instance_id())
 			else:
-				e.seen = now or e.type == "boss"
+				e.seen = now or e.type in ["boss", "courier"]
 	for c in chests:
 		if not c.known and sees(c.pos):
 			c.known = true
