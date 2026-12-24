@@ -778,7 +778,7 @@ func _fire(a: Entity, t: Entity) -> void:
 				hit(t, dmg, a)
 			_explode(t.pos, dmg, a, a.team)
 			_hush(1)
-			Sfx.at("bite", a.pos)
+			_bite(a, t)
 			_hush(-1)
 		"shell":
 			var sieged: bool = a.sieged
@@ -834,7 +834,7 @@ func show_attack(a: Entity, t: Entity) -> void:
 			_tracer(a, t)
 			Sfx.at("shot" if a.type != "turret" else "turret", a.pos)
 		"melee":
-			Sfx.at("bite", a.pos)
+			_bite(a, t)
 		"shell":
 			_launch(a, t, 0.0, 2.4 if a.sieged else a.st.splash, 24.0, 0.25 if a.sieged else 0.08, Color("ffd27a"), 0.32, "cluster")
 			_muzzle(a)
@@ -847,6 +847,13 @@ func show_attack(a: Entity, t: Entity) -> void:
 			Sfx.at("cannon", a.pos)
 	if a is Unit:
 		a.recoil = 1.0
+
+
+func _bite(a: Entity, t: Entity) -> void:
+	Sfx.at("bite", a.pos)
+	if t.seen:
+		var v := (a.pos - t.pos).normalized() * t.radius
+		fx.slash(t.center() + Vector3(v.x, 0.2, v.y), Color("ff9ad0") if a.team == DB.ENEMY else Color("ffd9a0"), a.radius)
 
 
 func _muzzle(a: Entity) -> void:
@@ -889,35 +896,45 @@ func _tick_projectiles(dt: float) -> void:
 		p.t += dt
 		if p.t < 0:
 			continue
-		if p.node == null and fx.enabled:
-			var m := fx._mesh("ball", fx._ball)
-			m.scale = Vector3.ONE * p.size * 1.6
-			m.material_override.albedo_color = p.col
-			p.node = m
+		if fx.enabled and (step + i) % (1 + projectiles.size() / 40) == 0:     # many at once: fewer trails
+			fx.trail(_look_of(p), _flight(p, p.t / p.dur), p.col, p.size)
 		if Entity.ok(p.target):
 			p.to = p.target.center()
 		if p.t >= p.dur:
 			projectiles.remove_at(i)
-			if p.node:
-				p.node.visible = false
-				fx._pool["ball"].append(p.node)
+			fx.drop_shot(p.node)
 			_land_projectile(p)
+
+
+func _look_of(p: Dictionary) -> String:
+	return p.tag if p.tag != "" else "acid"
+
+
+func _flight(p: Dictionary, k: float) -> Vector3:
+	return p.from.lerp(p.to, k) + Vector3.UP * p.arc * 4.0 * k * (1.0 - k)
+
+
+## The rules move 30 times a second; what flies is drawn in between as well, nose first.
+func _draw_projectiles() -> void:
+	var ahead := Engine.get_physics_interpolation_fraction() / 30.0
+	for p in projectiles:
+		if p.t < 0:
 			continue
-		if p.node:
-			var k: float = p.t / p.dur
-			p.node.position = p.from.lerp(p.to, k) + Vector3.UP * p.arc * 4.0 * k * (1.0 - k)
+		if p.node == null:
+			p.node = fx.shot(_look_of(p))
+		var k := minf(1.0, (p.t + ahead) / p.dur)
+		var way: Vector3 = p.to - p.from + Vector3.UP * p.arc * 4.0 * (1.0 - 2.0 * k)
+		fx.aim_shot(p.node, _look_of(p), _flight(p, k), way, p.col, p.size)
 
 
 func _land_projectile(p: Dictionary) -> void:
 	var at := Vector2(p.to.x, p.to.z)
 	var src: Variant = p.src if is_instance_valid(p.src) else null
 	_hush(1)
-	if p.splash > 0:
-		fx.burst(p.to, p.col, 0.8 + p.splash * 0.7, 6)
-		if p.tag != "":
-			Sfx.at("boom", at)
-	elif Entity.ok(p.target):
-		fx.burst(p.to, p.col, 0.6, 3)
+	if p.splash > 0 or Entity.ok(p.target):
+		fx.impact(_look_of(p), p.to, p.splash, p.col)
+	if p.splash > 0 and p.tag != "":
+		Sfx.at("boom", at)
 	_hush(-1)
 	if puppet:
 		return
@@ -1462,6 +1479,11 @@ func lift_off() -> void:
 
 
 func _animate_flight(dt: float) -> void:
+	if phase == Phase.LIFTOFF:
+		for f in _flags:
+			if f.node:
+				f.node.queue_free()
+		_flags = []
 	for e in ents:
 		if e.team != DB.PLAYER:
 			continue
@@ -1697,6 +1719,8 @@ func _tick_orbital(team: int, dt: float) -> void:
 func _process(delta: float) -> void:
 	for e in ents:
 		e.update_visual(delta)
+	if fx.enabled:
+		_draw_projectiles()
 
 
 # -------------------------------------------------------------- sight and fog

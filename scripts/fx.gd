@@ -7,6 +7,7 @@ extends Node3D
 const MAX_GLOW := 640
 const MAX_SMOKE := 384
 const MAX_LIGHTS := 14
+const MANY := 14             # remains lying around: from here on they go faster and don't smoke
 const GUNFIRE := Color("ffd08a")   # tracers in this colour get a muzzle flash
 
 var enabled := DisplayServer.get_name() != "headless"
@@ -189,7 +190,7 @@ func corpse(e: Entity) -> void:
 		wide *= 1.7
 	tw.parallel().tween_method(func(k: float): Models.set_param(skins, &"tint", Color.WHITE.lerp(Color(0.64, 0.55, 0.6), k)), 0.0, 1.0, 0.4)
 	_splat(e.pos, wide)
-	tw.tween_interval(1.1 if e.is_building else randf_range(1.6, 2.6))
+	tw.tween_interval(1.1 if e.is_building else (randf_range(1.6, 2.6) if _corpses < MANY else 0.5))
 	tw.tween_property(m, "position:y", -maxf(1.6, e.height), 1.4).set_ease(Tween.EASE_IN)
 	tw.tween_callback(func():
 		_corpses -= 1
@@ -224,16 +225,18 @@ func wreck(e: Entity) -> void:
 		tw.parallel().tween_property(m, "rotation:z", (0.5 if e.air else 0.14) * side, 0.5)
 		if e.air:
 			tw.parallel().tween_property(m, "rotation:y", m.rotation.y + 2.4 * side, 0.6)
-	tw.parallel().tween_method(func(k: float): Models.set_param(skins, &"tint", Color.WHITE.lerp(Color(0.4, 0.37, 0.36), k)), 0.0, 1.0, 0.35)
+	tw.parallel().tween_method(func(k: float): Models.set_param(skins, &"tint", Color.WHITE.lerp(Color(0.55, 0.51, 0.49), k)), 0.0, 1.0, 0.35)
 	if not soldier:
 		_splat(e.pos, e.radius * 1.3, Color("1c1614"))
 		if e.air:
 			tw.tween_callback(burst.bind(Vector3(e.pos.x, 0.5, e.pos.y), Color("ff9a4a"), 1.6, 8))
 		var wide := e.radius * 0.5
 		var top := maxf(1.0, e.height * (0.5 if e.is_building else 0.9))
-		for i in (16 if e.is_building else 9):
+		var smoky := 0.6 if e.is_building else 0.38
+		var spread := 1.8 if e.is_building else 1.2      # `e` is gone by the time it smokes
+		for i in (16 if e.is_building else (7 if _corpses < MANY else 2)):
 			tw.tween_callback(func():
-				puff(true, m.position + _around(wide, 0.0) + Vector3(0, top, 0), Vector3(0.3, 1.9, 0.2), 0.6, 1.8, 1.7, Color(0.13, 0.12, 0.12, 0.7))
+				puff(true, m.position + _around(wide, 0.0) + Vector3(0, top, 0), Vector3(0.3, 1.9, 0.2), 0.45, spread, 1.3, Color(0.27, 0.25, 0.25, smoky))
 				puff(false, m.position + _around(wide, 0.0) + Vector3(0, top, 0), Vector3(0, 1.8, 0), 0.6, 0.12, 0.5, Color("ff8a3c")))
 			tw.tween_interval(0.2)
 	else:
@@ -244,7 +247,7 @@ func wreck(e: Entity) -> void:
 		m.queue_free())
 
 
-func _splat(p: Vector2, r: float, stain := Color.TRANSPARENT) -> void:
+func _splat(p: Vector2, r: float, stain := Color.TRANSPARENT, life := 9.0) -> void:
 	var pool: Array = _pool.get_or_add("splat", [])
 	var m: MeshInstance3D
 	if pool.is_empty():
@@ -259,7 +262,7 @@ func _splat(p: Vector2, r: float, stain := Color.TRANSPARENT) -> void:
 	m.position = Vector3(p.x, 0.03 + 0.03 * randf(), p.y)
 	m.rotation.y = randf() * TAU
 	m.set_instance_shader_parameter(&"kind", randf() * 9.0)
-	live.append({n = m, t = 0.0, life = 9.0, kind = "splat", col = stain if stain.a > 0.0 else Color("3d1030").lerp(Color("541529"), randf()), size = r * 2.6})
+	live.append({n = m, t = 0.0, life = life, kind = "splat", col = stain if stain.a > 0.0 else Color("3d1030").lerp(Color("541529"), randf()), size = r * 2.6})
 
 
 func _glints() -> void:
@@ -318,6 +321,74 @@ func tracer(a: Vector3, b: Vector3, col: Color, thick := 0.07) -> void:
 	live.append({n = m, t = 0.0, life = 0.09, kind = "tracer", col = col})
 
 
+## How each kind of shot looks: how long and thick it is, and whether it glows or is a solid blob.
+const SHOTS := {
+	cluster = {long = 3.4, thick = 0.62, glow = true}, mortar = {long = 1.5, thick = 1.0, glow = true}, rocket = {long = 3.6, thick = 0.75, glow = true},
+	missile = {long = 3.6, thick = 0.75, glow = true}, dagger = {long = 4.5, thick = 0.5, glow = true}, acid = {long = 1.7, thick = 1.15, glow = false},
+}
+
+
+func shot(look: String) -> MeshInstance3D:
+	var glow: bool = SHOTS[look].glow
+	var m := _mesh("shot" if glow else "blob", _ball)
+	if not glow:
+		m.material_override.blend_mode = BaseMaterial3D.BLEND_MODE_MIX
+	m.set_meta(&"pool", "shot" if glow else "blob")
+	return m
+
+
+func aim_shot(m: MeshInstance3D, look: String, at: Vector3, way: Vector3, col: Color, size: float) -> void:
+	var s: Dictionary = SHOTS[look]
+	m.look_at_from_position(at, at + way, Vector3.UP if absf(way.normalized().y) < 0.99 else Vector3.RIGHT)
+	m.scale = Vector3(size * s.thick, size * s.thick, size * s.long)
+	m.material_override.albedo_color = col.lightened(0.25)
+
+
+func drop_shot(m: Variant) -> void:
+	if m:
+		m.visible = false
+		_pool[m.get_meta(&"pool")].append(m)
+
+
+## What a shot leaves in the air behind it, one step's worth.
+func trail(look: String, at: Vector3, col: Color, size: float) -> void:
+	match look:
+		"acid":
+			puff(false, at, Vector3.ZERO, size * 2.4, size * 1.2, 0.12, Color(col, 0.3))
+			if randf() < 0.5:
+				puff(true, at, _around(0.8, 0.0), size * 0.5, size * 0.2, 0.45, Color(col.darkened(0.15), 0.9), 14.0)
+		"mortar", "rocket", "missile":
+			puff(false, at, Vector3.ZERO, size * 1.7, size * 0.5, 0.2, Color(col, 0.8))
+			puff(true, at, _around(0.4, 0.4), size * 0.6, size * 1.7, 0.6, Color(0.62, 0.58, 0.56, 0.3))
+		_:
+			puff(false, at, Vector3.ZERO, size * 1.8, size * 0.4, 0.16, Color(col, 0.7))
+
+
+## A shot lands. Acid splashes and leaves a puddle; what explodes throws up dust and scorches the ground.
+func impact(look: String, at: Vector3, splash: float, col: Color) -> void:
+	var ground := Vector2(at.x, at.z)
+	if look == "acid":
+		burst(at, col, 0.55 + splash * 0.5, 2)
+		for i in 5:
+			puff(true, at, _around(3.2, randf_range(2.0, 4.5)), 0.2, 0.1, 0.55, Color(col.darkened(0.12), 0.95), 13.0)
+		if live.size() < 180:
+			_splat(ground, 0.45 + splash * 0.4, Color("7fae2a"), 3.0)
+	elif splash > 0.0:
+		burst(at, col, 0.8 + splash * 0.7, 7)
+		dust(ground, 0.5 + splash * 0.45, Color("c9ac90"), 5)
+		if live.size() < 180:
+			ring_burst(ground, splash * 1.1, Color(1.0, 0.82, 0.6), 0.22)
+			_splat(ground, splash * 0.6, Color("241b17"), 4.0)
+	else:
+		burst(at, col, 0.6, 3)
+
+
+## Teeth and tusks: three quick streaks where they bite.
+func slash(at: Vector3, col: Color, size: float) -> void:
+	for i in 3:
+		puff(false, at, _around(5.0, 3.0), 0.1 + size * 0.09, 0.03, 0.16, col, 0.0, 2.2)
+
+
 func burst(at: Vector3, col: Color, size := 1.0, sparks := 8) -> void:
 	if not enabled:
 		return
@@ -373,7 +444,7 @@ func telegraph(p: Vector2, r: float, life: float, col := Color("ff3b4e")) -> voi
 func flag(at: Vector2, r: float, col: Color) -> Node3D:
 	if not enabled:
 		return null
-	var root := make_ring(r * 2.0, col, 0.02, 0.06)
+	var root := make_ring(r * 2.0, Color(col, 0.3), 0.006, 0.05)     # faint: several of them often overlap
 	add_child(root)
 	root.position = Vector3(at.x, 0.09, at.y)
 	for x in [[Vector3(0, 1.9, 0), Vector3(0.09, 3.8, 0.09), Color("c2c9d4")], [Vector3(0.7, 3.2, 0), Vector3(1.4, 0.8, 0.06), col]]:

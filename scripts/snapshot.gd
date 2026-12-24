@@ -259,6 +259,7 @@ static func _health(e: Entity, share: float) -> void:
 	var hp := e.max_hp * share
 	if hp < e.hp - 0.5:
 		e.hit_flash()
+		e.last_hit = e.w.time
 	e.hp = hp
 
 

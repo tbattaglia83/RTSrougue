@@ -3,7 +3,7 @@ import os
 import wave
 import numpy as np
 
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "sfx")
+OUT = os.environ.get("SFX_OUT", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "sfx"))
 SR = 22050
 rng = np.random.default_rng(7)
 
@@ -98,4 +98,41 @@ for bar in range(8):
         tt = T(.07)
         put(noise(tt) * env(tt, .001, 60), bar * 4 + b + .5, .07)
 save("music", np.tanh(mix * 1.2), .5)
+
+# the same 32 seconds again, only drums and a low pulse: sfx.gd plays both together and turns this one up in fights
+mix = np.zeros(N)
+for bar in range(8):
+    ch = chords[(bar // 2) % 4]
+    for b in range(16):                                  # quarter-second pulse on the root, louder on the beat
+        tt = T(.24)
+        put(lp(np.sign(np.sin(2 * np.pi * ch[0] / 2 * tt)), 700) * env(tt, .004, 13), bar * 4 + b * .25, .34 if b % 4 == 0 else .2)
+    for b in (0, .75, 1.5, 2, 2.75, 3.5):                # low drum
+        tt = T(.4)
+        put(sweep(tt, 150, 44, 20) * env(tt, .002, 9), bar * 4 + b, .5)
+    for b in (1, 3):                                     # snare
+        tt = T(.25)
+        put(lp(noise(tt), 4200) * env(tt, .001, 17) + .5 * sweep(tt, 240, 150, 20) * env(tt, .001, 20), bar * 4 + b, .27)
+    for b in range(16):
+        tt = T(.05)
+        put(noise(tt) * env(tt, .001, 90), bar * 4 + b * .25, .06 if b % 2 else .1)
+    if bar % 2:                                          # toms lead into the next chord
+        for i, f in enumerate((180, 150, 120, 95)):
+            tt = T(.3)
+            put(sweep(tt, f * 1.5, f, 14) * env(tt, .002, 11), bar * 4 + 3 + i * .25, .32)
+save("music_fight", np.tanh(mix * 1.2), .5)
+
+
+# interface sounds of the big moments
+def horn(f, d):
+    t = T(d)
+    x = sum(np.sin(2 * np.pi * f * h * t + .3 * np.sin(2 * np.pi * 5 * t)) / h for h in range(1, 9))
+    return lp(x, 1500) * np.minimum(1, t / .05) * np.minimum(1, (d - t) / .3)
+
+
+save("horn", np.concatenate([horn(147, .42), horn(196, 1.1)]) , .6)
+legend = np.concatenate([seq([392, 523, 659, 784, 1047, 1319, 1568], .09, 1.8, 2.2), np.zeros(1)])
+pad = sum(np.sin(2 * np.pi * f * T(1.9)) for f in (261.6, 329.6, 392.0)) * env(T(1.9), .5, 1.2)
+legend[int(.5 * SR):int(.5 * SR) + len(pad)] += .5 * pad
+save("legend", legend, .6)
+t = T(1.1); save("title", lp(noise(t), 260) * env(t, .01, 4) + sweep(t, 70, 36, 5) * env(t, .005, 3.4) + .25 * bell(t, 293.7, 3), .7)
 print("ok")

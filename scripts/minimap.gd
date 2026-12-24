@@ -10,6 +10,7 @@ void fragment() {
 
 var w: World
 var c: Controls
+var hud: Hud
 var _back: ImageTexture
 var _marks: Control
 var _t := 0.0
@@ -79,8 +80,20 @@ func _draw_marks() -> void:
 			col = Color("ffe04d") if int(w.time * 4) % 2 == 0 else Color("ff3b6e")
 			s = 6
 		_marks.draw_rect(Rect2(_p(e.pos) - Vector2(s, s) / 2, Vector2(s, s)), col)
-	if w.time - w.under_attack_t < 4.0:
-		_marks.draw_arc(_p(w.under_attack_pos), 6 + fmod(w.time * 20, 14), 0, TAU, 20, Color("ff5a5a"), 2.0)
+	if w.time - w.under_attack_t < 8.0:
+		for i in 2:
+			var k := fmod(w.time * 0.9 + i * 0.5, 1.0)
+			_marks.draw_arc(_p(w.under_attack_pos), 5 + k * 22, 0, TAU, 24, Color(1.0, 0.35, 0.3, 1.0 - k), 2.5)
+	if hud and hud.incoming() != Vector2.INF:      # arrows that run from the attack to the base
+		var from := _p(hud.incoming())
+		var to := _p(World.START)
+		var dir := (to - from).normalized()
+		var way := maxf(0.0, from.distance_to(to) - 14.0)
+		var side := dir.orthogonal() * 5.0
+		for i in 4:
+			var k := fmod(w.time * 0.45 + i * 0.25, 1.0)
+			var tip := from + dir * way * k
+			_marks.draw_polyline(PackedVector2Array([tip - dir * 5 + side, tip, tip - dir * 5 - side]), Color(1.0, 0.36, 0.3, sin(k * PI)), 2.5)
 	# camera outline
 	var vs := get_viewport_rect().size
 	var pts := PackedVector2Array()

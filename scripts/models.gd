@@ -96,12 +96,22 @@ class Ease extends Node:
 	const SLOW := 50.0
 	const PATIENCE := 4.0          # seconds in a row
 
-	static var level := 0
+	const LEVELS := [3, 1, 0]      # where the player's setting starts: Low, Medium, High
+
+	static var level := -1
 	var env: Environment
 	var _slow := 0.0
 	var _warm := 3.0               # loading a stage is always slow
 
 	func _ready() -> void:
+		add_to_group("stage_light")
+		if level < 0:
+			level = LEVELS[Settings.value("quality")]
+		_apply()
+
+	func set_quality(q: int) -> void:
+		level = LEVELS[q]
+		_slow = 0.0
 		_apply()
 
 	func _process(delta: float) -> void:
