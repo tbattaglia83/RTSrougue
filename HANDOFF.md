@@ -12,6 +12,8 @@ The game runs from this commit, start to finish. Open the folder in Godot 4.8 an
 ## Balance
 Goal on Standard: the bot wins half to two thirds of runs, 5-9 minutes a stage.
 - 24 December 2026, with everything in: Standard 10, 9 and 12 of 16 won in three batches, stage 1 about 7:30, most losses on stage 5. Batches of 16 swing a lot, so don't tune on one. Calm (6 of 6) and Brutal (1 of 8) were measured before the last changes.
+- The hive plays under its own fog of war (`scripts/hive_memory.gd`): it scouts, leans its unit mix against the army it has seen and attacks the weakest place it knows. It knows from the start only where the ship landed. With it the bot won 9 of 16 on Standard (12 of 16 on the same seeds before); stage 1 takes as long as before.
+- Decided by Tim: the enemy's timer starts over every stage. One that climbs over the whole run may come later.
 - A mined-out stage used to freeze for ever. Two things stop that: credits buy ore (B), and after 12 minutes on a stage the hive boils over (`EnemyAI.PATIENCE`, `rage()`). No freeze in 21 runs since.
 - Still a guess: difficulty for three players (`DB.PER_FRIEND`), and anything a person would feel.
 - Run: `godot --headless --fixed-fps 30 --path . res://tests/autoplay.tscn -- seed=11 diff=1 runs=8`
