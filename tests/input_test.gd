@@ -379,6 +379,10 @@ func t_build() -> void:
 	await look(World.START + Vector2(4, 0))
 	Run.ore = 1000
 	Run.flux = 500
+	for ch in w.chests.duplicate():     # on some maps one stands where this test builds
+		if ch.pos.distance_to(World.START) < 26:
+			w.chests.erase(ch)
+			ch.queue_free()
 	var ws := w.mine("worker")
 	c.select([ws[0]])
 	await frames(12)
@@ -389,7 +393,7 @@ func t_build() -> void:
 	check("the ghost turns red on a building", c.mode == "place" and not c.ghost_ok)
 	await click(on(w.main_core()))
 	check("a blocked spot is refused", w.mine("habitat").is_empty() and c.mode == "place")
-	var spot := World.START + Vector2(9, -4)
+	var spot := w.find_spot("habitat", World.START + Vector2(9, -4), 8.0)     # a rock may stand there on some maps
 	await move(at(spot))
 	await frames(2)
 	await snap("placing")

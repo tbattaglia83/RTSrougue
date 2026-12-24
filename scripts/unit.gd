@@ -1,6 +1,9 @@
 class_name Unit
 extends Entity
 
+const CRAWLERS := ["skitter", "spitter", "gatherer", "courier"]
+const STEPS := {LegL = [-1.0, 0.0], LegR = [1.0, PI], LegL2 = [-1.0, PI], LegR2 = [1.0, 0.0]}     # side, phase
+
 var orders: Array = []       # current order first; empty = idle
 var target: Variant = null   # Entity being attacked, healed or chased
 var cd := 0.0
@@ -34,11 +37,16 @@ var gather_node: Variant = null
 
 var carried_credits := 0     # couriers
 var walk := 0.0
+var walk_k := 0.0            # 0..1, eases into and out of walking
 var recoil := 0.0
 var bank := 0.0
 var position_lift := 0.0     # height while boarding or landing
 var parts := {}
 var siege_k := 0.0           # 0..1, how far the struts are out
+var working := false         # guests: swinging its tool
+var _from := Vector2.ZERO    # guests: gliding from here to there
+var _to := Vector2.INF
+var _glide := 1.0
 var _puff_t := 0.0
 
 
@@ -428,6 +436,28 @@ func _separate() -> void:
 		_shift(push.limit_length(0.24))
 
 
+# ---------------------------------------------------------------------- guests
+## The host says it is there now. `jump`: it was out of sight, so nobody saw it walk.
+func glide_to(at: Vector2, jump := false) -> void:
+	if jump or pos.distance_to(at) > 6.0:
+		pos = at
+		prev = at
+	_from = pos
+	_to = at
+	_glide = 0.0
+
+
+## Stands in for tick() in a guest's world.
+func puppet_tick(dt: float, gap: float) -> void:
+	prev = pos
+	if _glide < 1.0:
+		_glide = minf(1.0, _glide + dt / gap)
+		pos = _from.lerp(_to, _glide)
+	ability_cd = maxf(0.0, ability_cd - dt)
+	if working:
+		recoil = maxf(recoil, 0.5 + 0.5 * sin(w.time * 13.0))
+
+
 # --------------------------------------------------------------------- visuals
 func update_visual(delta: float) -> void:
 	super(delta)
@@ -448,11 +478,14 @@ func update_visual(delta: float) -> void:
 	recoil = maxf(0.0, recoil - delta * 6.0)
 	if moving:
 		walk += delta * st.speed * (3.2 if radius < 0.9 else 1.6)
-	var swing := sin(walk) * (0.55 if moving else 0.0)
-	_swing("LegL", swing)
-	_swing("LegR", -swing)
-	_swing("LegL2", -swing)
-	_swing("LegR2", swing)
+	if type in CRAWLERS:
+		_crawl(delta)
+	else:
+		var swing := sin(walk) * (0.55 if moving else 0.0)
+		_swing("LegL", swing)
+		_swing("LegR", -swing)
+		_swing("LegL2", -swing)
+		_swing("LegR2", swing)
 	if parts.has("Gun"):
 		parts.Gun.rotation.x = recoil * 0.12
 	if parts.has("Tool"):
@@ -480,6 +513,20 @@ func update_visual(delta: float) -> void:
 func _swing(part: String, a: float) -> void:
 	if parts.has(part):
 		parts[part].rotation.x = lerpf(parts[part].rotation.x, a, 0.4)
+
+
+## Insect gait: legs sweep back along the ground and are lifted on their way forward, one
+## set down while the other is up. The body breathes, and rears up or dips when it attacks.
+func _crawl(delta: float) -> void:
+	var was := walk_k
+	walk_k = move_toward(walk_k, 1.0 if moving else 0.0, delta * 6.0)
+	if walk_k > 0.0 or was > 0.0:
+		for p in STEPS:
+			var side: float = STEPS[p][0]
+			var ph: float = walk + STEPS[p][1]
+			parts[p].rotation = Vector3(0, side * sin(ph) * 0.46 * walk_k, side * maxf(0.0, cos(ph)) * 0.34 * walk_k)
+	parts.Body.position.y = absf(sin(walk)) * 0.07 * walk_k + sin(w.time * 2.4 + float(get_instance_id() % 97)) * 0.025
+	parts.Body.rotation.x = recoil * (0.3 if d.proj == "acid" else -0.16)
 
 
 ## The feet swing out and down, then push the hull up and the gun rises.

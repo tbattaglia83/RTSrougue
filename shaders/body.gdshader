@@ -2,13 +2,6 @@ shader_type spatial;
 // Vertex-coloured models. Vertex alpha 0 marks a glowing face. The rim keeps every
 // silhouette readable: cool white for the player, pink for the hive.
 #include "res://shaders/paint.gdshaderinc"
-#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
-#define LAMP 1.15
-#define RIM 1.0
-#else
-#define LAMP 1.55
-#define RIM 0.4
-#endif
 uniform vec3 rim_col : source_color = vec3(0.75, 0.85, 1.0);
 uniform float rim_amount = 0.25;
 instance uniform float flash = 0.0;

@@ -11,6 +11,7 @@ var rally_node: Variant = null
 var cd := 0.0
 var think := 0.0
 var target: Variant = null
+var aim_id := 0              # guests: number of the target
 var lift := 0.0              # height above ground while flying
 var parts := {}
 
@@ -54,6 +55,15 @@ func train(unit: String) -> String:
 	Run.pay(u)
 	queue.append(unit)
 	return ""
+
+
+## Every id this kind of building can put in its queue: whatever the lists in its DB entry name.
+static func offers(type_: String) -> Array:
+	var out := []
+	for v in DB.BUILDINGS[type_].values():
+		if v is Array:
+			out.append_array(v)
+	return out
 
 
 func cancel_last() -> void:
@@ -111,6 +121,7 @@ func _finish_unit(unit: String) -> void:
 
 var _puff_t := 0.0
 var _flying := false
+var _beat := randf()
 
 
 func update_visual(delta: float) -> void:
@@ -134,6 +145,9 @@ func update_visual(delta: float) -> void:
 		parts.Spin.rotation.y += delta * (2.5 if not queue.is_empty() else 0.6)
 	if parts.has("Pulse"):
 		var s := 1.0 + sin(w.time * 2.6 + pos.x) * 0.05
+		if type == "heart":     # two beats and a rest, faster when it is hurt
+			_beat = fmod(_beat + delta * lerpf(1.9, 0.85, hp / max_hp), 1.0)
+			s = 0.98 + 0.1 * exp(-_beat * 9.0) + (0.07 * exp(-(_beat - 0.26) * 9.0) if _beat > 0.26 else 0.0)
 		parts.Pulse.scale = Vector3(s, 2.0 - s, s)
 	if parts.has("Turret"):
 		var a: float = parts.Turret.rotation.y

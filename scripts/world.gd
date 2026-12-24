@@ -8,6 +8,9 @@ signal stage_done              # the base has left the planet
 signal run_over(won: bool)
 signal cleared
 signal boss_spawned(b: Unit)
+signal pause_changed(on: bool, player: int)
+signal ordered(cmd: Dictionary)          # guests only: this order has to go to the host
+signal refused(text: String)             # guests only: the host turned one down, for this reason (may be "")
 
 const SIZE := 128
 const START := Vector2(28.5, 99.5)   # centre of the first Core on every map
@@ -26,7 +29,18 @@ var stats := [{}, {}]
 var ents: Array = []
 var nodes: Array = []
 var chests: Array = []
+var map_seed := -1                     # stage + this number give the same map in every copy; -1 = pick one
+var stage_no := 1
+var by_id := {}                        # number -> entity, resource node or chest
+var _next_id := 1
 var fx: Fx
+var events: Events                     # what guests have to be told; only while hosting
+var puppet := false                    # a guest's copy: no rules, only what the host reports
+var host_time := -1.0                  # guests: world time of the newest report
+var stats_time := 0.0                  # run time at which `stats` were worked out
+var _full := PackedByteArray()
+var _gap := 0.15                       # guests: seconds between reports
+var _first_shot := false               # guests draw this tracer by themselves
 var ai: EnemyAI
 var boss: Unit = null
 var grid := AStarGrid2D.new()
@@ -52,9 +66,30 @@ var _offsets := {}
 var ground_mat: ShaderMaterial
 
 
+## A copy of the host's world for a guest, from Snapshot.full(). Add it to the tree like any other.
+## Null if the bytes are damaged or come from another version of the game.
+static func guest(full: PackedByteArray) -> World:
+	if Snapshot.stage_of(full) == 0:
+		return null
+	var w := World.new()
+	w.puppet = true
+	w._full = full
+	return w
+
+
 func _ready() -> void:
+	if puppet:
+		Snapshot.begin(self, _full)
+	stage_no = Run.stage
 	stage = Run.stage_data()
-	fx = Fx.new()
+	if Run.hosting and not puppet:
+		events = Events.new()
+		events.setup(self)
+		var tap := Events.Tap.new()
+		tap.ev = events
+		fx = tap
+	else:
+		fx = Fx.new()
 	add_child(fx)
 	for team in 2:
 		for i in 1024:
@@ -72,13 +107,79 @@ func _ready() -> void:
 	grid.update()
 	ai = EnemyAI.new()
 	ai.w = self
+	if map_seed < 0:
+		map_seed = randi()
 	MapGen.new().build(self)
 	_make_fog_quad()
-	_land()
+	if puppet:
+		Snapshot.finish(self, _full)
+		_full.clear()
+		if phase == Phase.LANDING:
+			Sfx.play("engines")
+	else:
+		_land()
+
+
+# -------------------------------------------------------------- player orders
+var why := ""                          # why the last order was refused, for the player; may be ""
+var paused_by := -1                    # the player who paused, or -1
+var lift_votes := {}                   # player -> true
+
+
+## The one way for players to change anything. `cmd` is plain data, see commands.gd.
+func command(player: int, cmd: Variant) -> bool:
+	why = ""
+	if puppet:
+		ordered.emit(cmd)
+		return true
+	if events:
+		events.open()
+	var ok := Commands.run(self, player, cmd)
+	if events:
+		if not ok and player != Run.me:
+			events.refuse(player, why)
+		events.close()
+	return ok
+
+
+## What is missing for this building, or "".
+func cannot_afford(type: String) -> String:
+	var b := DB.info(type)
+	if b.has("needs") and not has_ready(b.needs):
+		return "Build a %s first" % DB.info(b.needs).name
+	if not Run.can_afford(b):
+		return "Not enough %s" % ("ore" if Run.ore < b.ore else "flux")
+	return ""
+
+
+## Anyone may stop the game for everyone, and anyone may start it again.
+func set_pause(on: bool, player: int) -> bool:
+	if on == (paused_by >= 0) or (on and phase == Phase.OVER):
+		return false
+	paused_by = player if on else -1
+	get_tree().paused = on
+	pause_changed.emit(on, player)
+	if Run.players.size() > 1:
+		message.emit("%s %s the game" % [Run.player_name(player), "paused" if on else "resumed"], Color("ffc04d"))
+	return true
+
+
+## The host leaves at once. Guests need more than half of all players.
+func vote_lift_off(player: int) -> bool:
+	if not can_lift_off():
+		return false
+	lift_votes[player] = true
+	var votes := lift_votes.keys().filter(func(p): return Run.players.has(p)).size()
+	if player == 0 or votes * 2 > Run.players.size():
+		lift_off()
+	else:
+		message.emit("%s wants to lift off (%d of %d)" % [Run.player_name(player), votes, Run.players.size() / 2 + 1], Color("ffc04d"))
+	return true
 
 
 # ------------------------------------------------------------------- stats
 func recalc_stats() -> void:
+	stats_time = Run.time
 	for t in DB.UNITS:
 		var u: Dictionary = DB.UNITS[t]
 		var base := {hp = float(u.hp), armor = u.armor, dmg = float(u.dmg), range = u.range, rate = u.rate, speed = u.speed,
@@ -139,6 +240,20 @@ func _enemy_mods(t: String, _u: Dictionary, s: Dictionary) -> Dictionary:
 	return s
 
 
+# -------------------------------------------------------------------- numbers
+## Gives something its number. Numbers go up only, so an old one never means something new.
+func enlist(o: Node3D) -> void:
+	o.id = _next_id
+	by_id[_next_id] = o
+	_next_id += 1
+
+
+## The living entity, resource node or unopened chest with this number, or null.
+func find(id: int) -> Variant:
+	var o: Variant = by_id.get(id)
+	return o if is_instance_valid(o) and not o.is_queued_for_deletion() else null
+
+
 # -------------------------------------------------------------------- spawning
 func spawn_unit(team: int, type: String, at: Vector2) -> Unit:
 	var u: Unit = Boss.new() if type == "boss" else Unit.new()
@@ -146,6 +261,7 @@ func spawn_unit(team: int, type: String, at: Vector2) -> Unit:
 	u.setup(self, team, type, at)
 	_turn += 1
 	u.turn = _turn
+	enlist(u)
 	ents.append(u)
 	if team == DB.ENEMY:
 		u.seen = false
@@ -161,6 +277,7 @@ func place_building(team: int, type: String, at: Vector2, progress := 1.0) -> Bu
 		b.hp = b.max_hp * (0.1 + 0.9 * progress)
 	b.cell = Vector2i((at - Vector2.ONE * b.size * 0.5).round())
 	set_cells(b.cell, b.size, true)
+	enlist(b)
 	ents.append(b)
 	if team == DB.ENEMY:
 		b.seen = false
@@ -433,6 +550,7 @@ func deposit(u: Unit) -> void:
 
 func remove_node3(n: ResourceNode) -> void:
 	nodes.erase(n)
+	by_id.erase(n.id)
 	for c in _disc(n.pos, 0.95):
 		grid.set_point_solid(c, false)
 	blocked_build.clear()
@@ -536,7 +654,16 @@ func find_path(from: Vector2, to: Vector2) -> PackedVector2Array:
 
 
 # --------------------------------------------------------------------- combat
+## Between _hush(1) and _hush(-1): things the guests draw by themselves.
+func _hush(by: int) -> void:
+	if events:
+		events.quiet += by
+
+
 func attack(a: Entity, t: Entity) -> void:
+	if events:
+		events.pair(Events.SHOT, a.id, t.id)
+		_first_shot = true
 	var dmg: float = a.st.dmg
 	var splash: float = a.st.splash
 	match a.d.proj:
@@ -547,13 +674,17 @@ func attack(a: Entity, t: Entity) -> void:
 					var others := foes_in(a.pos, a.st.range + a.radius, a.team).filter(func(e): return e != t and a.can_hit(e))
 					if not others.is_empty():
 						_shoot(a, others.pick_random(), dmg)
+			_hush(1)
 			Sfx.at("shot" if a.type != "turret" else "turret", a.pos)
+			_hush(-1)
 		"melee":
 			if splash > 0:
 				splash_hit(t.pos, splash, dmg, a, false)
 			else:
 				hit(t, dmg, a)
+			_hush(1)
 			Sfx.at("bite", a.pos)
+			_hush(-1)
 		"shell":
 			var sieged: bool = a.sieged
 			var r := splash
@@ -561,17 +692,50 @@ func attack(a: Entity, t: Entity) -> void:
 				dmg *= 2.3 * (1.0 + 0.2 * Run.n("gyro_treads"))
 				r = 2.4
 			_launch(a, t, dmg, r, 24.0, 0.25 if sieged else 0.08, Color("ffd27a"), 0.32, "cluster")
-			fx.burst(a.center() + Vector3(-sin(a.aim), 0.3, -cos(a.aim)) * 2.0, Color("ffb347"), 0.9, 0)
-			Sfx.at("cannon", a.pos)
+			_hush(1)
+			_muzzle(a)
+			_hush(-1)
 		"acid":
 			_launch(a, t, dmg, splash, 15.0, 0.22, Color("b6ff3c"), 0.26)
+			_hush(1)
 			Sfx.at("spit", a.pos)
+			_hush(-1)
 
 
-func _shoot(a: Entity, t: Entity, dmg: float) -> void:
+## A guest's side of attack(): what it looks and sounds like, without the damage.
+func show_attack(a: Entity, t: Entity) -> void:
+	match a.d.proj:
+		"hit":
+			_tracer(a, t)
+			Sfx.at("shot" if a.type != "turret" else "turret", a.pos)
+		"melee":
+			Sfx.at("bite", a.pos)
+		"shell":
+			_launch(a, t, 0.0, 2.4 if a.sieged else a.st.splash, 24.0, 0.25 if a.sieged else 0.08, Color("ffd27a"), 0.32, "cluster")
+			_muzzle(a)
+		"acid":
+			_launch(a, t, 0.0, a.st.splash, 15.0, 0.22, Color("b6ff3c"), 0.26)
+			Sfx.at("spit", a.pos)
+	if a is Unit:
+		a.recoil = 1.0
+
+
+func _muzzle(a: Entity) -> void:
+	fx.burst(a.center() + Vector3(-sin(a.aim), 0.3, -cos(a.aim)) * 2.0, Color("ffb347"), 0.9, 0)
+	Sfx.at("cannon", a.pos)
+
+
+func _tracer(a: Entity, t: Entity) -> void:
 	var from := a.center()
 	var fwd := Vector3(t.pos.x - a.pos.x, 0, t.pos.y - a.pos.y).normalized()
 	fx.tracer(from + fwd * (a.radius + 0.4), t.center(), Color("ffd08a"), 0.07 if a.type == "trooper" else 0.12)
+
+
+func _shoot(a: Entity, t: Entity, dmg: float) -> void:
+	_hush(int(_first_shot))
+	_tracer(a, t)
+	_hush(-int(_first_shot))
+	_first_shot = false
 	hit(t, dmg, a)
 	if a.team == DB.PLAYER and a.type == "trooper" and randf() < 0.15 * Run.n("arc_coil"):
 		var last := t
@@ -589,6 +753,8 @@ func _launch(a: Entity, t: Entity, dmg: float, splash: float, spd: float, arc: f
 
 
 func rocket(a: Unit, t: Entity, delay: float) -> void:
+	if events:
+		events.rocket(a.id, t.id, delay)
 	_launch(a, t, 26.0, 1.6, 17.0, 0.2, Color("ff9a4a"), 0.24, "rocket", delay)
 
 
@@ -620,18 +786,24 @@ func _tick_projectiles(dt: float) -> void:
 func _land_projectile(p: Dictionary) -> void:
 	var at := Vector2(p.to.x, p.to.z)
 	var src: Variant = p.src if is_instance_valid(p.src) else null
+	_hush(1)
 	if p.splash > 0:
 		fx.burst(p.to, p.col, 0.8 + p.splash * 0.7, 6)
+		if p.tag != "":
+			Sfx.at("boom", at)
+	elif Entity.ok(p.target):
+		fx.burst(p.to, p.col, 0.6, 3)
+	_hush(-1)
+	if puppet:
+		return
+	if p.splash > 0:
 		splash_hit(at, p.splash, p.dmg, src, true, p.team)
 		if p.tag == "cluster" and p.team == DB.PLAYER:
 			for i in 2 * Run.n("cluster"):
 				var q := at + Vector2.from_angle(randf() * TAU) * randf_range(1.0, 2.6)
 				fx.burst(Vector3(q.x, 0.3, q.y), Color("ffb347"), 1.1, 3)
 				splash_hit(q, 1.4, p.dmg * 0.35, src, true, p.team)
-		if p.tag != "":
-			Sfx.at("boom", at)
 	elif Entity.ok(p.target):
-		fx.burst(p.to, p.col, 0.6, 3)
 		hit(p.target, p.dmg, src)
 
 
@@ -680,31 +852,51 @@ func hit(t: Entity, dmg: float, src: Variant) -> void:
 func heal(src: Unit, t: Entity) -> void:
 	var amount: float = src.d.heal * (1.0 + 0.35 * Run.n("emitter"))
 	t.hp = minf(t.max_hp, t.hp + amount)
+	if events:
+		events.pair(Events.HEAL, src.id, t.id)
+	_hush(1)
+	show_heal(src, t)
+	_hush(-1)
+
+
+func show_heal(src: Entity, t: Entity) -> void:
 	fx.tracer(src.center(), t.center(), Color("7dffa0"), 0.1)
 
 
 func kill(e: Entity, _src: Variant) -> void:
 	if e.dead:
 		return
+	if events:
+		events.died(e.id)
 	_forget(e)
+	_hush(1)
+	_show_death(e)
+	_hush(-1)
+	if e.is_building:
+		set_cells(e.cell, e.size, false)
+	if e.team == DB.ENEMY:
+		_enemy_died(e)
+	else:
+		_friend_died(e)
+	if e.team == DB.ENEMY:
+		fx.corpse(e)
+	e.queue_free()
+
+
+func _show_death(e: Entity) -> void:
 	var big := 3.2 if e.is_building else e.radius * 2.0
 	if e.seen:
 		fx.burst(e.center(), Color("ff9a4a") if e.team == DB.PLAYER or e.is_building else Color("d64a9a"), big, 14 if big > 1.5 else 7)
 		Sfx.at("boom" if e.is_building or e.radius > 0.8 else "die", e.pos)
 	if e.is_building:
-		set_cells(e.cell, e.size, false)
 		fx.ring_burst(e.pos, e.size * 1.4, Color("ffb347"))
-	if e.team == DB.ENEMY:
-		_enemy_died(e)
-	else:
-		_friend_died(e)
-	e.queue_free()
 
 
 ## Takes an entity out of the simulation. Nothing may find it once it is freed.
 func _forget(e: Entity) -> void:
 	e.dead = true
 	ents.erase(e)
+	by_id.erase(e.id)
 	if e.hkey >= 0:
 		_cells[e.team][e.hkey].erase(e)
 
@@ -792,6 +984,7 @@ func add_chest(tier: String, at: Vector2) -> Chest:
 	var c := Chest.new()
 	add_child(c)
 	c.setup(self, tier, at)
+	enlist(c)
 	chests.append(c)
 	return c
 
@@ -821,6 +1014,7 @@ func buy_chest(c: Chest, buyer: Unit) -> bool:
 	fx.burst(Vector3(c.pos.x, 1.0, c.pos.y), DB.CHESTS[c.tier].color, 2.2, 18)
 	c.open()
 	chests.erase(c)
+	by_id.erase(c.id)
 	return true
 
 
@@ -941,10 +1135,138 @@ func _animate_flight(dt: float) -> void:
 			e.prev = e.pos
 
 
+# ---------------------------------------------------------------------- guests
+## Everything here is called by Snapshot while it reads what the host sent.
+func clock(t: float) -> void:
+	if host_time >= 0 and t > host_time:
+		_gap = clampf(lerpf(_gap, t - host_time, 0.3), 0.034, 0.6)
+	host_time = t
+	if absf(time - t) > 0.4:
+		time = t
+
+
+## The entity with this number, made on the spot if it is new.
+func arrive(id: int, type: String, team: int, at: Vector2) -> Entity:
+	var e: Variant = find(id)
+	if e is Entity:
+		if e.type == type and e.team == team and (not e.is_building or e.pos.distance_to(at) < 0.1):
+			return e
+		drop(e, false)
+	_next_id = id
+	if DB.BUILDINGS.has(type):
+		return place_building(team, type, at)
+	var u := spawn_unit(team, type, at)
+	u.glide_to(at)
+	if u is Boss:
+		boss = u
+		boss_spawned.emit(u)
+	return u
+
+
+func arrive_chest(id: int, tier: String, at: Vector2) -> Chest:
+	var c: Variant = find(id)
+	if c is Chest:
+		if c.tier == tier and c.pos.distance_to(at) < 0.1:
+			return c
+		chests.erase(c)
+		c.queue_free()
+	_next_id = id
+	return add_chest(tier, at)
+
+
+func arrive_node(id: int, kind: String, at: Vector2, full: int) -> ResourceNode:
+	var n: Variant = find(id)
+	if n is ResourceNode:
+		if n.kind == kind and n.pos.distance_to(at) < 0.1:
+			n.full = full
+			return n
+		remove_node3(n)
+	n = ResourceNode.new()
+	add_child(n)
+	n.setup(self, kind, at, full)
+	_next_id = id
+	enlist(n)
+	nodes.append(n)
+	block_disc(at, 0.95)
+	block_building_near(n)
+	return n
+
+
+## Takes something off the map; `show` = with a bang.
+func drop(e: Entity, show: bool) -> void:
+	_forget(e)
+	if show:
+		_show_death(e)
+	if e.is_building:
+		set_cells(e.cell, e.size, false)
+		if e.team == DB.ENEMY:
+			_update_creep()
+	e.queue_free()
+
+
+func enter_phase(p: int, left: float) -> void:
+	var was := phase
+	phase = p as Phase
+	phase_t = left
+	if was == Phase.LANDING and p != Phase.LANDING:
+		for e in ents:
+			if e.is_building:
+				e.lift = 0.0
+			else:
+				e.position_lift = 0.0
+	if p == Phase.CLEARED and was != Phase.CLEARED:
+		cleared.emit()
+
+
+func show_pause(player: int) -> void:
+	if player == paused_by:
+		return
+	var was := paused_by
+	paused_by = player
+	get_tree().paused = player >= 0
+	pause_changed.emit(player >= 0, player if player >= 0 else was)
+
+
+## A guest's step: glide, fly, fade. Nothing is decided here.
+func _puppet_step(dt: float) -> void:
+	if phase != Phase.OVER:
+		phase_t = maxf(0.0, phase_t - dt)
+	if phase == Phase.PLAY:
+		Run.time += dt
+		ai.wave_t -= dt
+	for e in ents:
+		if not e.is_building:
+			e.puppet_tick(dt, _gap)
+			if e.type == "pod" and Entity.ok(boss) and boss.shell_t > 0:
+				e.model.scale = Vector3.ONE * e.d.scale * lerpf(1.7, 1.0, boss.shell_t / Boss.POD_TIME)
+			continue
+		e.target = find(e.aim_id) if e.aim_id > 0 else null
+		if not e.queue.is_empty():
+			e.train_t = minf(e.train_t + dt, e.train_time())
+	if phase == Phase.LANDING or phase == Phase.LIFTOFF:
+		_animate_flight(dt)
+	_index_entities()
+	if phase == Phase.LIFTOFF:
+		return
+	_tick_projectiles(dt)
+	_update_vision(dt)
+
+
 # ------------------------------------------------------------------- main loop
 func _physics_process(dt: float) -> void:
+	if events:
+		events.open()
+	_step(dt)
+	if events:
+		events.close()
+
+
+func _step(dt: float) -> void:
 	time += dt
 	step += 1
+	if puppet:
+		_puppet_step(dt)
+		return
 	match phase:
 		Phase.LANDING:
 			phase_t -= dt
@@ -1043,6 +1365,9 @@ func _update_vision(dt: float) -> void:
 			if x >= 0 and y >= 0 and x < FOG and y < FOG:
 				_vision[y * FOG + x] = 1
 				_explored[y * FOG + x] = 1
+	if puppet:
+		_fade_fog()     # the host says who is in sight
+		return
 	for e in ents:
 		if e.team == DB.ENEMY:
 			var now := sees(e.pos)
@@ -1056,6 +1381,10 @@ func _update_vision(dt: float) -> void:
 		if not c.known and sees(c.pos):
 			c.known = true
 		c.visible = c.known
+	_fade_fog()
+
+
+func _fade_fog() -> void:
 	if _fog_tex:
 		for i in _fog.size():
 			var want := 255 if _vision[i] == 1 else (115 if _explored[i] == 1 else 18)

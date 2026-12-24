@@ -7,7 +7,7 @@ const ORE_PRICE := 0.5
 const FLUX_PRICE := 0.7
 # Enemy strength per stage. Stage 6 is lower because the boss has its own numbers.
 const HP_BY_STAGE := [1.0, 2.1, 3.8, 6.0, 8.6, 1.8]
-const DMG_BY_STAGE := [1.0, 1.5, 2.0, 2.7, 3.4, 1.5]
+const DMG_BY_STAGE := [1.0, 1.5, 2.0, 2.7, 3.2, 1.5]
 
 var stage := 1
 var difficulty := 1
@@ -23,6 +23,10 @@ var time := 0.0
 var kills := 0
 var chests := 0
 var enemy_chests := 0
+# Co-op. These belong to the group, not to the run, so reset() leaves them alone.
+var players := {0: "Host"}   # player number -> name; the host is always 0
+var me := 0                  # which of them sits at this computer
+var hosting := false         # someone else is watching: worlds record what happens for them
 
 
 func reset(diff := 1) -> void:
@@ -40,6 +44,10 @@ func reset(diff := 1) -> void:
 	kills = 0
 	chests = 0
 	enemy_chests = 0
+
+
+func player_name(p: int) -> String:
+	return players.get(p, "Player %d" % (p + 1))
 
 
 func n(id: String) -> int:
