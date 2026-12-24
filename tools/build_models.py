@@ -27,6 +27,7 @@ UNDER, UNDER_L, FLESH = "#54306a", "#76478f", "#d9627f"     # hive undersides
 ROSE, ROSE_L = "#d8408c", "#ff8fc0"                        # skitter
 VIOLET, VIOLET_L = "#6a5fe0", "#a6a0ff"                    # spitter
 PURPLE, PURPLE_L = "#9447c8", "#cf8cf2"                    # brute and hive buildings
+SHELL, SHELL_L = "#3b1f5c", "#6a3a96"                      # brute shell plates
 AZURE, AZURE_L = "#3f7fe0", "#8fc4ff"                      # wasp
 BONE, ACID, MAGENTA = "#f0dfba", "#b6ff3c", "#ff4fb0"
 
@@ -482,11 +483,14 @@ def spitter():
 
 
 def brute():
-    """A wide slab: three overlapping shell plates and a horned head plate."""
+    """A wide slab: three dark overlapping shell plates and a horned head plate. The pale lip
+    and the glowing seam behind each plate keep it readable on purple ground."""
     b = Part("Body")
     b.ball((0, -.1, 1.0), (.86, 1.1, .66), UNDER, sub=2, top=PURPLE, smooth=True)
     for i, (y, w, z) in enumerate(((-.78, .8, 1.3), (-.2, 1.08, 1.5), (.42, 1.0, 1.42))):
-        b.ball((0, y, z), (w, .56, .38), PURPLE, rot=(-16, 0, 0), sub=3 if i else 2, top=PURPLE_L, smooth=True)
+        b.ball((0, y, z), (w, .56, .38), SHELL, rot=(-16, 0, 0), sub=3, top=SHELL_L, smooth=True)
+        b.ball((0, y - .1, z - .015), (w * 1.05, .57, .35), BONE, rot=(-16, 0, 0), sub=3, smooth=True)
+        b.ball((0, y - .155, z - .025), (w * 1.0, .57, .335), MAGENTA, rot=(-16, 0, 0), sub=3, glow=True)
         for x in (-.62, 0, .62):
             b.cyl((x * w, y - .22, z + .38 - abs(x) * .22), .13, 0, .62, BONE, rot=(38, x * 55, 0), segs=5)
     b.ball((0, .98, 1.05), (.5, .46, .4), PURPLE, sub=1, smooth=True)
