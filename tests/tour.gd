@@ -137,7 +137,7 @@ func _play_stage() -> void:
 		await get_tree().physics_frame
 		n += 1
 		var dt := 1.0 / 30
-		if n % THINK == 0:
+		if n % int(opt.think) == 0:
 			_count_losses()
 			if w.phase == World.Phase.PLAY:
 				_think()
