@@ -22,6 +22,7 @@ var sel_chest: Chest = null
 var hover: Variant = null
 var shake := 0.0
 var _last_click := 0
+var _last_at := Vector2.INF
 var _double := false
 var _last_type := ""
 var _idle_i := 0
@@ -245,8 +246,10 @@ func _click_select(at: Vector2, add: bool, all_type: bool, from_os := false) -> 
 			select([])
 		return
 	var now := Time.get_ticks_msec()
-	var double: bool = (from_os or now - _last_click < 350) and _last_type == t.type
+	# in the same place, or picking two units one after the other would count as a double-click
+	var double: bool = (from_os or now - _last_click < 350 and at.distance_to(_last_at) < 8.0) and _last_type == t.type
 	_last_click = now
+	_last_at = at
 	_last_type = t.type
 	if t.team == DB.PLAYER and (double or all_type):
 		var view := get_viewport().get_visible_rect()

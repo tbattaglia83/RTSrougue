@@ -247,6 +247,7 @@ func t_select() -> void:
 	check("click selects a unit", c.sel == [ws[0]], str(c.sel))
 	await click(on(ws[2]), LEFT, true)
 	check("Shift+click adds a unit", c.sel.size() == 2 and c.sel.has(ws[2]))
+	await wait(0.4)   # or it would be a double-click
 	await click(on(ws[2]), LEFT, true)
 	check("Shift+click again removes it", c.sel == [ws[0]])
 	await click(at(World.START + Vector2(10, -4)))
