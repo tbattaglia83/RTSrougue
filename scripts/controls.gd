@@ -21,6 +21,7 @@ var sel_chest: Chest = null
 var hover: Variant = null
 var shake := 0.0
 var _last_click := 0
+var _double := false
 var _last_type := ""
 var _idle_i := 0
 var _group_tap := {}
@@ -71,6 +72,8 @@ func _process(delta: float) -> void:
 	if sel_chest != null and (not is_instance_valid(sel_chest) or sel_chest.opened):
 		sel_chest = null
 		selection_changed.emit()
+	if hover != null and not is_instance_valid(hover):
+		hover = null
 	_update_ghost()
 
 
@@ -121,6 +124,10 @@ func select(list: Array, add := false) -> void:
 				e.set_selected(false)
 		sel = []
 	sel_chest = null
+	# units and buildings don't mix: the new pick wins
+	var first: Variant = list.filter(func(e): return Entity.ok(e)).pop_front()
+	if first != null and not sel.is_empty() and Entity.ok(sel[0]) and sel[0].is_building != first.is_building:
+		select([])
 	for e in list:
 		if Entity.ok(e) and not sel.has(e):
 			sel.append(e)
@@ -141,7 +148,28 @@ func workers() -> Array:
 	return units().filter(func(e): return e.is_worker())
 
 
+## Orders only make sense while the base is on the ground.
+func can_command() -> bool:
+	return w.phase == World.Phase.PLAY or w.phase == World.Phase.CLEARED
+
+
 # --------------------------------------------------------------------- input
+## A drag that has started belongs to the map, even when the pointer is over a panel.
+func _input(ev: InputEvent) -> void:
+	if drag_from == Vector2.INF and pan_from == Vector2.INF:
+		return
+	if ev is InputEventMouseMotion or (ev is InputEventMouseButton and not ev.pressed and ev.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_MIDDLE]):
+		_unhandled_input(ev)
+		get_viewport().set_input_as_handled()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PAUSED or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		drag_from = Vector2.INF
+		pan_from = Vector2.INF
+		dragging = false
+
+
 func _unhandled_input(ev: InputEvent) -> void:
 	if ev is InputEventMouseButton:
 		_mouse_button(ev)
@@ -159,9 +187,11 @@ func _unhandled_input(ev: InputEvent) -> void:
 func _mouse_button(ev: InputEventMouseButton) -> void:
 	match ev.button_index:
 		MOUSE_BUTTON_WHEEL_UP:
-			zoom = maxf(18.0, zoom * 0.92)
+			if ev.pressed:
+				zoom = maxf(18.0, zoom * 0.92)
 		MOUSE_BUTTON_WHEEL_DOWN:
-			zoom = minf(58.0, zoom * 1.08)
+			if ev.pressed:
+				zoom = minf(58.0, zoom * 1.08)
 		MOUSE_BUTTON_MIDDLE:
 			pan_from = ev.position if ev.pressed else Vector2.INF
 		MOUSE_BUTTON_RIGHT:
@@ -173,7 +203,7 @@ func _mouse_button(ev: InputEventMouseButton) -> void:
 		MOUSE_BUTTON_LEFT:
 			if ev.pressed:
 				if mode == "place":
-					_place(ev.shift_pressed)
+					_place(ev.position, ev.shift_pressed)
 				elif mode == "attack":
 					var t: Variant = pick(ev.position)
 					attack_order(ground_at(ev.position), t, ev.shift_pressed)
@@ -181,16 +211,17 @@ func _mouse_button(ev: InputEventMouseButton) -> void:
 						cancel_mode()
 				else:
 					drag_from = ev.position
+					_double = ev.double_click
 			elif drag_from != Vector2.INF:
 				if dragging:
 					_box_select(Rect2(drag_from, Vector2.ZERO).expand(ev.position), ev.shift_pressed)
 				else:
-					_click_select(ev.position, ev.shift_pressed, ev.ctrl_pressed)
+					_click_select(ev.position, ev.shift_pressed, ev.ctrl_pressed or ev.meta_pressed, _double)
 				drag_from = Vector2.INF
 				dragging = false
 
 
-func _click_select(at: Vector2, add: bool, all_type: bool) -> void:
+func _click_select(at: Vector2, add: bool, all_type: bool, from_os := false) -> void:
 	var t: Variant = pick(at)
 	if t is Chest:
 		select([])
@@ -202,12 +233,14 @@ func _click_select(at: Vector2, add: bool, all_type: bool) -> void:
 			select([])
 		return
 	var now := Time.get_ticks_msec()
-	var double: bool = now - _last_click < 320 and _last_type == t.type
+	var double: bool = (from_os or now - _last_click < 350) and _last_type == t.type
 	_last_click = now
 	_last_type = t.type
 	if t.team == DB.PLAYER and (double or all_type):
 		var view := get_viewport().get_visible_rect()
 		select(w.mine(t.type).filter(func(e): return view.has_point(cam.unproject_position(e.center()))), add)
+	elif add and sel.has(t):
+		select(sel.filter(func(e): return e != t))
 	else:
 		select([t], add and not sel.is_empty() and sel[0].team == DB.PLAYER and t.team == DB.PLAYER)
 	Sfx.play("click")
@@ -249,10 +282,6 @@ func _key(ev: InputEventKey) -> void:
 			next_idle()
 		KEY_F2:
 			select(army())
-		KEY_ESCAPE:
-			if mode != "":
-				cancel_mode()
-				get_viewport().set_input_as_handled()
 
 
 func army() -> Array:
@@ -274,6 +303,8 @@ func next_idle() -> void:
 
 # -------------------------------------------------------------------- orders
 func smart_order(at: Vector2, t: Variant, queue := false) -> void:
+	if not can_command():
+		return
 	var us := units()
 	var bs := buildings()
 	if us.is_empty():
@@ -288,6 +319,9 @@ func smart_order(at: Vector2, t: Variant, queue := false) -> void:
 		# one unit is enough to buy it; the closest goes
 		us.sort_custom(func(a, b): return a.pos.distance_to(t.pos) < b.pos.distance_to(t.pos))
 		us[0].give({k = "buy", c = t}, queue)
+		if us[0].is_worker() and is_instance_valid(us[0].gather_node):
+			var n: ResourceNode = us[0].gather_node
+			us[0].give({k = "gather", n = n, kind = n.kind, at = n.pos}, true)
 		w.fx.ring_burst(t.pos, 2.0, Color("ffc04d"))
 		return
 	if t is ResourceNode:
@@ -324,6 +358,8 @@ func smart_order(at: Vector2, t: Variant, queue := false) -> void:
 
 
 func attack_order(at: Vector2, t: Variant, queue := false) -> void:
+	if not can_command():
+		return
 	Sfx.play("order")
 	if t is Entity and t.team == DB.ENEMY:
 		smart_order(at, t, queue)
@@ -381,6 +417,8 @@ func use_ability(id: String) -> void:
 # ----------------------------------------------------------------- placement
 func start_place(type: String) -> void:
 	cancel_mode()
+	if not can_command():
+		return
 	var b := DB.info(type)
 	if b.has("needs") and not w.has_ready(b.needs):
 		w.message.emit("Build a %s first" % DB.info(b.needs).name, Color("ff6a5a"))
@@ -415,10 +453,10 @@ func _update_ghost() -> void:
 	ghost.get_node("GhostRing").set_instance_shader_parameter(&"color", col)
 
 
-func _place(again: bool) -> void:
-	var at := w.snap(place_type, ground_at(get_viewport().get_mouse_position()))
+func _place(screen: Vector2, again: bool) -> void:
+	var at := w.snap(place_type, ground_at(screen))
 	var ws := workers()
-	if ws.is_empty():
+	if ws.is_empty() or not can_command():
 		cancel_mode()
 		return
 	if not w.can_place(place_type, at):

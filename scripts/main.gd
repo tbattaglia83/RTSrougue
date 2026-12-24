@@ -8,6 +8,10 @@ var fade: ColorRect
 var fade_label: Label
 var menu: CanvasLayer
 var menu_3d: Node3D
+var help: Control                # the controls list in the menu
+var _job := 0                    # goes up on every screen change, so that older waiting code can tell it is stale
+var _starting := false
+var _fade_tw: Tween
 
 
 func _ready() -> void:
@@ -31,9 +35,11 @@ func _ready() -> void:
 
 
 func _fade(to: float, time: float) -> void:
-	var tw := create_tween()
-	tw.tween_property(fade, "modulate:a", to, time)
-	await tw.finished
+	if _fade_tw:
+		_fade_tw.kill()
+	_fade_tw = create_tween()
+	_fade_tw.tween_property(fade, "modulate:a", to, time)
+	await _fade_tw.finished
 
 
 func clear_game() -> void:
@@ -48,17 +54,28 @@ func clear_game() -> void:
 
 
 func start_run(diff: int) -> void:
+	if _starting:
+		return
+	_starting = true
+	_job += 1
+	var job := _job
 	await _fade(1.0, 0.3)
+	if job != _job:
+		return
 	Run.reset(diff)
 	Sfx.music(true)
 	await load_stage()
 
 
 func load_stage() -> void:
-	fade_label.text = "STAGE %d\n%s" % [Run.stage, Run.stage_data().name] if not Run.is_boss_stage() else "FINAL STAGE\n%s" % Run.stage_data().name
+	_job += 1
+	var job := _job
+	fade_label.text = "Stage %d\n%s" % [Run.stage, Run.stage_data().name] if not Run.is_boss_stage() else "Final stage\n%s" % Run.stage_data().name
 	clear_game()
 	await get_tree().process_frame
 	await get_tree().process_frame
+	if job != _job:
+		return
 	world = World.new()
 	add_child(world)
 	controls = Controls.new()
@@ -72,22 +89,29 @@ func load_stage() -> void:
 	world.run_over.connect(_run_over)
 	world.process_mode = Node.PROCESS_MODE_DISABLED
 	await get_tree().create_timer(0.9).timeout
+	if job != _job:
+		return
+	_starting = false
 	world.process_mode = Node.PROCESS_MODE_PAUSABLE
 	controls.process_mode = Node.PROCESS_MODE_PAUSABLE
 	await _fade(0.0, 0.5)
-	fade_label.text = ""
+	if job == _job:
+		fade_label.text = ""
 
 
 func _next_stage() -> void:
 	Run.stage += 1
 	fade_label.text = ""
+	var job := _job
 	await _fade(1.0, 0.5)
-	load_stage()
+	if job == _job:
+		load_stage()
 
 
 func _run_over(won: bool) -> void:
-	await get_tree().create_timer(2.6).timeout
-	if not is_instance_valid(world):
+	var job := _job
+	await get_tree().create_timer(2.6, false).timeout
+	if job != _job or not is_instance_valid(world):
 		return
 	var layer := CanvasLayer.new()
 	layer.layer = 20
@@ -104,11 +128,21 @@ func _run_over(won: bool) -> void:
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 10)
 	p.add_child(v)
-	v.add_child(UI.label("THE HIVE IS DEAD" if won else "YOUR BASE HAS FALLEN", 44, UI.GOOD if won else UI.BAD, true))
+	v.add_child(UI.label("The Worldhive is dead" if won else "Your base has fallen", 44, UI.GOOD if won else UI.BAD, true))
 	var t := int(Run.time)
 	for line in ["Reached stage %d of 6: %s" % [Run.stage, Run.stage_data().name], "Time: %d:%02d" % [t / 60, t % 60], "Kills: %d" % Run.kills,
 			"Chests you opened: %d" % Run.chests, "Chests the hive opened: %d" % Run.enemy_chests]:
 		v.add_child(UI.label(line, 21, UI.TEXT))
+	if not Run.items.is_empty():
+		v.add_child(UI.label("Your items:", 21, UI.TEXT))
+		var items := HFlowContainer.new()
+		items.custom_minimum_size.x = 620
+		v.add_child(items)
+		for id in Run.items:
+			items.add_child(hud._item_chip(id, Run.items[id], 30))
+	var gap := Control.new()
+	gap.custom_minimum_size.y = 8
+	v.add_child(gap)
 	var h := HBoxContainer.new()
 	h.add_theme_constant_override("separation", 12)
 	v.add_child(h)
@@ -122,7 +156,10 @@ func _run_over(won: bool) -> void:
 
 # --------------------------------------------------------------------- menu
 func show_menu() -> void:
+	_job += 1
+	_starting = false
 	clear_game()
+	fade_label.text = ""
 	Sfx.music(true)
 	_menu_scene()
 	menu = CanvasLayer.new()
@@ -130,33 +167,82 @@ func show_menu() -> void:
 	var r := Control.new()
 	r.set_anchors_preset(Control.PRESET_FULL_RECT)
 	menu.add_child(r)
+	# a dark edge on the left keeps the text readable over the scene
+	var shade := TextureRect.new()
+	var gt := GradientTexture2D.new()
+	gt.gradient = Gradient.new()
+	gt.gradient.set_color(0, Color(0.02, 0.015, 0.04, 0.85))
+	gt.gradient.set_color(1, Color(0.02, 0.015, 0.04, 0.0))
+	shade.texture = gt
+	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	shade.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	r.add_child(shade)
+	shade.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
+	shade.offset_right = 860
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 10)
 	r.add_child(v)
 	v.set_anchors_and_offsets_preset(Control.PRESET_CENTER_LEFT)
 	v.grow_vertical = Control.GROW_DIRECTION_BOTH
 	v.offset_left = 90
-	v.add_child(UI.label("RTSROUGUE", 86, UI.TEXT, true))
-	var sub := UI.label("Build a base. Break the hive. Lift off. Do it again.", 23, UI.GOLD)
-	v.add_child(sub)
-	var gap := Control.new()
-	gap.custom_minimum_size.y = 18
-	v.add_child(gap)
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 12)
-	v.add_child(row)
+	v.add_child(UI.label("RTSRougue", 86, UI.TEXT, true))
+	v.add_child(UI.label("Build a base. Break the hive. Lift off. Do it again.", 23, UI.GOLD))
+	v.add_child(_space(22))
 	for i in 3:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 18)
+		v.add_child(row)
 		var b := UI.button("Play: %s" % DB.DIFFICULTY[i].name, 24, UI.ORANGE, i == 1)
-		b.custom_minimum_size = Vector2(200, 58)
+		b.custom_minimum_size = Vector2(250, 58)
 		b.pressed.connect(start_run.bind(i))
 		row.add_child(b)
-	var gap2 := Control.new()
-	gap2.custom_minimum_size.y = 12
-	v.add_child(gap2)
-	var p := UI.panel(Color(0.04, 0.055, 0.09, 0.82))
-	v.add_child(p)
-	p.add_child(Hud.help_text())
+		row.add_child(UI.label(["A weaker hive that grows slowly", "The way it's meant to be played", "A tougher hive that grows fast"][i], 17, UI.DIM))
+	v.add_child(_space(14))
+	var row2 := HBoxContainer.new()
+	row2.add_theme_constant_override("separation", 10)
+	v.add_child(row2)
+	var k := UI.button("Controls", 19, UI.LINE)
+	k.custom_minimum_size = Vector2(120, 46)
+	k.pressed.connect(func(): help.visible = not help.visible)
+	row2.add_child(k)
+	var m := UI.button("Sound: off" if Sfx.muted else "Sound: on", 19, UI.LINE)
+	m.custom_minimum_size = Vector2(120, 46)
+	m.pressed.connect(func(): Sfx.toggle_mute(); m.text = "Sound: off" if Sfx.muted else "Sound: on")
+	row2.add_child(m)
+	if not OS.has_feature("web"):
+		var q := UI.button("Quit", 19, UI.LINE)
+		q.custom_minimum_size = Vector2(120, 46)
+		q.pressed.connect(func(): get_tree().quit())
+		row2.add_child(q)
+	help = UI.panel(Color(0.04, 0.055, 0.09, 0.95), UI.ORANGE, 1, 14, 24)
+	help.visible = false
+	r.add_child(help)
+	var hv := VBoxContainer.new()
+	hv.add_theme_constant_override("separation", 12)
+	help.add_child(hv)
+	hv.add_child(UI.label("Controls", 28, UI.TEXT, true))
+	hv.add_child(Hud.help_text())
+	var close := UI.button("Close", 19, UI.ORANGE)
+	close.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	close.pressed.connect(func(): help.visible = false)
+	hv.add_child(close)
+	help.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT)
+	help.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	help.grow_vertical = Control.GROW_DIRECTION_BOTH
+	help.offset_right = -60
+	help.offset_left = -60
 	_fade(0.0, 0.5)
+
+
+func _space(h: float) -> Control:
+	var c := Control.new()
+	c.custom_minimum_size.y = h
+	return c
+
+
+func _unhandled_key_input(ev: InputEvent) -> void:
+	if ev.pressed and ev.keycode == KEY_ESCAPE and is_instance_valid(menu) and help.visible:
+		help.visible = false
 
 
 func _menu_scene() -> void:
@@ -190,19 +276,10 @@ func _menu_scene() -> void:
 	var pm := PlaneMesh.new()
 	pm.size = Vector2(160, 160)
 	g.mesh = pm
-	var mat := ShaderMaterial.new()
-	mat.shader = preload("res://shaders/ground.gdshader")
-	var noise := FastNoiseLite.new()
-	noise.frequency = 0.02
-	var img := noise.get_seamless_image(256, 256)
-	img.generate_mipmaps()
-	mat.set_shader_parameter("noise_tex", ImageTexture.create_from_image(img))
-	for i in 3:
-		mat.set_shader_parameter(["col_a", "col_b", "col_c"][i], DB.STAGES[0].ground[i])
-	g.material_override = mat
+	g.material_override = Models.ground_material(DB.STAGES[0])
 	menu_3d.add_child(g)
 	for m in [["core", 7, -3, 200], ["barracks", 14, -7, 190], ["turret", 3, 0.5, 170], ["trooper", 3.4, 3.6, 215], ["trooper", 5.2, 4.2, 200], ["trooper", 7, 4.4, 190],
-			["mender", 6, 2.6, 200], ["crawler", 9.6, 3.6, 215], ["gunship", 11, 0, 210, 6.5], ["worker", 1, 2, 120], ["chest_legend", 0.4, 5.2, 200],
+			["mender", 6, 2.6, 200], ["crawler", 9.6, 3.6, 215], ["gunship", 11, 0, 210, 6.5], ["worker", 11.6, 6.2, 235], ["chest_legend", 9.2, 6.6, 200],
 			["rock_a", -9, -14, 0], ["spire", 20, -16, 60], ["spire", -2, -18, 10], ["arch", 24, -8, 40], ["rock_b", 0, -9, 0]]:
 		var n := Models.make(m[0])
 		n.position = Vector3(m[1], m[4] if m.size() > 4 else 0.0, m[2])

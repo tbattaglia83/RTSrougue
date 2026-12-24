@@ -1,0 +1,806 @@
+extends Node
+## Plays the real game with real input events and checks that every control works. Usage:
+## xvfb-run -a -s "-screen 0 1600x900x24" godot --rendering-driver opengl3 --audio-driver Dummy \
+##   --resolution 1600x900 res://tests/input_test.tscn -- [out_dir for screenshots]
+
+class Catcher extends Logger:
+	var errors: Array = []
+	func _log_error(function: String, file: String, line: int, code: String, rationale: String, _editor: bool, type: int, _bt: Array[ScriptBacktrace]) -> void:
+		if type != ERROR_TYPE_WARNING:
+			errors.append("%s:%d %s: %s %s" % [file, line, function, code, rationale])
+
+const LEFT := MOUSE_BUTTON_LEFT
+const RIGHT := MOUSE_BUTTON_RIGHT
+
+var main: Node
+var w: World
+var c: Controls
+var hud: Hud
+var out := ""
+var passed := 0
+var failed: Array = []
+var catcher := Catcher.new()
+var _errors_seen := 0
+
+
+func check(what: String, ok: bool, note := "") -> void:
+	if ok:
+		passed += 1
+	else:
+		failed.append(what)
+	print("%s  %s%s" % ["PASS" if ok else "FAIL", what, "" if ok or note == "" else "   (" + note + ")"])
+	var shown := {}
+	while _errors_seen < catcher.errors.size():
+		if not shown.has(catcher.errors[_errors_seen]):
+			print("      error before this check: ", catcher.errors[_errors_seen])
+		shown[catcher.errors[_errors_seen]] = true
+		_errors_seen += 1
+
+
+# ------------------------------------------------------------------- sending
+func frames(n := 2) -> void:
+	for i in n:
+		await get_tree().process_frame
+
+
+func wait(s: float) -> void:
+	await get_tree().create_timer(s).timeout
+
+
+func _send(ev: InputEvent) -> void:
+	Input.parse_input_event(ev)
+	Input.flush_buffered_events()
+	await frames(1)
+
+
+func move(p: Vector2, mask := 0) -> void:
+	var ev := InputEventMouseMotion.new()
+	ev.position = get_tree().root.get_final_transform() * p
+	ev.global_position = ev.position
+	ev.button_mask = mask
+	Input.warp_mouse(ev.position)   # the edge scroll and the building ghost read the real pointer
+	await _send(ev)
+
+
+func button(p: Vector2, b: int, down: bool, shift := false, ctrl := false, double := false) -> void:
+	var ev := InputEventMouseButton.new()
+	ev.position = get_tree().root.get_final_transform() * p
+	ev.global_position = ev.position
+	ev.button_index = b
+	ev.pressed = down
+	ev.double_click = double and down
+	ev.shift_pressed = shift
+	ev.ctrl_pressed = ctrl
+	ev.button_mask = (1 << (b - 1)) if down else 0
+	await _send(ev)
+
+
+func click(p: Vector2, b := LEFT, shift := false, ctrl := false) -> void:
+	await move(p)
+	await button(p, b, true, shift, ctrl)
+	await button(p, b, false, shift, ctrl)
+
+
+func drag(a: Vector2, b: Vector2, shift := false) -> void:
+	await move(a)
+	await button(a, LEFT, true, shift)
+	await move(a.lerp(b, 0.5), MOUSE_BUTTON_MASK_LEFT)
+	await move(b, MOUSE_BUTTON_MASK_LEFT)
+	await button(b, LEFT, false, shift)
+
+
+func raw_key(k: int, down: bool, shift := false, ctrl := false) -> void:
+	var ev := InputEventKey.new()
+	ev.keycode = k
+	ev.physical_keycode = k
+	ev.pressed = down
+	ev.shift_pressed = shift
+	ev.ctrl_pressed = ctrl
+	await _send(ev)
+
+
+func key(k: int, shift := false, ctrl := false) -> void:
+	if shift: await raw_key(KEY_SHIFT, true, true)
+	await raw_key(k, true, shift, ctrl)
+	await raw_key(k, false, shift, ctrl)
+	if shift: await raw_key(KEY_SHIFT, false)
+
+
+# ------------------------------------------------------------------- finding
+func at(p: Vector2, h := 0.0) -> Vector2:
+	return c.cam.unproject_position(Vector3(p.x, h, p.y))
+
+
+func on(e: Entity) -> Vector2:
+	return c.cam.unproject_position(e.center()) if not e.is_building else at(e.pos, e.height * 0.35)
+
+
+func mid(n: Control) -> Vector2:
+	return n.get_global_rect().get_center()
+
+
+func slot(k: int) -> Control:
+	return hud._slots[Hud.CARD_KEYS.find(k)]
+
+
+func find_button(from: Node, text: String) -> Button:
+	for b: Button in from.find_children("*", "Button", true, false):
+		if b.is_visible_in_tree() and b.text.begins_with(text):
+			return b
+	return null
+
+
+func skip(seconds: float) -> void:
+	for i in int(seconds * 30):
+		w._physics_process(1.0 / 30)
+
+
+func look(p: Vector2, zoom := 34.0) -> void:
+	c.focus = p
+	c.zoom = zoom
+	await frames(2)
+
+
+func grab() -> void:
+	w = main.world
+	c = main.controls
+	hud = main.hud
+
+
+func snap(name_: String) -> void:
+	if out == "":
+		return
+	get_viewport().scaling_3d_scale = 1.0
+	await frames(2)
+	await RenderingServer.frame_post_draw
+	get_viewport().scaling_3d_scale = 0.25
+	get_viewport().get_texture().get_image().save_png("%s/%s.png" % [out, name_])
+
+
+func clear_units() -> void:
+	for e in w.ents.duplicate():
+		if not e.is_building and (e.team == DB.ENEMY or not e.is_worker()):
+			w.kill(e, null)
+	await frames(2)
+
+
+func start_stage(n: int) -> void:
+	Run.reset(1)
+	Run.stage = n
+	await main.load_stage()
+	grab()
+	skip(5)
+	await frames(3)
+
+
+# --------------------------------------------------------------------- tests
+func _ready() -> void:
+	OS.add_logger(catcher)
+	var args := OS.get_cmdline_user_args()
+	if not args.is_empty():
+		out = args[0]
+		DirAccess.make_dir_recursive_absolute(out)
+	seed(5)
+	Hud.settings_path = "user://input_test.cfg"
+	Hud.set_tips_off(false)
+	get_viewport().scaling_3d_scale = 0.25   # software rendering is slow; the interface stays sharp
+	main = load("res://scenes/main.tscn").instantiate()
+	add_child(main)
+	await wait(1.0)
+	await t_menu()
+	await t_select()
+	await t_orders()
+	await t_card()
+	await t_build()
+	await t_train()
+	await t_groups_keys()
+	await t_sell()
+	await t_minimap_camera()
+	await t_panels()
+	await t_pause()
+	await t_deaths()
+	await t_lift_off()
+	await t_end_screens()
+	check("no errors in the log", catcher.errors.is_empty(), "%d errors" % catcher.errors.size())
+	print("\n%d passed, %d failed" % [passed, failed.size()])
+	for f in failed:
+		print("  failed: ", f)
+	get_tree().quit(0 if failed.is_empty() else 1)
+
+
+func t_menu() -> void:
+	var b := find_button(main.menu, "Controls")
+	if b:
+		await click(mid(b))
+		await frames(3)
+		await snap("menu_controls")
+		check("menu: Controls opens the list", not main.menu.find_children("*", "RichTextLabel", true, false).filter(func(n): return n.is_visible_in_tree()).is_empty())
+		await key(KEY_ESCAPE)
+		check("menu: Esc closes the list", main.menu.find_children("*", "RichTextLabel", true, false).filter(func(n): return n.is_visible_in_tree()).is_empty())
+	for b2: Button in main.menu.find_children("*", "Button", true, false):
+		if "Standard" in b2.text:
+			b = b2
+	check("menu has a Standard button", b != null)
+	await click(mid(b))
+	await click(mid(b))   # an impatient second click must not start a second run
+	await wait(2.6)
+	grab()
+	check("menu button starts a run", w != null and Run.difficulty == 1 and Run.stage == 1)
+	check("a double click starts only one run", main.get_children().filter(func(n): return n is World and not n.is_queued_for_deletion()).size() == 1)
+	skip(6)
+	await frames(3)
+	check("landed and mining", w.phase == World.Phase.PLAY and w.mine("worker").all(func(e): return e.order_kind() == "gather"))
+
+
+func t_select() -> void:
+	await look(World.START + Vector2(0, 2))
+	for u in w.mine("worker"):
+		u.give({k = "hold"})
+	var ws := w.mine("worker")
+	for i in ws.size():
+		ws[i].pos = World.START + Vector2(5 + i * 2.0, 5)
+		ws[i].prev = ws[i].pos
+	await frames(2)
+	await click(on(ws[0]))
+	check("click selects a unit", c.sel == [ws[0]], str(c.sel))
+	await click(on(ws[2]), LEFT, true)
+	check("Shift+click adds a unit", c.sel.size() == 2 and c.sel.has(ws[2]))
+	await click(on(ws[2]), LEFT, true)
+	check("Shift+click again removes it", c.sel == [ws[0]])
+	await click(at(World.START + Vector2(10, -4)))
+	check("click on empty ground clears the selection", c.sel.is_empty())
+	await drag(on(ws[1]) - Vector2(25, 40), on(ws[3]) + Vector2(25, 40))
+	check("drag selects the units inside", c.sel.size() == 3 and c.sel.has(ws[1]) and c.sel.has(ws[3]), str(c.sel.size()))
+	await wait(0.4)
+	await click(on(ws[4]))
+	await button(on(ws[4]), LEFT, true, false, false, true)
+	await button(on(ws[4]), LEFT, false)
+	check("double-click selects all of that type", c.sel.size() == 6, str(c.sel.size()))
+	await wait(0.4)
+	await click(on(ws[0]))
+	await click(on(ws[0]), LEFT, false, true)
+	check("Ctrl+click selects all of that type", c.sel.size() == 6)
+	await click(on(w.main_core()))
+	check("click selects a building", c.sel == [w.main_core()])
+	# let go of a drag on top of a panel
+	await wait(0.3)
+	await look(World.START + Vector2(0, -4))
+	c.select([w.main_core()])
+	await frames(12)
+	await drag(on(ws[0]) - Vector2(30, 60), mid(hud._card))
+	check("a drag that ends over a panel still selects", c.sel.size() >= 5 and not c.dragging and c.drag_from == Vector2.INF, "%d, dragging %s" % [c.sel.size(), c.dragging])
+	c.dragging = false
+	c.drag_from = Vector2.INF
+
+
+func t_orders() -> void:
+	await look(World.START + Vector2(0, 2))
+	var ws := w.mine("worker")
+	var u: Unit = ws[0]
+	c.select([u])
+	var goal := World.START + Vector2(9, 0)
+	await click(at(goal), RIGHT)
+	check("right-click moves", u.order_kind() == "move" and u.orders[0].p.distance_to(goal) < 1.0)
+	await click(at(goal + Vector2(0, 3)), RIGHT, true)
+	check("Shift+right-click queues", u.orders.size() == 2)
+	var n: ResourceNode = w.nearest_node(World.START, "ore", 20)
+	await click(at(n.pos, 0.6), RIGHT)
+	check("right-click on ore mines", u.order_kind() == "gather" and u.orders[0].n == n)
+	var core := w.main_core()
+	core.hp = core.max_hp * 0.8
+	await click(on(core), RIGHT)
+	check("right-click on a damaged building repairs", u.order_kind() == "build" and u.orders[0].b == core)
+	var hp := core.hp
+	skip(6)
+	check("repair restores health", core.hp > hp)
+	core.hp = core.max_hp
+	# chest
+	var ch := w.add_chest("small", w.nearest_free(World.START + Vector2(9, -3)))
+	ch.known = true
+	Run.credits = 0
+	await click(at(ch.pos, 0.6))
+	check("click on a chest shows it", c.sel_chest == ch)
+	await frames(12)
+	await snap("chest_panel")
+	c.select([u])
+	await click(at(ch.pos, 0.6), RIGHT)
+	check("right-click on a chest sends the unit", u.order_kind() == "buy")
+	skip(8)
+	check("a chest you can't afford stays shut", not ch.opened)
+	Run.credits = 100
+	await click(at(ch.pos, 0.6), RIGHT)
+	skip(8)
+	check("buying a chest works", ch.opened and Run.credits == 100 - ch.cost and Run.items.size() == 1)
+	await frames(4)
+	# fighting
+	var t := w.spawn_unit(0, "trooper", World.START + Vector2(8, 3))
+	var foe := w.spawn_unit(1, "brute", World.START + Vector2(10, -6))
+	skip(0.2)
+	await frames(2)
+	c.select([t])
+	await click(on(foe), RIGHT)
+	check("right-click on an enemy attacks", t.order_kind() == "attack" and t.orders[0].t == foe)
+	await key(KEY_S)
+	check("S stops", t.orders.is_empty())
+	await key(KEY_D)
+	check("D holds", t.order_kind() == "hold")
+	await key(KEY_A)
+	check("A enters attack mode", c.mode == "attack")
+	await click(at(World.START + Vector2(9, 0)))
+	check("A then click attack-moves", t.order_kind() == "amove" and c.mode == "")
+	await key(KEY_A)
+	await click(at(World.START + Vector2(9, 0)), RIGHT)
+	check("right-click cancels attack mode", c.mode == "")
+	await key(KEY_A)
+	await key(KEY_ESCAPE)
+	check("Esc cancels attack mode without pausing", c.mode == "" and not get_tree().paused)
+	if get_tree().paused:
+		hud.toggle_pause()
+	w.kill(foe, null)
+	await clear_units()
+
+
+func t_card() -> void:
+	var t := w.spawn_unit(0, "trooper", World.START + Vector2(8, 3))
+	c.select([t])
+	await frames(1)
+	await key(KEY_Q)
+	check("a hotkey works right after selecting", t.drive_t > 0)
+	await frames(12)
+	await click(mid(slot(KEY_D)))
+	check("card click: hold", t.order_kind() == "hold")
+	await click(mid(slot(KEY_S)))
+	check("card click: stop", t.orders.is_empty())
+	await click(mid(slot(KEY_A)))
+	check("card click: attack-move", c.mode == "attack")
+	await frames(12)
+	await click(mid(slot(KEY_V)))
+	check("card click: cancel", c.mode == "")
+	for a in [["mender", "pulse"], ["crawler", "siege"], ["gunship", "barrage"]]:
+		var u := w.spawn_unit(0, a[0], World.START + Vector2(8, 0))
+		var foe := w.spawn_unit(1, "brute", World.START + Vector2(10, -5))
+		skip(0.2)
+		c.select([u])
+		await frames(12)
+		await click(mid(slot(KEY_Q)))
+		check("card click: " + a[1], u.ability_cd > 0)
+		w.kill(foe, null)
+	c.select(c.army())
+	await frames(12)
+	check("a mixed army shows every ability", hud._actions.has(KEY_Q) and hud._actions.has(KEY_W) and hud._actions.has(KEY_E) and hud._actions.has(KEY_R))
+	await clear_units()
+
+
+func t_build() -> void:
+	await look(World.START + Vector2(4, 0))
+	Run.ore = 1000
+	Run.flux = 500
+	var ws := w.mine("worker")
+	c.select([ws[0]])
+	await frames(12)
+	await key(KEY_Q)
+	check("Q starts placing a Habitat", c.mode == "place" and c.place_type == "habitat" and c.ghost != null)
+	await move(on(w.main_core()))
+	await frames(2)
+	check("the ghost turns red on a building", c.mode == "place" and not c.ghost_ok)
+	await click(on(w.main_core()))
+	check("a blocked spot is refused", w.mine("habitat").is_empty() and c.mode == "place")
+	var spot := World.START + Vector2(9, -4)
+	await move(at(spot))
+	await frames(2)
+	await snap("placing")
+	check("the ghost turns green on free ground", c.ghost_ok)
+	await key(KEY_ESCAPE)
+	check("Esc cancels placing without pausing", c.mode == "" and not get_tree().paused)
+	if get_tree().paused:
+		hud.toggle_pause()
+	await key(KEY_Q)
+	await key(KEY_W)
+	check("another build key switches the building", c.place_type == "barracks")
+	await click(at(spot), RIGHT)
+	check("right-click cancels placing", c.mode == "")
+	c.select([ws[0]])
+	await frames(12)
+	await click(mid(slot(KEY_Q)))
+	await click(mid(slot(KEY_A)))
+	check("a click on the card doesn't place a building", w.mine("habitat").is_empty())
+	if c.mode != "place":
+		await key(KEY_Q)
+	await click(at(spot))
+	check("click places the building and charges for it", w.mine("habitat").size() == 1 and absi(Run.ore - (1000 - DB.BUILDINGS.habitat.ore)) <= 20, str(Run.ore))
+	check("the Rig goes to build", ws[0].order_kind() == "build")
+	skip(26)
+	check("the building gets finished", w.has_ready("habitat"))
+	c.select([ws[0]])
+	await key(KEY_Q)
+	await move(at(spot + Vector2(0, 6)))
+	await raw_key(KEY_SHIFT, true, true)
+	await click(at(spot + Vector2(0, 6)), LEFT, true)
+	check("Shift+click keeps placing", c.mode == "place")
+	await click(at(spot + Vector2(4, 6)), LEFT, true)
+	await raw_key(KEY_SHIFT, false)
+	check("Shift+click places more", w.mine("habitat").size() == 3, str(w.mine("habitat").size()))
+	c.cancel_mode()
+	var half: Building = w.mine("habitat").filter(func(b): return b.progress < 1.0)[-1]
+	c.select([half])
+	await frames(2)
+	var ore := Run.ore
+	await key(KEY_V)
+	check("V cancels a building and refunds it", not Entity.ok(half) and Run.ore == ore + int(DB.BUILDINGS.habitat.ore * 0.75))
+	# needs a Barracks first
+	c.select([ws[0]])
+	await key(KEY_E)
+	check("a Foundry needs a Barracks", c.mode == "")
+	Run.ore = 0
+	await key(KEY_Q)
+	check("no ore, no placing", c.mode == "")
+	skip(30)
+
+
+func t_train() -> void:
+	Run.ore = 3000
+	Run.flux = 1000
+	var b := w.place_building(0, "barracks", w.find_spot("barracks", World.START + Vector2(10, -4)))
+	var f := w.place_building(0, "foundry", w.find_spot("foundry", World.START + Vector2(4, -10)))
+	for i in 6:
+		w.place_building(0, "habitat", w.find_spot("habitat", World.START + Vector2(16, 6)))
+	c.select([b])
+	await key(KEY_Q)
+	check("Q trains a Trooper", b.queue == ["trooper"])
+	await frames(12)
+	await click(mid(slot(KEY_W)))
+	check("card click trains a Mender", b.queue == ["trooper", "mender"])
+	await frames(12)
+	await snap("training")
+	await key(KEY_V)
+	check("V cancels the last unit", b.queue == ["trooper"])
+	await key(KEY_Q, true)
+	check("Shift+Q fills the queue", b.queue.size() == 5, str(b.queue.size()))
+	var goal := World.START + Vector2(12, 5)
+	await look(World.START + Vector2(6, 0))
+	await click(at(goal), RIGHT)
+	check("right-click sets the rally point", b.rally.distance_to(goal) < 1.0)
+	skip(14)
+	var t := w.mine("trooper")
+	check("the Trooper arrives and walks to the rally point", t.size() >= 1 and t[0].order_kind() in ["move", "idle"])
+	c.select([b, f])
+	await key(KEY_E)
+	check("two building types: both can train", f.queue == ["crawler"], str(f.queue))
+	Run.ore = 0
+	b.queue = []
+	c.select([b])
+	await key(KEY_Q)
+	check("no ore, no unit", b.queue.is_empty())
+	await clear_units()
+
+
+func t_groups_keys() -> void:
+	var ts := []
+	for i in 4:
+		ts.append(w.spawn_unit(0, "trooper", World.START + Vector2(6 + i * 1.5, 5)))
+	await look(World.START + Vector2(4, 2))
+	c.select(ts)
+	await key(KEY_1, false, true)
+	c.select([w.main_core()])
+	await key(KEY_1)
+	check("Ctrl+1 then 1 recalls the group", c.sel.size() == 4 and c.sel.has(ts[0]))
+	await look(Vector2(70, 60))
+	await wait(0.4)
+	for down in [true, false, true, false]:
+		raw_key(KEY_1, down)   # not awaited: a double tap has to be quick
+	await frames(3)
+	check("1 twice jumps to the group", c.focus.distance_to(ts[0].pos) < 6.0)
+	c.select([w.main_core()])
+	await key(KEY_1, true)
+	await key(KEY_1)
+	check("Shift+1 adds to the group", c.sel.size() == 5)
+	await key(KEY_F2)
+	check("F2 selects the army", c.sel.size() == 4)
+	var ws := w.mine("worker")
+	for u in ws:
+		u.give({k = "hold"})
+	ws[3].orders = []
+	await look(Vector2(70, 60))
+	await key(KEY_TAB)
+	check("Tab finds the idle Rig", c.sel == [ws[3]] and c.focus.distance_to(ws[3].pos) < 8.0)
+	await frames(12)
+	c.select([])
+	await click(mid(hud._idle))
+	check("the idle Rig button works", c.sel == [ws[3]])
+	await look(Vector2(70, 60))
+	w.under_attack_t = -99.0
+	await key(KEY_SPACE)
+	check("Space goes to the base", c.focus.distance_to(w.main_core().pos) < 8.0)
+	w.under_attack_t = w.time
+	w.under_attack_pos = Vector2(80, 80)
+	await key(KEY_SPACE)
+	check("Space goes to an attack first", c.focus.distance_to(Vector2(80, 80)) < 2.0)
+	w.under_attack_t = -99.0
+
+
+func t_sell() -> void:
+	Run.ore = 200
+	Run.flux = 100
+	Run.credits = 0
+	await key(KEY_G)
+	check("G sells 50 ore", Run.ore == 150 and Run.credits > 0)
+	await key(KEY_T)
+	check("T sells 25 flux", Run.flux == 75)
+	await key(KEY_G, true)
+	check("Shift+G sells all ore", Run.ore == 0)
+	await key(KEY_T, true)
+	check("Shift+T sells all flux", Run.flux == 0)
+	var cr := Run.credits
+	await key(KEY_G)
+	check("selling nothing pays nothing", Run.credits == cr)
+	Run.ore = 200
+	Run.flux = 100
+	await frames(12)
+	await click(mid(hud._sell_ore))
+	check("the sell ore button works", Run.ore == 150)
+	await click(mid(hud._sell_flux))
+	check("the sell flux button works", Run.flux == 75)
+	await raw_key(KEY_SHIFT, true, true)
+	await click(mid(hud._sell_ore), LEFT, true)
+	await raw_key(KEY_SHIFT, false)
+	check("Shift+click sells everything", Run.ore == 0)
+
+
+func t_minimap_camera() -> void:
+	c.select([])
+	var r := hud.minimap.get_global_rect()
+	var spot := Vector2(64, 50)
+	await click(r.position + spot / World.SIZE * r.size)
+	await frames(2)
+	check("minimap click moves the camera", c.focus.distance_to(spot) < 2.0)
+	var t: Unit = w.mine("trooper")[0]
+	c.select([t])
+	await click(r.position + spot / World.SIZE * r.size, RIGHT)
+	check("minimap right-click moves units", t.order_kind() == "move" and t.orders[0].p.distance_to(spot) < 4.0)
+	await key(KEY_A)
+	await click(r.position + spot / World.SIZE * r.size)
+	check("A then minimap click attack-moves", t.order_kind() == "amove" and c.mode == "")
+	await look(World.START)
+	var z := c.zoom
+	await click(Vector2(800, 400), MOUSE_BUTTON_WHEEL_UP)
+	check("wheel zooms in", c.zoom < z)
+	z = c.zoom
+	await click(Vector2(800, 400), MOUSE_BUTTON_WHEEL_DOWN)
+	check("wheel zooms out", c.zoom > z)
+	c.zoom = 34.0
+	await look(Vector2(64, 64))
+	await move(Vector2(800, 450))
+	await button(Vector2(800, 450), MOUSE_BUTTON_MIDDLE, true)
+	await move(Vector2(700, 450), MOUSE_BUTTON_MASK_MIDDLE)
+	await button(Vector2(700, 450), MOUSE_BUTTON_MIDDLE, false)
+	check("middle-drag pans the camera", c.focus.x > 65.0 and c.pan_from == Vector2.INF)
+	if get_window().has_focus():
+		var f := c.focus
+		await raw_key(KEY_RIGHT, true)
+		await wait(0.3)
+		await raw_key(KEY_RIGHT, false)
+		check("arrow keys move the camera", c.focus.x > f.x)
+		f = c.focus
+		await move(Vector2(2, 450))
+		await wait(0.3)
+		await move(Vector2(800, 450))
+		check("the screen edge moves the camera", c.focus.x < f.x)
+	else:
+		print("SKIP  arrow keys and screen edge: the window has no focus here")
+
+
+func t_panels() -> void:
+	var t: Unit = w.mine("trooper")[0]
+	await look(World.START)
+	c.select([t])
+	t.give({k = "hold"})
+	await frames(12)
+	for n in [["selection panel", hud._sel_panel], ["command card", hud._card.get_parent()], ["goal panel", hud._obj.get_parent()], ["resource bar", hud._res.ore.get_parent().get_parent()]]:
+		var r: Rect2 = n[1].get_global_rect()
+		var p := r.position + Vector2(r.size.x * 0.5, 5)
+		await click(p, RIGHT)
+		await click(p)
+		check("clicks don't leak through the " + n[0], t.order_kind() == "hold" and c.sel == [t])
+	await t_steps()
+	Run.items = {}
+	for id in DB.ITEMS:
+		Run.items[id] = 2
+	for id in DB.ENEMY_ITEMS:
+		Run.enemy_items[id] = 2
+	Run.items_changed.emit()
+	await frames(12)
+	# the empty space between and beside the items must let clicks through
+	c.select([])
+	var f := c.focus
+	await look(t.pos + Vector2(0, 10))
+	await click(on(t))
+	check("the gaps in the middle column let clicks through", c.sel == [t])
+	c.focus = f
+	# tooltips
+	for n in [["command card", slot(KEY_Q), "Overdrive"], ["sell button", hud._sell_ore, "Sell ore"], ["item", hud._items_row.get_child(0), DB.item(Run.items.keys()[0]).name],
+			["hive item", hud._enemy_row.get_child(0), DB.item(Run.enemy_items.keys()[0]).name]]:
+		await move(mid(n[1]))
+		await frames(3)
+		var tip := hud._tip.get_global_rect()
+		check("tooltip: " + n[0], hud._tip.visible and n[2] in hud._tip_text.get_parsed_text() and get_viewport().get_visible_rect().encloses(tip), hud._tip_text.get_parsed_text())
+		check("tooltip doesn't cover its owner: " + n[0], not tip.intersects(n[1].get_global_rect()))
+	await move(mid(slot(KEY_Q)))
+	c.select([w.main_core()])
+	await frames(14)
+	check("a tooltip follows the card when it changes", hud._tip.visible and "Rig" in hud._tip_text.get_parsed_text(), hud._tip_text.get_parsed_text())
+	await move(Vector2(800, 420))
+	await frames(2)
+	check("the tooltip goes away", not hud._tip.visible)
+	# nothing in the middle column may overlap, with every item and a toast up
+	hud._on_item("orbital", false)
+	hud._on_item("contagion", false)
+	hud._boss_box.visible = true
+	hud._lift.visible = true
+	await frames(1)
+	hud._lift.visible = true
+	await frames(1)
+	var parts := {items = hud._items_row, boss = hud._boss_box, lift = hud._lift, toast = hud._toast_box, goals = hud._obj.get_parent(), hive = hud._enemy_box,
+		resources = hud._res.ore.get_parent().get_parent(), selection = hud._sel_panel, card = hud._card.get_parent(), map = hud.minimap.get_parent(), idle = hud._idle, log = hud._log}
+	if "_hints" in hud and hud._hints != null:
+		parts.hints = hud._hints
+	for i in 6:
+		hud.log_message("A fairly long line of news number %d for the log" % i, UI.TEXT)
+	await frames(4)
+	var ks := parts.keys()
+	var bad := []
+	for i in ks.size():
+		for j in range(i + 1, ks.size()):
+			var a: Rect2 = parts[ks[i]].get_global_rect()
+			var b: Rect2 = parts[ks[j]].get_global_rect()
+			if a.intersects(b) and parts[ks[i]].is_visible_in_tree() and parts[ks[j]].is_visible_in_tree():
+				bad.append("%s/%s" % [ks[i], ks[j]])
+	check("nothing overlaps with 22 + 9 items", bad.is_empty(), ", ".join(bad))
+	await snap("full")
+	hud._boss_box.visible = false
+	hud._lift.visible = false
+	Run.items = {}
+	Run.enemy_items = {}
+	Run.items_changed.emit()
+
+
+func t_pause() -> void:
+	await key(KEY_ESCAPE)
+	check("Esc pauses", get_tree().paused and hud._pause.visible)
+	await frames(3)
+	await snap("pause")
+	var t := w.time
+	var ore := Run.ore
+	await key(KEY_G)
+	await click(Vector2(600, 60))
+	await wait(0.2)
+	check("the game stands still while paused", w.time == t and Run.ore == ore)
+	await key(KEY_P)
+	check("P resumes", not get_tree().paused and not hud._pause.visible)
+	await key(KEY_P)
+	await click(mid(find_button(hud._pause, "Resume")))
+	check("the Resume button works", not get_tree().paused)
+	await key(KEY_P)
+	var m := Sfx.muted
+	await click(mid(find_button(hud._pause, "Sound")))
+	check("the sound button works", Sfx.muted != m)
+	await key(KEY_M)
+	check("M turns sound on and off", Sfx.muted == m)
+	await key(KEY_P)
+
+
+func t_deaths() -> void:
+	# things that die while selected, hovered or listed must not cause errors
+	var before := catcher.errors.size()
+	await look(World.START + Vector2(4, 2))
+	var foe := w.spawn_unit(1, "brute", World.START + Vector2(10, -4))
+	skip(0.2)
+	await frames(2)
+	await move(on(foe) + Vector2(1, 1))
+	check("the pointer finds an enemy", c.hover == foe)
+	await click(on(foe))
+	check("click selects an enemy", c.sel == [foe])
+	await frames(12)
+	w.kill(foe, null)
+	await frames(15)
+	var b: Building = w.mine("barracks")[0]
+	c.select([b])
+	await frames(12)
+	w.kill(b, null)
+	await frames(15)
+	c.select(w.mine("trooper"))
+	await frames(12)
+	for t in w.mine("trooper"):
+		w.kill(t, null)
+	await frames(15)
+	check("deaths cause no errors", catcher.errors.size() == before)
+	check("dead units leave the selection", c.sel.is_empty())
+
+
+func t_lift_off() -> void:
+	for e in w.ents.duplicate():
+		if Entity.ok(e) and e.team == DB.ENEMY and e.type in ["heart", "spawner"]:
+			w.kill(e, null)
+	await frames(12)
+	check("killing the hive clears the stage", w.phase == World.Phase.CLEARED and hud._lift.visible)
+	await snap("cleared")
+	var worlds := w
+	var bs := w.mine().filter(func(e): return e.is_building).size()
+	await click(mid(hud._lift))
+	check("LIFT OFF starts the engines", w.phase == World.Phase.LIFTOFF)
+	c.select([w.main_core()])
+	Run.ore = 500
+	await key(KEY_Q)
+	check("no training while flying", w.main_core().queue.is_empty() and Run.ore == 500)
+	skip(4.5)
+	var n := 0
+	while (not is_instance_valid(main.world) or main.world == worlds) and n < 100:
+		await wait(0.1)
+		n += 1
+	await wait(1.8)
+	grab()
+	skip(5)
+	await frames(3)
+	check("no first steps on stage 2", hud._hints == null)
+	check("the base lands on stage 2 with its buildings", Run.stage == 2 and w.mine().filter(func(e): return e.is_building).size() == bs, "%d of %d" % [w.mine().filter(func(e): return e.is_building).size(), bs])
+
+
+func t_end_screens() -> void:
+	w.kill(w.main_core(), null)
+	for b in w.mine("core"):
+		w.kill(b, null)
+	await wait(3.2)
+	await snap("game_over")
+	var b := find_button(hud, "New run")
+	check("losing the last Core shows the end screen", b != null)
+	await key(KEY_ESCAPE)
+	check("Esc doesn't pause the end screen", not get_tree().paused)
+	if get_tree().paused:
+		hud.toggle_pause()
+	if b:
+		await click(mid(b))
+		await click(mid(b))
+	await wait(2.8)
+	check("New run starts again", is_instance_valid(main.world) and main.world != w and Run.stage == 1)
+	grab()
+	skip(5)
+	# quit right after losing: the old end screen must not follow into the next run
+	w.kill(w.main_core(), null)
+	await frames(2)
+	main.start_run(1)
+	await wait(4.0)
+	grab()
+	check("a new run right after losing gets no stale end screen", find_button(hud, "New run") == null)
+	await start_stage(6)
+	w.ai.wake_boss()
+	await frames(12)
+	check("the boss bar shows", hud._boss_box.visible)
+	w.boss.hp = w.boss.max_hp * 0.6
+	await frames(3)
+	await snap("boss")
+	w.kill(w.boss, null)
+	await wait(3.2)
+	await snap("victory")
+	b = find_button(hud, "Menu")
+	check("killing the boss shows the victory screen", b != null)
+	if b:
+		await click(mid(b))
+	await wait(0.8)
+	check("Menu goes back to the menu", is_instance_valid(main.menu) and not is_instance_valid(main.world))
+	# quit from the pause menu while a stage is still loading
+	main.start_run(0)
+	await wait(0.7)
+	main.show_menu()
+	await wait(2.2)
+	check("leaving during loading ends in the menu", is_instance_valid(main.menu) and not is_instance_valid(main.world) and main.fade.modulate.a < 0.1)
+
+
+func t_steps() -> void:
+	check("the first steps ticked off so far: mine, build, train, sell, chest", hud._steps_done.size() == 6 and not hud._steps_done.has("courier"), str(hud._steps_done.keys()))
+	var u := w.spawn_unit(1, "courier", World.START + Vector2(12, -6))
+	u.carried_credits = 40
+	var cr := Run.credits
+	w.kill(u, null)
+	check("killing a Courier pays and ticks its step", Run.credits == cr + 40 and hud._steps_done.has("courier"))
+	await frames(2)
+	await snap("steps_done")
+	check("the list won't come back once it is done", Hud.tips_off())

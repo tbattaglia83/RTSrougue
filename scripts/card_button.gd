@@ -6,6 +6,8 @@ var key := 0
 var action := {}
 var _pic: TextureRect
 var _hot: Label
+var _ore: Label
+var _flux: Label
 var _cd := 0.0
 
 
@@ -19,17 +21,38 @@ func _init() -> void:
 	_pic = UI.image(null, 0)
 	_pic.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 6)
 	add_child(_pic)
-	_hot = UI.label("", 13, UI.GOLD, true)
+	_hot = UI.label("", 15, UI.GOLD, true)
 	_hot.position = Vector2(6, 1)
-	_hot.add_theme_color_override("font_outline_color", Color.BLACK)
-	_hot.add_theme_constant_override("outline_size", 5)
+	_ore = UI.label("", 14, UI.ORE, true)
+	_flux = UI.label("", 14, UI.FLUX, true)
+	var row := HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.alignment = BoxContainer.ALIGNMENT_END
+	row.add_theme_constant_override("separation", 5)
+	row.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	row.offset_top = -20
+	row.offset_bottom = -1
+	row.offset_right = -5
+	row.add_child(_ore)
+	row.add_child(_flux)
+	add_child(row)
 	add_child(_hot)
+	for l in [_hot, _ore, _flux]:
+		l.add_theme_color_override("font_outline_color", Color.BLACK)
+		l.add_theme_constant_override("outline_size", 6)
 
 
 func set_action(a: Dictionary) -> void:
 	action = a
 	disabled = a.is_empty()
 	_hot.text = "" if a.is_empty() else OS.get_keycode_string(key)
+	var ore: int = a.get("cost", {}).get("ore", 0)
+	var flux: int = a.get("cost", {}).get("flux", 0)
+	_ore.text = str(ore) if ore > 0 else ""
+	_flux.text = str(flux) if flux > 0 else ""
+	_flux.visible = flux > 0
+	_ore.add_theme_color_override("font_color", UI.ORE if Run.ore >= ore else UI.BAD)
+	_flux.add_theme_color_override("font_color", UI.FLUX if Run.flux >= flux else UI.BAD)
 	if a.is_empty():
 		_pic.texture = null
 	elif a.has("type"):

@@ -20,7 +20,7 @@ func _draw() -> void:
 			continue
 		var hurt: bool = e.hp < e.max_hp - 0.5
 		var building: bool = e.is_building and (e.progress < 1.0 or not e.queue.is_empty()) and e.team == DB.PLAYER
-		if not (hurt or e.selected or e.shield > 0 or building or c.hover is Entity and c.hover == e or e.type == "courier"):
+		if not (hurt or e.selected or e.shield > 0 or building or is_instance_valid(c.hover) and c.hover == e or e.type == "courier"):
 			continue
 		if w.phase == World.Phase.LANDING or w.phase == World.Phase.LIFTOFF:
 			continue
