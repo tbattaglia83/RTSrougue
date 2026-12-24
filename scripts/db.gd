@@ -29,7 +29,7 @@ const UNITS := {
 		speed = 3.6, radius = 0.5, sight = 7, supply = 0, proj = "melee", worker = true, cost = 0},
 	"courier": {name = "Courier", desc = "On its way to buy a chest for the hive. Kill it to take its credits.", hp = 170, armor = 1, dmg = 0, range = 0.8, rate = 1.0,
 		speed = 3.3, radius = 0.7, sight = 8, supply = 0, proj = "", cost = 0},
-	"boss": {name = "The Worldhive", desc = "The hive that walks. Kill it to end the run.", hp = 240000, armor = 1, dmg = 34, range = 5.0, rate = 3.2,
+	"boss": {name = "The Worldhive", desc = "The hive that walks. Kill it to end the run.", hp = 205000, armor = 1, dmg = 34, range = 5.0, rate = 3.2,
 		speed = 1.25, radius = 3.2, sight = 15, supply = 0, proj = "", hits_air = true, cost = 0},
 	"pod": {name = "Brood Pod", desc = "Shields the Worldhive while it grows. Kill it before it hatches.", hp = 420, armor = 1, dmg = 1, range = 0.0, rate = 9.0,
 		speed = 0.0, radius = 1.0, sight = 4, supply = 0, proj = "", cost = 0, scale = 0.6},
