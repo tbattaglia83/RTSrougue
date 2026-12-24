@@ -261,7 +261,7 @@ func has_ready(type: String) -> bool:
 	return false
 
 
-## The oldest finished Core, or one still being built if that is all there is.
+## The oldest finished Core. A foundation doesn't count, except before the base has landed.
 func main_core() -> Building:
 	var half_built: Building = null
 	for e in ents:
@@ -270,7 +270,7 @@ func main_core() -> Building:
 				return e
 			if half_built == null:
 				half_built = e
-	return half_built
+	return half_built if phase == Phase.LANDING else null
 
 
 func supply_used() -> int:
