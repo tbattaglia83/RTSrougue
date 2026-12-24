@@ -29,6 +29,7 @@ VIOLET, VIOLET_L = "#6a5fe0", "#a6a0ff"                    # spitter
 PURPLE, PURPLE_L = "#9447c8", "#cf8cf2"                    # brute and hive buildings
 SHELL, SHELL_L = "#3b1f5c", "#6a3a96"                      # brute shell plates
 AZURE, AZURE_L = "#3f7fe0", "#8fc4ff"                      # wasp
+GLASS, RUBBER, COPPER, HAZARD = "#1d3b57", "#1c2028", "#b57647", "#ffc62e"   # player details
 BONE, ACID, MAGENTA = "#f0dfba", "#b6ff3c", "#ff4fb0"
 
 
@@ -44,10 +45,12 @@ def rgb(h, k=1.0):
 
 
 class Part:
-    """One exported object. Coordinates are in model space; pivot becomes the origin."""
+    """One exported object. Coordinates are in model space; pivot becomes the origin.
+    With a parent (the name of another part) it moves along with that part."""
 
-    def __init__(self, name, pivot=(0, 0, 0)):
-        self.name, self.pivot = name, Vector(pivot)
+    def __init__(self, name, pivot=(0, 0, 0), parent=None):
+        self.name, self.pivot, self.parent = name, Vector(pivot), parent
+        self.space = Matrix()
         self.bm = bmesh.new()
         self.col = self.bm.loops.layers.float_color.new("Color")
 
@@ -73,6 +76,11 @@ class Part:
                     if edge:
                         c = [x + (min(1.0, x * 1.22 + .05) - x) * .8 for x in c]
                     l[self.col] = (*c, 1.0)
+
+    def frame(self, c=(0, 0, 0), rot=(0, 0, 0)):
+        """Everything added from now on is placed inside this frame. Call without arguments to end."""
+        self.space = Matrix.Translation(Vector(c)) @ Euler([math.radians(a) for a in rot]).to_matrix().to_4x4()
+        return self
 
     def box(self, c, s, col, rot=(0, 0, 0), bevel=0.06, taper=1.0, glow=False):
         tmp = bmesh.new()
@@ -134,7 +142,7 @@ class Part:
         return self
 
     def _merge(self, tmp, c, rot, col, glow, smooth=False, top=None):
-        mat = Matrix.Translation(Vector(c) - self.pivot) @ Euler([math.radians(a) for a in rot]).to_matrix().to_4x4()
+        mat = Matrix.Translation(-self.pivot) @ self.space @ Matrix.Translation(Vector(c)) @ Euler([math.radians(a) for a in rot]).to_matrix().to_4x4()
         me = bpy.data.meshes.new("tmp")
         bmesh.ops.recalc_face_normals(tmp, faces=tmp.faces[:])
         tmp.to_mesh(me)
@@ -144,6 +152,80 @@ class Part:
         bpy.data.meshes.remove(me)
         self.bm.faces.ensure_lookup_table()
         self._finish(self.bm.faces[n:], mat, col, glow, smooth, top)
+
+    # --- hard-surface details, for vehicles and buildings
+    def prism(self, pts, w, col, c=(0, 0, 0), rot=(0, 0, 0), bevel=0.05, glow=False):
+        """A side view pulled out to width w. pts are (y, z) or (y, z, width factor), in order."""
+        tmp = bmesh.new()
+        sides = [[tmp.verts.new((sx * w / 2 * (q[2] if len(q) > 2 else 1), q[0], q[1])) for q in pts] for sx in (-1, 1)]
+        n = len(pts)
+        for i in range(n):
+            j = (i + 1) % n
+            tmp.faces.new((sides[0][i], sides[0][j], sides[1][j], sides[1][i]))
+        tmp.faces.new(sides[0])
+        tmp.faces.new(list(reversed(sides[1])))
+        bmesh.ops.recalc_face_normals(tmp, faces=tmp.faces[:])
+        if bevel > 0:
+            new = bmesh.ops.bevel(tmp, geom=tmp.edges[:], offset=bevel, segments=1, affect="EDGES", clamp_overlap=True)
+            for f in new["faces"]:
+                f.material_index = 1
+        self._merge(tmp, c, rot, col, glow)
+        return self
+
+    def lathe(self, pts, col, c=(0, 0, 0), rot=(0, 0, 0), segs=12, glow=False, smooth=False, closed=False):
+        """Turns (radius, z) points around the z axis: domes, dishes, nozzles. closed joins the
+        last point to the first, for rings."""
+        tmp = bmesh.new()
+        rows = [[tmp.verts.new((max(r, .001) * math.cos(a), max(r, .001) * math.sin(a), z))
+                 for a in (2 * math.pi * (k + .5) / segs for k in range(segs))] for r, z in pts]
+        for a, b in list(zip(rows, rows[1:])) + ([(rows[-1], rows[0])] if closed else []):
+            for k in range(segs):
+                tmp.faces.new((a[k], a[(k + 1) % segs], b[(k + 1) % segs], b[k]))
+        if not closed:
+            tmp.faces.new(list(reversed(rows[0])))
+            tmp.faces.new(rows[-1])
+        self._merge(tmp, c, rot, col, glow, smooth)
+        return self
+
+    def ring(self, c, r_out, r_in, h, col, rot=(0, 0, 0), segs=16, glow=False):
+        return self.lathe([(r_out, -h / 2), (r_out, h / 2), (r_in, h / 2), (r_in, -h / 2)], col, c, rot, segs, glow, closed=True)
+
+    def grille(self, c, s, n, rot=(0, 0, 0), col=None, slat=None, glow=False):
+        """A vent lying flat: a dark tray of size s = (x, y, z) with n raised slats across it."""
+        old = self.space
+        self.space = old @ Matrix.Translation(Vector(c)) @ Euler([math.radians(a) for a in rot]).to_matrix().to_4x4()
+        self.box((0, 0, 0), s, col or RUBBER, bevel=0, glow=glow)
+        for i in range(n):
+            y = (i + .5) / n * s[1] - s[1] / 2
+            self.box((0, y, s[2] * .6), (s[0] * .92, s[1] / n * .42, s[2] * .7), slat or STEEL, rot=(24, 0, 0), bevel=0)
+        self.space = old
+        return self
+
+    def hatch(self, c, r, col, rot=(0, 0, 0), segs=10):
+        """A round lid with a rim and a handle, lying flat."""
+        old = self.space
+        self.space = old @ Matrix.Translation(Vector(c)) @ Euler([math.radians(a) for a in rot]).to_matrix().to_4x4()
+        self.cyl((0, 0, 0), r, r, r * .22, DARK, segs=segs)
+        self.cyl((0, 0, r * .16), r * .82, r * .7, r * .22, col, segs=segs)
+        self.box((0, 0, r * .32), (r * .8, r * .16, r * .14), STEEL, bevel=0)
+        self.space = old
+        return self
+
+    def lamp(self, c, r, col, rot=(0, 0, 0)):
+        """A small light in a dark socket, shining along its own z axis."""
+        self.cyl(c, r * 1.35, r * 1.35, r * .9, DARK, rot=rot, segs=8)
+        up = Euler([math.radians(a) for a in rot]).to_matrix() @ Vector((0, 0, r * .5))
+        self.cyl(Vector(c) + up, r, r * .8, r * .5, col, rot=rot, segs=8, glow=True)
+        return self
+
+    def stripes(self, c, s, n, rot=(0, 0, 0)):
+        """Black and yellow warning strip along x."""
+        old = self.space
+        self.space = old @ Matrix.Translation(Vector(c)) @ Euler([math.radians(a) for a in rot]).to_matrix().to_4x4()
+        for i in range(n):
+            self.box(((i + .5) / n * s[0] - s[0] / 2, 0, 0), (s[0] / n, s[1], s[2]), HAZARD if i % 2 else RUBBER, bevel=0)
+        self.space = old
+        return self
 
     def mirror_x(self, fn):
         for sx in (-1, 1):
@@ -204,6 +286,7 @@ def export(name, parts):
     root = bpy.data.objects.new(name, None)
     bpy.context.scene.collection.objects.link(root)
     tris = 0
+    made = {}
     for p in parts:
         me = bpy.data.meshes.new(p.name)
         me.materials.append(mat)
@@ -213,8 +296,10 @@ def export(name, parts):
         tris += len(me.loop_triangles)
         me.color_attributes.active_color = me.color_attributes["Color"]
         ob = bpy.data.objects.new(p.name, me)
-        ob.location = p.pivot
-        ob.parent = root
+        made[p.name] = (ob, p.pivot)
+        up, at = made.get(p.parent, (root, Vector()))    # a parent has to come before its children
+        ob.location = p.pivot - at
+        ob.parent = up
         bpy.context.scene.collection.objects.link(ob)
     bpy.ops.export_scene.gltf(filepath=os.path.join(OUT, name + ".glb"), export_format="GLB",
                               export_vertex_color="NAME", export_vertex_color_name="Color",

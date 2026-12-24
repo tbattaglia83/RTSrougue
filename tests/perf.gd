@@ -28,17 +28,12 @@ func _ready() -> void:
 	print(RenderingServer.get_video_adapter_name())
 	main = load("res://scenes/main.tscn").instantiate()
 	add_child(main)
-	for scene in ["fight", "boss"] if what == "all" else [what]:
-		await _setup(scene)
-		for s in sizes:
-			var wh := Vector2i(int(s.get_slice("x", 0)), int(s.get_slice("x", 1)))
-			# Windows sometimes keeps the old size of a window that covered the whole screen
-			for tries in 5:
-				get_window().size = wh
-				get_window().position = DisplayServer.screen_get_position() + Vector2i(0, tries % 2)
-				await get_tree().create_timer(0.3).timeout
-				if DisplayServer.window_get_size() == wh:
-					break
+	# sizes from small to large: Windows may keep the size of a window that covered the whole screen
+	for s in sizes:
+		for scene in ["fight", "boss"] if what == "all" else [what]:
+			await _setup(scene)
+			get_window().size = Vector2i(int(s.get_slice("x", 0)), int(s.get_slice("x", 1)))
+			get_window().position = DisplayServer.screen_get_position()
 			await get_tree().create_timer(WARM).timeout
 			await _measure(scene)
 	get_tree().quit()
