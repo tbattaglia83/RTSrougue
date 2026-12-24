@@ -10,19 +10,35 @@ var _streams := {}
 var _players: Array = []
 var _last := {}
 var _music: AudioStreamPlayer
+var _two: AudioStreamSynchronized     # the calm music, and drums over it that only play during fights
+var _heat := 0.0
+var _want_heat := 0.0
 
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	for bus in ["Effects", "Music"]:
+		AudioServer.add_bus()
+		AudioServer.set_bus_name(AudioServer.bus_count - 1, bus)
 	for i in 14:
 		var p := AudioStreamPlayer.new()
+		p.bus = "Effects"
 		add_child(p)
 		_players.append(p)
 	_music = AudioStreamPlayer.new()
 	var s: AudioStreamOggVorbis = load("res://assets/sfx/music.ogg")
 	s.loop = true
-	_music.stream = s
-	_music.volume_db = -13.0
+	var drums: AudioStreamWAV = load("res://assets/sfx/music_fight.wav")
+	drums.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	drums.loop_end = int(32.0 * drums.mix_rate)
+	_two = AudioStreamSynchronized.new()
+	_two.stream_count = 2
+	_two.set_sync_stream(0, s)
+	_two.set_sync_stream(1, drums)
+	_two.set_sync_stream_volume(1, -60.0)
+	_music.stream = _two
+	_music.bus = "Music"
+	_music.volume_db = -11.0
 	add_child(_music)
 
 
@@ -33,6 +49,17 @@ func _exit_tree() -> void:
 		p.stream = null
 	_streams.clear()
 	OS.delay_msec(80)   # the mixer lets go of them on its next turns
+
+
+## 0 = calm, 1 = a battle. The drums come in quickly and leave slowly.
+func heat(k: float) -> void:
+	_want_heat = k
+
+
+func _process(delta: float) -> void:
+	if _heat != _want_heat:
+		_heat = move_toward(_heat, _want_heat, delta * (0.8 if _want_heat > _heat else 0.18))
+		_two.set_sync_stream_volume(1, linear_to_db(maxf(0.001, _heat)))
 
 
 func music(on: bool) -> void:

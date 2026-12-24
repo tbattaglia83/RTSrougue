@@ -20,6 +20,7 @@ var _obj: VBoxContainer
 var _hints: PanelContainer        # first steps, stage 1 only
 var _hint_rows := {}               # step id -> its row
 var _steps_done := {}
+var _hints_count: Label
 var _items_row: HFlowContainer
 var _enemy_box: PanelContainer   # the hive icon with its count
 var _enemy_count: Label
@@ -55,6 +56,25 @@ var _t := 0.0
 var _sel_dirty := true
 var over := false              # the run has ended
 var _live: Array = []          # callables that refresh the selection panel
+var show: StageShow
+var at_start := {}            # Summary.mark() of the moment this stage began here
+var joined_late := false
+var _banner: PanelContainer    # red strip at the top: the hive attacks
+var _banner_text: Label
+var _banner_note: Label
+var _banner_tw: Tween
+var _hive_card: PanelContainer # the item the hive has just got, under its icon
+var _hive_tw: Tween
+var _summary: PanelContainer   # after a stage is cleared
+var _advice: Label             # a hint in gold above the selection
+var _advice_tw: Tween
+var _advised := {}             # hint -> world time it may come again
+var _advice_t := 0.0
+var _idle_since := -1.0
+var _hot := 0                  # things that were hit in the last seconds
+var _wave_until := -1.0        # an attack is on its way
+var _wave_from := Vector2.INF
+var _settings: Settings
 
 
 func setup(world: World, controls: Controls) -> void:
@@ -65,11 +85,14 @@ func setup(world: World, controls: Controls) -> void:
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(root)
+	at_start = Summary.mark()
+	joined_late = w.puppet and w.phase != World.Phase.LANDING
 	overlay = Overlay.new()
 	overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
 	overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	overlay.w = w
 	overlay.c = c
+	overlay.hud = self
 	root.add_child(overlay)
 	_build_top()
 	_build_bottom()
@@ -81,7 +104,7 @@ func setup(world: World, controls: Controls) -> void:
 	w.pause_changed.connect(_on_pause)
 	w.run_over.connect(_on_run_over)
 	w.item_found.connect(_on_item)
-	w.cleared.connect(func(): _lift.visible = true)
+	w.cleared.connect(_on_cleared)
 	c.mining_ordered.connect(step_done.bind("mine"))
 	w.boss_spawned.connect(func(_b): _boss_box.visible = true)
 	_boss_box.visible = Entity.ok(w.boss)
@@ -90,6 +113,11 @@ func setup(world: World, controls: Controls) -> void:
 		_on_pause(true, w.paused_by)
 	Run.items_changed.connect(_refresh_items)
 	_refresh_items()
+	show = StageShow.new()
+	add_child(show)
+	show.visible = w.paused_by < 0
+	show.setup(self)
+	root.modulate.a = 1.0 - show.film
 
 
 func _place(n: Control, preset: int, offset: Vector2) -> void:
@@ -177,6 +205,10 @@ func _build_hive_list(left: Control) -> void:
 	_enemy_new.visible = false
 	row.add_child(_enemy_new)
 	left.add_child(_enemy_box)
+	_hive_card = UI.panel(bg, DB.ENEMY_COLOR, 2, 9, 11)
+	_hive_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hive_card.visible = false
+	left.add_child(_hive_card)
 
 	_enemy_list = UI.panel(bg, DB.ENEMY_COLOR, 1, 9, 12)
 	_enemy_list.visible = false
@@ -241,8 +273,36 @@ func _tick_hive_list() -> void:
 		_enemy_list.position = Vector2(box.end.x + 8, box.position.y).clamp(Vector2.ZERO, (root.size - _enemy_list.size - Vector2(6, 6)).max(Vector2.ZERO))
 
 
-## The icon blinks and names the new item for a few seconds.
+## The icon blinks and names the new item for a few seconds, and a card says what the hive can do now.
 func _flash_hive(id: String) -> void:
+	for n in _hive_card.get_children():
+		_hive_card.remove_child(n)
+		n.queue_free()
+	var d := DB.item(id)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	_hive_card.add_child(row)
+	var pic := UI.image(UI.icon(id), 42, DB.TIER_COLORS[d.tier])
+	pic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(pic)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", -1)
+	row.add_child(v)
+	v.add_child(UI.label("The hive opened a chest", 14, DB.ENEMY_COLOR, true))
+	v.add_child(UI.label(d.name + ("  x%d" % Run.count(DB.ENEMY, id) if Run.count(DB.ENEMY, id) > 1 else ""), 20, UI.TEXT, true))
+	var t := UI.label(d.desc, 15, UI.TEXT)
+	t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	t.custom_minimum_size.x = 250
+	v.add_child(t)
+	_hive_card.visible = true
+	_hive_card.modulate.a = 0.0
+	if _hive_tw:
+		_hive_tw.kill()
+	_hive_tw = _hive_card.create_tween()
+	_hive_tw.tween_property(_hive_card, "modulate:a", 1.0, 0.2)
+	_hive_tw.tween_interval(6.0)
+	_hive_tw.tween_property(_hive_card, "modulate:a", 0.0, 0.5)
+	_hive_tw.tween_callback(func(): _hive_card.visible = false)
 	_enemy_new.text = "New: " + DB.item(id).name
 	_enemy_new.visible = true
 	if _enemy_tw:
@@ -257,17 +317,19 @@ func _flash_hive(id: String) -> void:
 
 
 # --------------------------------------------------------------- first steps
-## [id, text]. Shown on stage 1 until every step is done once, or the player hides them.
+## [id, what, how]. Shown on stage 1 until every step is done once, or the player hides them.
+## Only the next one is explained, with the one after it in grey.
 const STEPS := [
-	["mine", "Send a Rig to mine (right-click ore)"],
-	["habitat", "Build a Habitat (Rig, then Q)"],
-	["barracks", "Build a Barracks (Rig, then W)"],
-	["trooper", "Train 4 Troopers (Barracks, then Q)"],
-	["tech", "Add a Workshop, Uplink or Mortar"],
-	["sell", "Sell ore for credits (G)"],
-	["chest", "Right-click a chest with a unit"],
-	["courier", "Kill a Courier before it buys a chest"],
+	["mine", "Mine ore", "Select a Rig and right-click the blue crystals."],
+	["habitat", "Build a Habitat", "Rig, then Q. It gives supply, and every unit needs some."],
+	["barracks", "Build a Barracks", "Rig, then W. Your army comes from here."],
+	["trooper", "Train 4 Troopers", "Barracks, then Q. They have to stop the first attack."],
+	["sell", "Sell ore for credits", "Press G. Credits buy chests, and chests hold items."],
+	["chest", "Open a chest", "Select a unit and right-click a chest you can pay for."],
+	["tech", "Add a Workshop, Uplink or Mortar", "Rig, then X, C or V. Point at a button to see what it does."],
+	["courier", "Kill a Courier", "The hive buys chests too. Stop its Courier and take the money."],
 ]
+const STEPS_SHOWN := 2
 
 static var settings_path := "user://settings.cfg"
 
@@ -298,14 +360,47 @@ func _build_hints() -> Control:
 	var b := UI.button("Hide", 13, UI.LINE)
 	b.pressed.connect(func(): set_tips_off(true); _hints.queue_free(); _hints = null)
 	top.add_child(b)
+	_hints_count = UI.label("", 15, UI.DIM)
+	top.add_child(_hints_count)
+	top.move_child(_hints_count, 1)
+	top.add_theme_constant_override("separation", 10)
 	for s in STEPS:
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 8)
-		row.add_child(UI.image(UI.icon("todo"), 18, UI.DIM))
-		row.add_child(UI.label(s[1], 16))
+		var pic := UI.image(UI.icon("todo"), 18, UI.DIM)
+		pic.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		pic.custom_minimum_size.y = 24
+		row.add_child(pic)
+		var words := VBoxContainer.new()
+		words.add_theme_constant_override("separation", -2)
+		row.add_child(words)
+		words.add_child(UI.label(s[1], 17, UI.TEXT, true))
+		var how := UI.label(s[2], 15, UI.DIM)
+		how.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		how.custom_minimum_size.x = 376
+		words.add_child(how)
 		v.add_child(row)
 		_hint_rows[s[0]] = row
+	_show_steps()
 	return _hints
+
+
+## The first steps that are not done yet; `just_done` stays a moment longer, with its tick.
+func _show_steps(just_done := "") -> void:
+	if _hints == null:
+		return
+	_hints_count.text = "%d of %d" % [_steps_done.size(), STEPS.size()]
+	var n := 0
+	for s in STEPS:
+		var row: Control = _hint_rows[s[0]]
+		var open := not _steps_done.has(s[0])
+		row.visible = s[0] == just_done or (open and n < STEPS_SHOWN)
+		if not open:
+			row.get_child(1).get_child(1).visible = false
+			continue
+		row.get_child(1).get_child(1).visible = n == 0
+		row.modulate.a = 1.0 if n == 0 else 0.6
+		n += 1
 
 
 func step_done(id: String) -> void:
@@ -315,8 +410,11 @@ func step_done(id: String) -> void:
 	var row: Node = _hint_rows[id]
 	row.get_child(0).texture = UI.icon("done")
 	row.get_child(0).modulate = UI.GOOD
-	row.get_child(1).add_theme_color_override("font_color", UI.DIM)
+	row.get_child(1).get_child(0).add_theme_color_override("font_color", UI.GOOD)
+	row.modulate.a = 1.0
 	Sfx.play("click")
+	_show_steps(id)
+	_hints.create_tween().tween_callback(_show_steps).set_delay(2.2)
 	if _steps_done.size() == STEPS.size():
 		set_tips_off(true)
 		var tw := _hints.create_tween()
@@ -346,6 +444,7 @@ func _build_bottom() -> void:
 	minimap.custom_minimum_size = Vector2(216, 216)
 	minimap.clip_contents = true
 	minimap.setup(w, c)
+	minimap.hud = self
 	mp.add_child(minimap)
 	_place(mp, Control.PRESET_BOTTOM_LEFT, Vector2(14, -12))
 
@@ -367,6 +466,12 @@ func _build_bottom() -> void:
 	var mid := VBoxContainer.new()
 	mid.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	mid.add_theme_constant_override("separation", 6)
+	_advice = UI.label("", 18, UI.GOLD, true)
+	_advice.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_advice.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
+	_advice.add_theme_constant_override("outline_size", 8)
+	_advice.visible = false
+	mid.add_child(_advice)
 	_alert = UI.label("", 19, UI.BAD, true)
 	_alert.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_alert.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
@@ -419,6 +524,23 @@ func _build_center() -> void:
 	_items_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	col.add_child(_items_row)
 
+	_banner = UI.panel(Color(0.2, 0.025, 0.03, 0.94), UI.BAD, 2, 11, 10)
+	_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_banner.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_banner.visible = false
+	var strip := HBoxContainer.new()
+	strip.add_theme_constant_override("separation", 14)
+	_banner.add_child(strip)
+	strip.add_child(UI.image(UI.icon("hive"), 38, UI.BAD))
+	var words := VBoxContainer.new()
+	words.add_theme_constant_override("separation", -3)
+	strip.add_child(words)
+	_banner_text = UI.label("", 25, Color("ffd9d2"), true)
+	words.add_child(_banner_text)
+	_banner_note = UI.label("", 16, Color("ff9d90"))
+	words.add_child(_banner_note)
+	col.add_child(_banner)
+
 	_boss_box = VBoxContainer.new()
 	_boss_box.visible = false
 	_boss_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -440,6 +562,12 @@ func _build_center() -> void:
 	_lift.pressed.connect(lift_off)
 	col.add_child(_lift)
 	_tooltip(_lift, func(): return "[b]Lift off[/b]  [color=#ffc04d][L][/color]\nYour whole base and every unit flies to the next stage. Ore, flux, credits and items come too.")
+
+	_summary = UI.panel(Color(0.04, 0.055, 0.09, 0.95), UI.GOOD, 2, 14, 18)
+	_summary.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_summary.visible = false
+	_summary.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(_summary)
 
 	_toast_box = CenterContainer.new()
 	_toast_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -489,6 +617,9 @@ func _build_pause() -> void:
 	var m := _sound
 	m.pressed.connect(_toggle_sound)
 	h.add_child(m)
+	var set_ := UI.button("Settings", 20)
+	set_.pressed.connect(open_settings)
+	h.add_child(set_)
 	var q := UI.button("Quit to menu", 20)
 	q.pressed.connect(func(): get_tree().paused = false; quit_to_menu.emit())
 	h.add_child(q)
@@ -512,7 +643,7 @@ static func help_text() -> RichTextLabel:
 		["Tab / F2 / Space", "Idle Rig / whole army / base or latest attack"],
 		["Ctrl+1..9, 1..9", "Save and recall a group"],
 		["Hold Shift", "Queue orders, add to the selection, train 5"],
-		["Esc or P / M", "Pause / sound on or off"],
+		["Esc or P / M / F11", "Pause / sound on or off / full screen"],
 	]
 	var s := "[table=2]"
 	for r in rows:
@@ -552,8 +683,17 @@ func toggle_pause() -> void:
 	c.order({k = "pause", on = 0 if w.paused_by >= 0 else 1})
 
 
+func open_settings() -> void:
+	if not is_instance_valid(_settings):
+		_settings = Settings.open(_pause)
+
+
 func _on_pause(on: bool, player: int) -> void:
+	if is_instance_valid(_settings):
+		_settings.close()
 	_pause.visible = on
+	if show:
+		show.visible = not on       # its big words would lie over the panel
 	_pause_title.text = "Paused" if player == Run.me else "%s paused the game" % Run.player_name(player)
 	_sound.text = "Sound: off" if Sfx.muted else "Sound: on"
 
@@ -568,7 +708,9 @@ func _unhandled_key_input(ev: InputEvent) -> void:
 		return
 	match ev.keycode:
 		KEY_ESCAPE, KEY_P:
-			if ev.keycode == KEY_ESCAPE and c.mode != "" and not get_tree().paused:
+			if is_instance_valid(_settings):
+				_settings.close()
+			elif ev.keycode == KEY_ESCAPE and c.mode != "" and not get_tree().paused:
 				c.cancel_mode()
 				_t = 0.0
 			else:
@@ -576,6 +718,9 @@ func _unhandled_key_input(ev: InputEvent) -> void:
 			return
 		KEY_M:
 			_toggle_sound()
+			return
+		KEY_F11:
+			Settings.change("fullscreen", not Settings.value("fullscreen"))
 			return
 	if over or get_tree().paused or ev.ctrl_pressed or ev.meta_pressed:
 		return
@@ -656,7 +801,34 @@ func _unit_tip(t: String) -> String:
 		s += "   %d supply" % d.supply
 	elif DB.RESEARCH.has(t):
 		s = s.replace("\n[color=#6ff2ff]", "\nLevel %d of 3. Lasts the whole run.\n[color=#6ff2ff]" % d.level)
-	return s + "   [color=#93a1b5]%ds[/color]" % d.time
+	s += "   [color=#93a1b5]%ds[/color]" % d.time
+	var facts := _unit_facts(t, d)
+	if facts != "":
+		s += "\n[color=#93a1b5]%s[/color]" % facts
+	var missing := []
+	if d.has("needs") and not w.has_ready(d.needs):
+		missing.append("Build a %s first." % DB.info(d.needs).name)
+	if not Run.can_afford(d):
+		missing.append("You need %s more." % " and ".join([["ore", d.ore - Run.ore], ["flux", d.flux - Run.flux]].filter(func(x): return x[1] > 0).map(func(x): return "%d %s" % [x[1], x[0]])))
+	if DB.UNITS.has(t) and w.supply_used() + d.supply > w.supply_cap():
+		missing.append("No supply left: build a Habitat.")
+	return s + ("\n[color=#ff6a5a]%s[/color]" % " ".join(missing) if missing else "")
+
+
+## The numbers behind a button, items and research included.
+func _unit_facts(t: String, d: Dictionary) -> String:
+	if DB.RESEARCH.has(t):
+		return "Research finished: %d of 3 levels" % Run.level(d.line)
+	var st: Dictionary = w.stats[DB.PLAYER][t]
+	var out := ["Health %d" % roundi(st.hp)]
+	if st.dmg > 0:
+		out.append("Damage %s every %s s" % [_num(st.dmg), _num(st.rate)])
+		out.append("Range %s" % _num(st.range))
+	if d.has("heal"):
+		out.append("Heals %s every %s s" % [_num(d.heal), _num(st.rate)])
+	if st.armor > 0:
+		out.append("Armour %d" % st.armor)
+	return "   ".join(out)
 
 
 func _tooltip(n: Control, text: Callable) -> void:
@@ -741,6 +913,8 @@ func _slow_refresh() -> void:
 		b.set_action(acts.get(b.key, {}))
 	_refresh_tip()
 	_check_steps()
+	_watch_attack()
+	_give_advice()
 
 
 func _sell_text(kind: String, lot: int) -> String:
@@ -809,7 +983,14 @@ func _refresh_items() -> void:
 	for n in _items_row.get_children():
 		n.queue_free()
 	for id in Run.items:
-		_items_row.add_child(_item_chip(id, Run.items[id], 30))
+		var chip := _item_chip(id, Run.items[id], 30)
+		_items_row.add_child(chip)
+		if at_start.has("shown") and Run.items[id] > at_start.shown.get(id, 0):      # new: it glows for a while
+			var tw := chip.create_tween()
+			for i in 5:
+				tw.tween_property(chip, "modulate", Color(2.2, 2.0, 1.5), 0.25)
+				tw.tween_property(chip, "modulate", Color.WHITE, 0.45)
+	at_start.shown = Run.items.duplicate()
 	_refresh_hive_list()
 
 
@@ -975,7 +1156,7 @@ func _group_card(t: String, group: Array, size: float) -> Control:
 				hp += e.hp
 				full += e.max_hp
 		bar.value = hp / maxf(1.0, full))
-	if group.size() > 1:
+	if group.size() > 1 or size > 70:
 		var l := UI.label(_count(group.size(), t), 15, UI.TEXT, true)
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		b.add_child(l)
@@ -988,10 +1169,150 @@ func _group_card(t: String, group: Array, size: float) -> Control:
 func _on_message(s: String, col: Color) -> void:
 	if s.begins_with("Courier down"):
 		step_done("courier")
-	if col.r > 0.9 and col.g < 0.5 and col.b < 0.45:
+	if s == "The hive is attacking":
+		_wave_from = _hive_side()
+		_wave_until = w.time + 50.0
+		banner("The hive is attacking", "It comes from the %s. Follow the red arrow." % compass(_wave_from - World.START))
+		Sfx.play("horn")
+	elif s == "Your base is under attack":
+		banner(s, "Press Space to go there")
+	elif s.begins_with("Stage %d:" % Run.stage) or s.begins_with("Hive destroyed!"):
+		pass       # StageShow says it, bigger
+	elif col.r > 0.9 and col.g < 0.5 and col.b < 0.45:
 		alert(s)
 	else:
 		log_message(s, col)
+
+
+func banner(title: String, note: String) -> void:
+	_banner_text.text = title
+	_banner_note.text = note
+	_banner.visible = true
+	_banner.modulate = Color(2.0, 1.6, 1.6, 1.0)
+	if _banner_tw:
+		_banner_tw.kill()
+	_banner_tw = _banner.create_tween()
+	_banner_tw.tween_property(_banner, "modulate", Color.WHITE, 0.5)
+	_banner_tw.tween_interval(4.5)
+	_banner_tw.tween_property(_banner, "modulate:a", 0.0, 0.5)
+	_banner_tw.tween_callback(func(): _banner.visible = false)
+
+
+## "north-east" for a direction on the map, whose top is north.
+static func compass(v: Vector2) -> String:
+	return ["east", "south-east", "south", "south-west", "west", "north-west", "north", "north-east"][posmod(roundi(v.angle() / (TAU / 8.0)), 8)]
+
+
+## The hive building closest to the base: attacks start around there.
+func _hive_side() -> Vector2:
+	var best := Vector2(100, 28)
+	var bd := INF
+	for e in w.ents:
+		if e.team == DB.ENEMY and e.type in ["heart", "spawner"] and e.pos.distance_to(World.START) < bd:
+			bd = e.pos.distance_to(World.START)
+			best = e.pos
+	return best
+
+
+## Where to point the red arrow: the front of the attack while it is on its way, INF when there is none.
+func incoming() -> Vector2:
+	return _wave_from if w.time < _wave_until and w.phase == World.Phase.PLAY else Vector2.INF
+
+
+## Follows an announced attack, and sets the music. Once it has reached the base, the fight speaks for itself.
+func _watch_attack() -> void:
+	_hot = 0
+	var sum := Vector2.ZERO        # the middle of everything on the move, so that one stray doesn't turn the arrow
+	var n := 0
+	var close := INF
+	for e in w.ents:
+		if e.seen and w.time - e.last_hit < 2.5:
+			_hot += 1
+		if e.team == DB.ENEMY and not e.is_building and e.moving and e.d.get("cost", 0) > 0:
+			sum += e.pos
+			n += 1
+			close = minf(close, e.pos.distance_to(World.START))
+	Sfx.heat(1.0 if w.phase == World.Phase.PLAY and (_hot >= 4 or Entity.ok(w.boss)) else 0.0)
+	if w.time < _wave_until and n > 0:
+		_wave_from = sum / n
+		if close < 17.0:
+			_wave_until = -1.0
+
+
+## Hints about what this player leaves undone. Each comes once in a while, never two at a time.
+func _give_advice() -> void:
+	if w.phase != World.Phase.PLAY or not Settings.value("hints"):
+		return
+	if c.idle_workers().is_empty():
+		_idle_since = -1.0
+	elif _idle_since < 0:
+		_idle_since = w.time
+	if w.time < _advice_t:
+		return
+	var used := w.supply_used()
+	var cap := w.supply_cap()
+	if used >= cap and cap < 150 and not w.mine("habitat").any(func(b): return b.progress < 1.0) and w.mine().any(func(e): return e.is_building and e.d.has("trains") and not e.d.has("research")):
+		advise("supply", "Supply is full, so nothing can be trained. Build a Habitat (Rig, then Q).", 45.0)
+	elif _idle_since >= 0 and w.time - _idle_since > 6.0:
+		var n := c.idle_workers().size()
+		advise("idle", "%d Rig%s nothing to do. Press Tab, then right-click ore." % [n, " has" if n == 1 else "s have"], 60.0)
+	elif _hot > 0:
+		return            # no small talk in a fight
+	elif Run.stage <= 2 and w.chests.any(func(x): return x.known and x.cost <= Run.credits) and not w.ents.any(func(e): return e.team == DB.PLAYER and not e.is_building and e.order_kind() == "buy"):
+		advise("chest", "You can pay for a chest. Right-click it with any unit.", 90.0)
+	elif Run.stage <= 2 and Run.ore > 450:
+		advise("ore", "%d ore is lying around. Build, train, or sell some for chests (G)." % Run.ore, 90.0)
+
+
+func advise(key: String, text: String, again: float) -> void:
+	if w.time < _advised.get(key, -1.0):
+		return
+	_advised[key] = w.time + again
+	_advice_t = w.time + 9.0
+	_advice.text = text
+	_advice.visible = true
+	_advice.modulate.a = 0.0
+	if _advice_tw:
+		_advice_tw.kill()
+	_advice_tw = _advice.create_tween()
+	_advice_tw.tween_property(_advice, "modulate:a", 1.0, 0.3)
+	_advice_tw.tween_interval(6.0)
+	_advice_tw.tween_property(_advice, "modulate:a", 0.0, 0.6)
+	_advice_tw.tween_callback(func(): _advice.visible = false)
+
+
+## The stage is won: LIFT OFF, and a moment later what it brought and what comes next.
+func _on_cleared() -> void:
+	_lift.visible = true
+	_banner.visible = false
+	_hive_card.visible = false
+	Sfx.heat(0.0)
+	var tw := _summary.create_tween()
+	tw.tween_interval(2.4)
+	tw.tween_callback(_show_summary)
+
+
+func _show_summary() -> void:
+	if w.phase != World.Phase.CLEARED:
+		return
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 12)
+	_summary.add_child(v)
+	var title := UI.label("%s is yours" % w.stage.name if not joined_late else "%s, since you joined" % w.stage.name, 26, UI.GOOD, true)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(title)
+	v.add_child(Summary.make(self, at_start))
+	var next: Dictionary = DB.STAGES[mini(Run.stage, DB.STAGES.size() - 1)]
+	var l := UI.label("Next: %s. %s.\nBase, army, items and money all come along. Open what chests you can before you go." % [next.name, StageShow.goal(next)], 16, UI.TEXT)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(l)
+	_summary.visible = true
+	_summary.modulate.a = 0.0
+	var tw := _summary.create_tween()
+	tw.tween_property(_summary, "modulate:a", 1.0, 0.4)
+	tw.tween_interval(11.0)                        # then it makes room: there may be chests left to open
+	tw.tween_property(_summary, "modulate:a", 0.0, 0.8)
+	tw.tween_callback(func(): _summary.visible = false)
 
 
 ## Warnings and refusals: one line above the selection panel.
@@ -1032,12 +1353,15 @@ func _on_refused(text: String) -> void:
 func _on_run_over(_won: bool) -> void:
 	over = true
 	_lift.visible = false
+	_banner.visible = false
+	_summary.visible = false
+	_advice.visible = false
+	Sfx.heat(0.0)
 	c.cancel_mode()
 
 
 func _on_item(id: String, enemy: bool) -> void:
 	if enemy:
-		log_message("The hive has a new item: %s" % DB.item(id).name, DB.ENEMY_COLOR)
 		_flash_hive(id)
 		return
 	_toasts.append(id)
@@ -1051,25 +1375,36 @@ func _next_toast() -> void:
 	var id: String = _toasts[0]
 	var d := DB.item(id)
 	var col: Color = DB.TIER_COLORS[d.tier]
-	var p := UI.panel(Color(0.04, 0.055, 0.09, 0.95), col, 2, 11, 14)
+	if d.tier > 0:
+		Sfx.play("legend")
+	var p := UI.panel(Color(col.darkened(0.86), 0.97), col, 3 if d.tier > 0 else 2, 13, 18)
 	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var h := HBoxContainer.new()
 	h.add_theme_constant_override("separation", 16)
 	p.add_child(h)
-	h.add_child(UI.image(UI.icon(id), 58, col))
+	var pic := UI.image(UI.icon(id), 84, col)
+	pic.pivot_offset = Vector2(42, 42)
+	pic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	h.add_child(pic)
 	var v := VBoxContainer.new()
 	h.add_child(v)
-	v.add_child(UI.label(DB.TIER_NAMES[d.tier] + " item", 15, col, true))
-	v.add_child(UI.label(d.name, 25, UI.TEXT, true))
-	var text := UI.label(d.desc, 17, UI.DIM)
+	var have := Run.count(DB.PLAYER, id)
+	v.add_child(UI.label("New item: %s" % DB.TIER_NAMES[d.tier].to_lower() + ("  (you have %d, they add up)" % have if have > 1 else ""), 16, col, true))
+	v.add_child(UI.label(d.name, 32, UI.TEXT, true))
+	var text := UI.label(d.desc, 19, UI.TEXT)
 	if text.get_minimum_size().x > 540:      # a wider one would push into the panels at the sides
 		text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		text.custom_minimum_size.x = 540
 	v.add_child(text)
+	var who: Array = d.get("roles", []).map(func(r): return DB.ROLES[r])
+	if not who.is_empty():
+		v.add_child(UI.label("\n".join(who), 15, UI.DIM))
 	_toast_box.add_child(p)
-	p.modulate.a = 0.0
+	p.modulate = Color(2.5, 2.5, 2.5, 0.0)
+	pic.scale = Vector2.ONE * 0.3
+	pic.create_tween().tween_property(pic, "scale", Vector2.ONE, 0.45).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	var tw := p.create_tween()
-	tw.tween_property(p, "modulate:a", 1.0, 0.15)
-	tw.tween_interval(2.6 if _toasts.size() < 3 else 1.1)
+	tw.tween_property(p, "modulate", Color.WHITE, 0.3)
+	tw.tween_interval((4.0 + d.tier) if _toasts.size() < 3 else 1.4)
 	tw.tween_property(p, "modulate:a", 0.0, 0.25)
 	tw.tween_callback(func(): p.queue_free(); _toasts.pop_front(); _next_toast())

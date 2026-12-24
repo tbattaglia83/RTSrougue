@@ -4,6 +4,7 @@ extends Control
 
 var w: World
 var c: Controls
+var hud: Hud
 var font: Font = preload("res://assets/fonts/ChakraPetch-Bold.ttf")
 
 
@@ -67,6 +68,11 @@ func _draw() -> void:
 					continue
 				_line(from, to, Color("ff5a5a") if o.k in ["attack", "amove"] else Color("7dffa0"))
 				from = to
+	if w.phase == World.Phase.PLAY:
+		if w.time - w.under_attack_t < 8.0:
+			_pointer(w.under_attack_pos, "Base")
+		if hud and hud.incoming() != Vector2.INF:
+			_pointer(hud.incoming(), "Attack")
 	if c.dragging:
 		var r := Rect2(c.drag_from, Vector2.ZERO).expand(get_local_mouse_position())
 		draw_rect(r, Color(0.49, 1, 0.63, 0.12))
@@ -77,6 +83,24 @@ func _draw() -> void:
 		for i in 4:
 			var v := Vector2.from_angle(TAU * i / 4)
 			draw_line(m + v * 9, m + v * 20, Color("ff5a5a"), 2.0)
+
+
+## A red arrow towards a place that is off the screen. It moves on an ellipse that stays clear of the panels.
+func _pointer(to: Vector2, what: String) -> void:
+	var p := c.cam.unproject_position(Vector3(to.x, 0, to.y))
+	if get_rect().grow(-30).has_point(p):
+		return
+	var mid := size * Vector2(0.5, 0.46)
+	var v := to - c.focus                    # the camera looks north, so map directions are screen directions
+	var dir := v.normalized()
+	var at := mid + dir * Vector2(size.x * 0.5 - 420.0, size.y * 0.27)
+	var beat := 0.5 + 0.5 * sin(w.time * 7.0)
+	var side := dir.orthogonal()
+	at += dir * beat * 9.0
+	for pass_ in [[Color(0, 0, 0, 0.7), 5.0], [Color("ff4a3c").lightened(0.25 * beat), 0.0]]:
+		var g: float = pass_[1]
+		draw_colored_polygon(PackedVector2Array([at + dir * (34 + g * 1.6), at + side * (24 + g * 1.4) - dir * (12 + g), at - dir * (2 + g), at - side * (24 + g * 1.4) - dir * (12 + g)]), pass_[0])
+	_label(at - dir * 42.0 + Vector2(0, 6), what, Color("ff8a7a"), 19)
 
 
 func _line(a: Vector2, b: Vector2, col: Color) -> void:

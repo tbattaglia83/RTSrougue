@@ -11,12 +11,29 @@ var fade_label: Label
 var menu: CanvasLayer
 var menu_3d: Node3D
 var help: Control                # the controls list in the menu
+var settings: Settings           # open over the menu, or null
 var _job := 0                    # goes up on every screen change, so that older waiting code can tell it is stale
 var _starting := false
 var _fade_tw: Tween
 
 
+## One of these while a stage loads.
+const TIPS := [
+	"Couriers carry the hive's money. Kill one and it is yours.",
+	"The hive buys from the same chests as you. What you open, it can't.",
+	"Destroy a Hoard and the hive loses its newest item.",
+	"Each sale lowers the price for a while. Sell little and often.",
+	"An Uplink shows you every chest within a wide circle.",
+	"A Crawler in Siege Mode reaches further than any Spine.",
+	"Shift queues orders: build here, then there, then back to the ore.",
+	"The hive grows with every minute. Don't wait for the perfect army.",
+	"Everything you built comes with you when you lift off.",
+	"Point at any item to read what it does. Two of the same add up.",
+]
+
+
 func _ready() -> void:
+	Settings.apply()
 	add_child(Portraits.new())
 	add_child(Coop.new(self))
 	var top := CanvasLayer.new()
@@ -31,7 +48,7 @@ func _ready() -> void:
 	cc.set_anchors_preset(Control.PRESET_FULL_RECT)
 	cc.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	fade.add_child(cc)
-	fade_label = UI.label("", 44, UI.TEXT, true)
+	fade_label = UI.label("", 24, UI.DIM, true)
 	fade_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	cc.add_child(fade_label)
 	show_menu()
@@ -92,7 +109,7 @@ func load_stage(full := PackedByteArray()) -> void:
 	var job := _job
 	if not full.is_empty():
 		Run.stage = Snapshot.stage_of(full)
-	fade_label.text = "Stage %d\n%s" % [Run.stage, Run.stage_data().name] if not Run.is_boss_stage() else "Final stage\n%s" % Run.stage_data().name
+	fade_label.text = "Tip\n" + TIPS[randi() % TIPS.size()]     # the title comes with the landing, see StageShow
 	clear_game()
 	await get_tree().process_frame
 	await get_tree().process_frame
@@ -156,17 +173,14 @@ func _run_over(won: bool) -> void:
 	v.add_theme_constant_override("separation", 10)
 	p.add_child(v)
 	v.add_child(UI.label("The Worldhive is dead" if won else "Your base has fallen", 44, UI.GOOD if won else UI.BAD, true))
-	var t := int(Run.time)
-	for line in ["Reached stage %d of 6: %s" % [Run.stage, Run.stage_data().name], "Time: %d:%02d" % [t / 60, t % 60], "Kills: %d" % Run.kills,
-			"Chests you opened: %d" % Run.chests, "Chests the hive opened: %d" % Run.enemy_chests]:
-		v.add_child(UI.label(line, 21, UI.TEXT))
-	if not Run.items.is_empty():
-		v.add_child(UI.label("Your items:", 21, UI.TEXT))
-		var items := HFlowContainer.new()
-		items.custom_minimum_size.x = 620
-		v.add_child(items)
-		for id in Run.items:
-			items.add_child(hud._item_chip(id, Run.items[id], 30))
+	v.add_child(UI.label("%s, stage %d of 6, on %s" % [Run.stage_data().name, Run.stage, Run.diff().name], 21, UI.TEXT))
+	v.add_child(_space(4))
+	v.add_child(Summary.make(hud))
+	if not won:
+		var tip := UI.label("Next time: " + Summary.advice(world), 18, UI.GOLD)
+		tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		tip.custom_minimum_size.x = 640
+		v.add_child(tip)
 	var gap := Control.new()
 	gap.custom_minimum_size.y = 8
 	v.add_child(gap)
@@ -253,6 +267,10 @@ func show_menu() -> void:
 	m.custom_minimum_size = Vector2(120, 46)
 	m.pressed.connect(func(): Sfx.toggle_mute(); m.text = "Sound: off" if Sfx.muted else "Sound: on")
 	row2.add_child(m)
+	var st := UI.button("Settings", 19, UI.LINE)
+	st.custom_minimum_size = Vector2(120, 46)
+	st.pressed.connect(func(): if not is_instance_valid(settings): settings = Settings.open(r))
+	row2.add_child(st)
 	var q := UI.button("Quit", 19, UI.LINE)
 	q.custom_minimum_size = Vector2(120, 46)
 	q.pressed.connect(func(): get_tree().quit())
@@ -284,7 +302,11 @@ func _space(h: float) -> Control:
 
 
 func _unhandled_key_input(ev: InputEvent) -> void:
-	if ev.pressed and ev.keycode == KEY_ESCAPE and is_instance_valid(menu) and help.visible:
+	if ev.pressed and not ev.echo and ev.keycode == KEY_F11 and is_instance_valid(menu):     # in the game, Hud does it
+		Settings.change("fullscreen", not Settings.value("fullscreen"))
+	if ev.pressed and ev.keycode == KEY_ESCAPE and is_instance_valid(settings) and is_instance_valid(menu):
+		settings.close()
+	elif ev.pressed and ev.keycode == KEY_ESCAPE and is_instance_valid(menu) and help.visible:
 		help.visible = false
 
 

@@ -65,7 +65,7 @@ func _process(delta: float) -> void:
 		if Input.is_key_pressed(KEY_DOWN): v.y += 1
 		var m := get_viewport().get_mouse_position()
 		var s := get_viewport().get_visible_rect().size
-		if _mouse_in and not dragging and Rect2(Vector2.ZERO, s).has_point(m):
+		if _mouse_in and not dragging and Settings.value("edge") and Rect2(Vector2.ZERO, s).has_point(m):
 			if m.x < 6: v.x -= 1
 			if m.x > s.x - 6: v.x += 1
 			if m.y < 6: v.y -= 1
