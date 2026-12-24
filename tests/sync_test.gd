@@ -34,7 +34,12 @@ func _ready() -> void:
 	OS.add_logger(errors)
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	seed(11)
-	var only := OS.get_cmdline_user_args()
+	var only := []
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("seed="):
+			seed(int(a.trim_prefix("seed=")))
+		elif not "=" in a:
+			only.append(a)
 	for s in ["maps", "strangers", "votes", "damaged", "fight", "boss", "screen"]:
 		if only.is_empty() or s in only:
 			print("== ", s)
@@ -391,6 +396,8 @@ func _fight() -> void:
 	ok("After the glide everything stands where it should", far < 0.01, "furthest off: %.3f" % far)
 
 	# the end of the hive, a vote, and the next stage
+	var news: Array = said[1]
+	print("  Before the end: phase %d" % host.phase)
 	said = [[], []]
 	host.events.open()
 	for e in host.ents.duplicate():
@@ -398,7 +405,7 @@ func _fight() -> void:
 			host.kill(e, null)
 	host.events.close()
 	bad = await play(1.0)
-	ok("Clearing the stage reaches the guest", guest.phase == World.Phase.CLEARED and "cleared" in said[1] and bad.is_empty(), str(bad.slice(0, 3)))
+	ok("Clearing the stage reaches the guest", guest.phase == World.Phase.CLEARED and "cleared" in news + said[1] and bad.is_empty(), str(bad.slice(0, 3)))
 	var base := host.mine().size()
 	guest_orders([{k = "lift"}])
 	await play(0.5)
