@@ -626,6 +626,55 @@ func _items() -> void:
 
 # ---------------------------------------------------------------- hive rules
 func _hive() -> void:
+	# the hive knows only what it has seen
+	await arena()
+	var mem := w.ai.memory
+	var far := w.place_building(DB.PLAYER, "barracks", Vector2(60, 60))
+	mem.look()
+	ok("Unseen, the hive knows nothing", mem.known.is_empty() and mem.shares().is_empty())
+	ok("and can only try the landing spot", w.ai.pick_goal() == World.START)
+	w.ai._attack_wave()
+	var eye := unit("skitter", Vector2(66, 60), DB.ENEMY)
+	await run(0.1)
+	mem.look()
+	ok("What a Skitter sees, the hive knows", mem.known.size() == 1 and mem.known.has(far.id))
+	ok("and it goes there", w.ai.pick_goal() == far.pos)
+	w._forget(eye)
+	eye.queue_free()
+	await run(0.1)
+	var gone := far.id
+	w.kill(far, null)
+	await run(0.1)
+	mem.look()
+	ok("A building lost out of sight is still believed in", mem.known.has(gone))
+	eye = unit("skitter", Vector2(66, 60), DB.ENEMY)
+	await run(0.1)
+	mem.look()
+	ok("until the hive looks again", not mem.known.has(gone))
+	# breeding against what it saw
+	mem.known.clear()
+	var mix := {skitter = 4, spitter = 3, brute = 2, wasp = 2}
+	ok("It breeds the usual mix at first", mem.counter(mix) == mix)
+	for i in 4:
+		mem.known[-10 - i] = {type = "gunship", pos = Vector2(70, 70), t = w.time, building = false}
+	var lean := mem.counter(mix)
+	ok("Gunships call for Spitters, not Brutes", lean.spitter > 2.5 * mix.spitter and lean.brute < 0.5 * mix.brute)
+	mem.known.clear()
+	for i in 4:
+		mem.known[-10 - i] = {type = "crawler", pos = Vector2(70, 70), t = w.time, building = false}
+	ok("Crawlers call for Wasps", mem.counter(mix).wasp > 3.0 * mix.wasp)
+	# weak spots
+	mem.known.clear()
+	mem.known[-1] = {type = "barracks", pos = Vector2(40, 60), t = w.time, building = true}
+	mem.known[-2] = {type = "barracks", pos = Vector2(80, 60), t = w.time, building = true}
+	for i in 3:
+		mem.known[-3 - i] = {type = "turret", pos = Vector2(41, 60), t = w.time, building = true}
+	ok("Of two alike it picks the unguarded one", mem.targets()[0].pos == Vector2(80, 60))
+	mem.known.clear()
+	w.ai._scout()
+	ok("A scout sets out and comes back", eye.orders.size() == 2 and eye.orders[0].k == "move")
+	await until(func(): return not mem.known.is_empty(), 40.0)
+	ok("and finds the base", not mem.known.is_empty())
 	# a stage that drags on comes to a head
 	await arena()
 	var calm_cap := 0.0

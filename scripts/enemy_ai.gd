@@ -1,12 +1,17 @@
 class_name EnemyAI
 extends RefCounted
 ## The hive: mines, grows an army, attacks in waves, and sends Couriers to buy chests.
+## It knows only what it has seen (HiveMemory), sends scouts, breeds against the army it knows and
+## goes for the weakest place it knows.
 
 const MONEY_PER_ORE := 0.22
 const COURIER_GAP := 70.0
+const SCOUT_GAP := 50.0
 const PATIENCE := 720.0    # seconds on one stage before the hive boils over
 
 var w: World
+var memory := HiveMemory.new()
+var scout_t := 40.0
 var growth := 0.0         # saved up unit cost
 var money := 0.0          # credits for chests
 var wave_t := 100.0
@@ -22,6 +27,8 @@ var _t := 0.0
 
 
 func start() -> void:
+	memory.w = w
+	scout_t *= Run.diff().lull
 	wave_t = w.stage.first * Run.diff().lull
 
 
@@ -56,6 +63,10 @@ func tick(dt: float) -> void:
 		if wave_t <= 0 and w.boss == null:
 			wake_boss()
 		return
+	memory.look()
+	scout_t -= 0.5
+	if scout_t <= 0:
+		_scout()
 	if not boiling and rage() > 0.0:
 		boiling = true
 		w.message.emit("The hive is boiling over. It gets stronger every minute now, but it leaves its base open", Color("ff6a5a"))
@@ -93,10 +104,11 @@ func pick_type() -> String:
 		for k in late:
 			if w.time < late[k]:
 				mix.erase(k)
-	var total := 0
+	mix = memory.counter(mix)
+	var total := 0.0
 	for k in mix:
 		total += mix[k]
-	var r := randi() % total
+	var r := randf() * total
 	for k in mix:
 		r -= mix[k]
 		if r < 0:
@@ -206,20 +218,47 @@ func _attack_wave() -> void:
 	if n == 0:
 		return
 	var goal := pick_goal()
+	# from the third wave on, a few fast ones slip off to the Rigs it knows of, if those are somewhere else
+	var raid := goal
+	var raiders := 0
+	if wave_no >= 3:
+		for t in memory.targets(true):
+			if t.pos.distance_to(goal) > 12.0:
+				raid = t.pos
+				raiders = n / 5
+				break
 	wave_sizes.append(0)
 	for i in n:
-		list[i].give({k = "amove", p = goal + Vector2(randf_range(-3, 3), randf_range(-3, 3))})
-		list[i].home = goal
+		var to := goal
+		if raiders > 0 and list[i].type in ["skitter", "wasp"]:
+			raiders -= 1
+			to = raid
+		list[i].give({k = "amove", p = to + Vector2(randf_range(-3, 3), randf_range(-3, 3))})
+		list[i].home = to
 		wave_sizes[-1] += list[i].d.cost
 	w.message.emit("The hive is attacking", Color("ff6a5a"))
 	Sfx.play("roar")
 
 
 func pick_goal() -> Vector2:
-	var mine := w.ents.filter(func(e): return e.team == DB.PLAYER and e.is_building)
-	if mine.is_empty():
-		return World.START
-	return mine.pick_random().pos if randf() < 0.4 else w.main_core().pos
+	var spots := memory.targets()
+	if spots.is_empty():
+		return World.START      # nothing seen yet: try where the ship came down
+	return spots[0].pos if randf() < 0.7 else spots[randi() % mini(spots.size(), 5)].pos
+
+
+## One fast unit goes to look at the place the hive knows least about, and comes back. It doesn't fight.
+func _scout() -> void:
+	scout_t = SCOUT_GAP * Run.diff().lull
+	var list := army().filter(func(u): return u.orders.is_empty() and u.type in ["wasp", "skitter"])
+	if list.is_empty():
+		return
+	var to := memory.blind_spot()
+	list.sort_custom(func(a, b): return a.pos.distance_to(to) < b.pos.distance_to(to))
+	var u: Unit = list[0]
+	var back := u.pos
+	u.give({k = "move", p = to})
+	u.give({k = "move", p = back}, true)
 
 
 ## A few Skitters go for the Rigs long before the first wave: 1 on Calm, 2 on Standard, 3 on Brutal.
