@@ -59,6 +59,12 @@ python tools/make_icons.py      # icons
 python tools/make_sfx.py        # sounds and music: needs numpy
 ```
 
+`make_sfx.py` writes the music as a `.wav`, but the game plays `music.ogg`. Convert it with ffmpeg, then delete the `.wav`:
+
+```
+ffmpeg -y -i assets/sfx/music.wav -c:a libvorbis -q:a 1 assets/sfx/music.ogg && rm assets/sfx/music.wav
+```
+
 ## Run the tests
 
 ```
