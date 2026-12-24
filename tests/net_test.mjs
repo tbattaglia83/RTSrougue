@@ -5,6 +5,7 @@
 // play: three copies of the real game. With SHOTS=C:/some/folder they run in windows (off the screen) and leave
 // pictures of the same moment there.   cases: joining and leaving.   cut: nothing is lost on a bad line.
 // GODOT is the path to Godot 4.8. WRANGLER is the path to wrangler/bin/wrangler.js, if npm's cache has none.
+// RELAY=wss://... runs only `play`, through that relay on the internet and without the bad connection.
 // It uses ports 8787 and 8800 to 8803, and stops only what it started.
 import { spawn, spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
@@ -15,6 +16,7 @@ import { fileURLToPath } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const godot = process.env.GODOT ?? "godot";
 const shots = process.env.SHOTS;
+const online = process.env.RELAY;
 const dir = mkdtempSync(path.join(tmpdir(), "nettest-")).replaceAll("\\", "/");
 const wait = (secs) => new Promise((done) => setTimeout(done, secs * 1000));
 const started = [];
@@ -50,7 +52,7 @@ function findWrangler() {
 }
 
 const game = (scene, ...args) => run(godot, ["--headless", "--path", ".", `res://tests/${scene}.tscn`, "--", "--port=0", ...args]);
-const bother = (how) => fetch(`http://127.0.0.1:8800/${how}`);
+const bother = async (how) => online || fetch(`http://127.0.0.1:8800/${how}`);
 
 function say(ok, what) {
 	console.log(`${ok ? "ok  " : "FAIL"} ${what}`);
@@ -76,7 +78,7 @@ async function play() {
 	await bother("cut?line=all&down=0");
 	const copy = (who, i, ...more) =>
 		run(godot, [...(shots ? ["--position", `${9000 + i * 100},9000`, "--audio-driver", "Dummy"] : ["--headless"]), "--path", ".", "res://tests/coop_test.tscn", "--",
-			"--port=0", `--relay=ws://127.0.0.1:${8801 + i}`, `--name=${who}`, `--out=${who}`, `--dir=${dir}`, `--role=${i ? "guest" : "host"}`,
+			"--port=0", `--relay=${online ?? `ws://127.0.0.1:${8801 + i}`}`, `--name=${who}`, `--out=${who}`, `--dir=${dir}`, `--role=${i ? "guest" : "host"}`,
 			...(shots ? ["--shots"] : []), ...more]);
 	const heard = async (p, what, secs = 60) => {
 		for (let i = 0; !p.text.includes(what); i++) {
@@ -132,6 +134,19 @@ async function play() {
 
 try {
 	const tests = process.argv.slice(2);
+	if (online) await play();
+	else await local(tests);
+} catch (e) {
+	say(false, e.stack);
+} finally {
+	stopAll();
+	await wait(0.5);
+	rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}
+console.log(bad ? `${bad} FAILED` : "ALL PASSED");
+process.exit(bad ? 1 : 0);
+
+async function local(tests) {
 	run(process.execPath, [findWrangler(), "dev", "--ip", "127.0.0.1", "--port", "8787", "--inspector-port", "0", "--persist-to", `${dir}/state`,
 		"--show-interactive-dev-session=false"], { cwd: path.join(root, "relay"), env: { ...process.env, WRANGLER_SEND_METRICS: "false" } });
 	const relay = started[0];
@@ -149,12 +164,4 @@ try {
 	if (want("cut")) for (const seed of [7, 8]) await alone("cut_test", `--seed=${seed}`);
 	const cry = relay.text.split("\n").filter((l) => /error/i.test(l));
 	say(!cry.length, `the relay had no errors ${cry.slice(0, 5).join(" | ")}`);
-} catch (e) {
-	say(false, e.stack);
-} finally {
-	stopAll();
-	await wait(0.5);
-	rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
-console.log(bad ? `${bad} FAILED` : "ALL PASSED");
-process.exit(bad ? 1 : 0);

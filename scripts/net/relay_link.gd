@@ -4,7 +4,7 @@ extends RefCounted
 
 ## Where the relay is, starting with wss://  It is no secret. relay/README.md says how to get one.
 ## While this is empty, "Play with friends" is hidden.
-const ADDRESS := ""
+const ADDRESS := "wss://rtsrougue-relay.gitgudgolf.workers.dev"
 ## The relay hung up for one of these reasons, or 0 if the connection was simply lost.
 const HOST_LEFT := 4001
 const KICKED := 4002

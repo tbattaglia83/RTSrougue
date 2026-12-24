@@ -12,6 +12,8 @@ It runs on a free Cloudflare account. No card and no domain are needed.
 4. Run `npx wrangler deploy`. The first time, it asks you to pick a `workers.dev` name for the account.
 5. It prints an address such as `https://rtsrougue-relay.YOUR-NAME.workers.dev`. Open it in a browser. It should say "RTSRougue relay is up."
 6. Put that address into `ADDRESS` in `scripts/net/relay_link.gd`, starting with `wss://` instead of `https://`. "Play with friends" then appears in the menu.
+
+This is done: since 24 December 2026 it runs at `rtsrougue-relay.gitgudgolf.workers.dev`, beside the relays of other games on the same account. Their daily allowance is shared. To test the game through it: `RELAY=wss://rtsrougue-relay.gitgudgolf.workers.dev node tests/net_test.mjs`.
 7. Build the game again with `tools/build.sh` and give everyone the new download.
 
 The address is not a secret. Anyone who found it could open rooms and use up the daily allowance.

@@ -14,6 +14,10 @@ if [ -z "$GODOT" ]; then
 fi
 [ -n "$GODOT" ] || { echo "Godot not found. Set GODOT to its path." >&2; exit 1; }
 
+# On Windows "python3" can be a stub that only opens the Store, so try it before trusting it
+PY=python3
+"$PY" -c "" 2>/dev/null || PY=python
+
 mkdir -p build
 touch build/.gdignore   # stops Godot importing the build's own files
 LOG=build/build.log
@@ -45,7 +49,7 @@ export_preset() {   # preset name, folder, file
 
 zip_folder() {   # folder, zip name; keeps the Linux "executable" bit
 	cp assets/fonts/ChakraPetch-OFL.txt "build/$1/"
-	python3 - "build/$1" "build/$2" <<'PY'
+	"$PY" - "build/$1" "build/$2" <<'PY'
 import os, sys, zipfile
 src, out = sys.argv[1:]
 with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
