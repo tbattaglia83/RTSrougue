@@ -4,6 +4,7 @@ extends RefCounted
 
 const MONEY_PER_ORE := 0.22
 const COURIER_GAP := 70.0
+const PATIENCE := 720.0    # seconds on one stage before the hive boils over
 
 var w: World
 var growth := 0.0         # saved up unit cost
@@ -14,6 +15,7 @@ var wave_sizes := []       # unit cost of each wave so far, for the tests
 var courier_t := 60.0
 var worker_t := 0.0
 var probed := false
+var boiling := false
 var stood := {}            # Hearts that have called for help already
 var courier: Variant = null
 var _t := 0.0
@@ -54,7 +56,11 @@ func tick(dt: float) -> void:
 		if wave_t <= 0 and w.boss == null:
 			wake_boss()
 		return
-	growth += w.stage.rate * Run.diff().growth * Run.crowd() * 0.5 / pow(0.88, Run.count(DB.ENEMY, "turbine")) * (1.0 + w.time / 60.0 * 0.05)
+	if not boiling and rage() > 0.0:
+		boiling = true
+		w.message.emit("The hive is boiling over. It gets stronger every minute now, but it leaves its base open", Color("ff6a5a"))
+		Sfx.play("roar")
+	growth += (1.0 + 0.25 * rage()) * w.stage.rate * Run.diff().growth * Run.crowd() * 0.5 / pow(0.88, Run.count(DB.ENEMY, "turbine")) * (1.0 + w.time / 60.0 * 0.05)
 	_grow()
 	_mine()
 	_shop()
@@ -65,13 +71,18 @@ func tick(dt: float) -> void:
 		_attack_wave()
 
 
+## Minutes past the hive's patience. Without this, two even sides could hold each other off for ever.
+func rage() -> float:
+	return clampf((w.time - PATIENCE * Run.diff().lull) / 60.0, 0.0, 12.0)
+
+
 func army() -> Array:
 	return w.ents.filter(func(e): return e.team == DB.ENEMY and not e.is_building and not e.summon and e.d.cost > 0)
 
 
 ## Size of the standing army. Some stages let it swell with time.
 func cap() -> float:
-	return w.stage.cap + w.stage.get("swell", 0.0) * w.time / 60.0
+	return (w.stage.cap + w.stage.get("swell", 0.0) * w.time / 60.0) * (1.0 + 0.12 * rage())
 
 
 func pick_type() -> String:
@@ -189,6 +200,8 @@ func _attack_wave() -> void:
 	var list := army().filter(func(u): return u.orders.is_empty())
 	list.shuffle()
 	var frac := minf(w.stage.get("commit", 0.85), w.stage.get("opening", 0.32) + 0.12 * (wave_no - 1))
+	if rage() > 0.0:
+		frac = 1.0
 	var n := clampi(int(ceil(list.size() * frac)), 0, list.size())
 	if n == 0:
 		return

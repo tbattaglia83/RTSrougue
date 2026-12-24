@@ -626,6 +626,17 @@ func _items() -> void:
 
 # ---------------------------------------------------------------- hive rules
 func _hive() -> void:
+	# a stage that drags on comes to a head
+	await arena()
+	var calm_cap := 0.0
+	w.time = EnemyAI.PATIENCE - 10.0
+	ok("The hive is patient for 12 minutes", w.ai.rage() == 0.0)
+	calm_cap = w.ai.cap()
+	w.time = EnemyAI.PATIENCE + 300.0
+	ok("Then its army grows every minute", w.ai.rage() == 5.0 and w.ai.cap() > calm_cap * 1.5)
+	var pack: Array = range(10).map(func(i): return unit("skitter", Vector2(100 + i, 30), DB.ENEMY))
+	w.ai._attack_wave()
+	ok("and all of it attacks", pack.all(func(u): return not u.orders.is_empty()))
 	# items reach units and buildings that come later, and stack over the stages
 	await arena()
 	var old := w.place_building(DB.PLAYER, "turret", C)

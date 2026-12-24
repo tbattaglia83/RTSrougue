@@ -1409,13 +1409,16 @@ func _land() -> void:
 			if b.team == DB.PLAYER and b.is_building:
 				edge = maxf(edge, (b.pos - START).dot(ahead) + b.size * 0.7)
 		var front := START + ahead * (minf(edge, 20.0) + 6.0)
+		var foes := ents.filter(func(e): return e.team == DB.ENEMY)
+		while front.distance_to(START) > 6.0 and foes.any(func(e): return e.pos.distance_to(front) < 18.0):
+			front = front.move_toward(START, 1.0)
 		# the Core always has a few spare Rigs, so a stage never starts without an economy
 		var crew := Run.saved_units.duplicate()
 		for n in 3 - crew.filter(func(s): return s.type == "worker").size():
 			crew.append({type = "worker", hp = 1.0})
 		for s in crew:
 			var u := spawn_unit(DB.PLAYER, s.type, nearest_free(START + Vector2.from_angle(i * 2.4) * 4.5))
-			u.pos = _parking(u, START if u.is_worker() else front, parked)
+			u.pos = _parking(u, START if u.is_worker() else front, parked, foes)
 			u.prev = u.pos
 			u.home = u.pos          # idle units walk back to their home
 			parked.append(u)
@@ -1430,13 +1433,15 @@ func _land() -> void:
 	Sfx.play("engines")
 
 
-## A place for a unit to come down near `home`, clear of buildings, ore and those already there.
-func _parking(u: Unit, home: Vector2, parked: Array) -> Vector2:
+## A place for a unit to come down near `home`, clear of buildings, ore, the hive and those already there.
+func _parking(u: Unit, home: Vector2, parked: Array, foes: Array) -> Vector2:
 	for i in 900:
 		var p := home + Vector2.from_angle(i * 2.4) * 0.45 * sqrt(i)
 		if solid(p) or nodes.any(func(n): return n.pos.distance_to(p) < 2.2 + u.radius):
 			continue
 		if parked.any(func(o): return o.air == u.air and o.pos.distance_to(p) < o.radius + u.radius + 0.6):
+			continue
+		if foes.any(func(e): return e.pos.distance_to(p) < 12.0):
 			continue
 		var tight := false
 		for k in 8:

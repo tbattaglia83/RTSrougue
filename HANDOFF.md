@@ -11,8 +11,9 @@ The game runs from this commit, start to finish. Open the folder in Godot 4.8 an
 
 ## Balance
 Goal on Standard: the bot wins half to two thirds of runs, 5-9 minutes a stage.
-- First round, before the 41 items and the new buildings: Standard 9 of 16 won, Calm 8 of 8, Brutal 2 of 8. Stage 1 took about 6 minutes and was too quiet in its first two.
-- A second round with everything in is under way. Until it is merged, prices and item strengths are only roughly tested; Orbital Contract is the harshest item in the hive's hands.
+- 24 December 2026, with everything in: Standard 10, 9 and 12 of 16 won in three batches, stage 1 about 7:30, most losses on stage 5. Batches of 16 swing a lot, so don't tune on one. Calm (6 of 6) and Brutal (1 of 8) were measured before the last changes.
+- A mined-out stage used to freeze for ever. Two things stop that: credits buy ore (B), and after 12 minutes on a stage the hive boils over (`EnemyAI.PATIENCE`, `rage()`). No freeze in 21 runs since.
+- Still a guess: difficulty for three players (`DB.PER_FRIEND`), and anything a person would feel.
 - Run: `godot --headless --fixed-fps 30 --path . res://tests/autoplay.tscn -- seed=11 diff=1 runs=8`
 
 ## Known problems
