@@ -18,7 +18,8 @@ The last commit holds it as work in progress. Goal on Standard: the bot wins hal
 - Run: `godot --headless --fixed-fps 30 res://tests/autoplay.tscn -- seed=11 diff=1 runs=8`
 
 ## Known problems
-- `tests/rules`: 313 passed, 1 failed on this commit (all groups except maps, perf and fights, which were not rerun): "The second Core lands at the start". Cause not looked into; the test may be tripped by the new spare Rigs or by a real landing bug.
+- `tests/rules` passes in full on Windows. The old failure was the test not counting the three spare Rigs.
+- `tests/input_test` on Windows: 131 passed, 3 failed (Shift+click adds, Shift+click removes, Courier step). Not looked into.
 - An unfinished Core counts as a Core, so placing a foundation prevents defeat.
 - Regrowth heals the boss at a tenth of what its text says.
 - Edge scrolling may keep going after the mouse leaves the game in a browser page (from reading the code, not tested).
