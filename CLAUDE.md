@@ -6,6 +6,8 @@ StarCraft-style RTS crossed with Risk of Rain 2, in Godot 4.8 (GL Compatibility 
 - `scripts/world.gd`: one stage and its rules, stepped at 30 Hz in `_physics_process`. Ground positions are `Vector2(x, z)`.
 - `scripts/entity.gd` > `unit.gd` > `boss.gd`, and `building.gd`. `enemy_ai.gd` is the hive. `map_gen.gd` builds maps.
 - `scripts/controls.gd` camera, selection, orders. `hud.gd`, `overlay.gd`, `minimap.gd`, `ui.gd` are the interface.
+- `scripts/net/net.gd` (autoload `Net`) online co-op by join code: the lobby, and commands, snapshots, events and stages between copies. It knows nothing about the game. `code_peer.gd` and `relay_link.gd` are the connection, `relay/` the server part, `lobby.gd` and `wait_card.gd` the screens. The relay's daily limit counts messages, so batch them.
 - Stored references to entities can be freed: check with `Entity.ok(e)`, and keep such variables untyped.
 - Models: edit `tools/build_models.py`, run it with Python that has `bpy`, then `godot --headless --import`. Vertex colours are sRGB, alpha 0 = glowing. Ground texture: `tools/make_ground.py`. Look at models with `tests/contact.gd`. Icons: `tools/make_icons.py`. Sound: `tools/make_sfx.py`.
 - Headless simulation: `godot --headless --fixed-fps 30 res://tests/<name>.tscn`. Screenshots: see `tests/shot.gd`.
+- Online play: `GODOT=... node tests/net_test.mjs [three] [cases] [cut]` runs a relay, bad lines and three copies on this PC. Raise `PROTOCOL` in `net.gd` when messages change.
