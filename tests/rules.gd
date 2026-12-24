@@ -497,7 +497,7 @@ func _items() -> void:
 			Run.credits = 1000
 			w.buy_chest(w.add_chest("small", C + Vector2(2, 0)), a)
 			ok("Guard Dog" + x, alive(GUN[team], team).size() == 1)
-			await run(inum("guard_dog") * n - 1.0)
+			await run(inum("guard_dog") * Run.count(team, "guard_dog") - 1.0)     # the chest may have held another one
 			ok("Guard Dog stays" + x, alive(GUN[team], team).size() == 1)
 			await run(1.3)
 			ok("Guard Dog leaves and frees the ground" + x, alive(GUN[team], team).is_empty() and not w.solid(C + Vector2(2, 0)))
