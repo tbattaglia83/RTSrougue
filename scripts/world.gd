@@ -1065,8 +1065,6 @@ func kill(e: Entity, src: Variant) -> void:
 		_enemy_died(e)
 	else:
 		_friend_died(e)
-	if e.team == DB.ENEMY:
-		fx.corpse(e)
 	e.queue_free()
 
 
@@ -1205,6 +1203,10 @@ func _show_death(e: Entity) -> void:
 		Sfx.at("boom" if e.is_building or e.radius > 0.8 else "die", e.pos)
 	if e.is_building:
 		fx.ring_burst(e.pos, e.size * 1.4, Color("ffb347"))
+	if e.team == DB.ENEMY:
+		fx.corpse(e)
+	else:
+		fx.wreck(e)
 
 
 ## Takes an entity out of the simulation. Nothing may find it once it is freed.

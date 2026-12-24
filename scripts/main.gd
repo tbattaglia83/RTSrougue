@@ -294,10 +294,11 @@ func _menu_scene() -> void:
 	var we := WorldEnvironment.new()
 	we.environment = env
 	menu_3d.add_child(we)
+	Models.smooth_edges(get_viewport())
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-32, 50, 0)
 	sun.light_color = Color("ffc9a0")
-	sun.light_energy = 1.5
+	sun.light_energy = 2.6 if Models.fancy() else 1.5
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 60
 	menu_3d.add_child(sun)

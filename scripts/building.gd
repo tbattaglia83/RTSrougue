@@ -189,6 +189,7 @@ func update_visual(delta: float) -> void:
 	if _flying and lift <= 0.15:
 		w.fx.dust(pos, radius * 1.5, Color("c9ac90"), 6 + size * 2)
 	_flying = lift > 0.15
+	Models.animate_building(self, delta)
 	if parts.has("Spin") and progress >= 1.0:
 		parts.Spin.rotation.y += delta * (2.5 if not queue.is_empty() else 0.6)
 	if parts.has("Pulse"):

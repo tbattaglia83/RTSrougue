@@ -1,3 +1,4 @@
+#include "res://shaders/paint.gdshaderinc"
 uniform float now = 0.0;
 varying float age;
 varying float hard;
@@ -32,7 +33,7 @@ void fragment() {
 	vec2 q = UV * 2.0 - 1.0;
 	float d = length(q);
 	float fade = 1.0 - age;
-	ALBEDO = COLOR.rgb;
+	ALBEDO = paint(COLOR.rgb);
 #ifdef SMOKE
 	float lumps = 0.12 * sin(q.x * 5.0 + 1.0) * sin(q.y * 6.0) + 0.06 * sin(atan(q.y, q.x) * 5.0);
 	float soft = smoothstep(1.0, 0.45 + 0.3 * age, d + lumps);
