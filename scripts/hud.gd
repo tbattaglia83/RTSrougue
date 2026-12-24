@@ -79,6 +79,8 @@ func setup(world: World, controls: Controls) -> void:
 	w.boss_spawned.connect(func(_b): _boss_box.visible = true)
 	_boss_box.visible = Entity.ok(w.boss)
 	_lift.visible = w.phase == World.Phase.CLEARED     # a guest can join this late
+	if w.paused_by >= 0:
+		_on_pause(true, w.paused_by)
 	Run.items_changed.connect(_refresh_items)
 	_refresh_items()
 

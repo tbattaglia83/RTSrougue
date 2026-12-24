@@ -371,6 +371,7 @@ func _fight() -> void:
 
 	# joining in the middle, and a line that loses updates
 	new_guest(Snapshot.full(host))
+	print("  Full snapshot with %d entities: %d bytes" % [host.ents.size(), full_sizes[-1]])
 	ok("Joining in the middle of a fight", guest != null and differences().is_empty(), str(differences().slice(0, 4)) if guest else "")
 	lose = 0.3
 	bad = await play(15.0, stir)
@@ -699,6 +700,7 @@ func _screen() -> void:
 			tape.append(Snapshot.update(host))
 	host.command(2, {k = "pause", on = 1})
 	tape.append(Snapshot.update(host))
+	var paused := Snapshot.full(host)
 	close()
 	Run.reset(0)
 	Run.me = 1
@@ -733,9 +735,11 @@ func _screen() -> void:
 	main.hud.run_action(KEY_Q)
 	main.hud.sell_now("ore", false)
 	ok("Clicks become orders for the host", sent.map(func(x): return x.k) == ["smart", "train", "sell"] and not sent[0].u.is_empty(), str(sent.map(func(x): return x.k)))
+	ok("A guest's world keeps the numbers apart from the clicks", Run.ore >= 700 and w.main_core().queue.is_empty())
 	Snapshot.apply(w, tape[-1])
 	await get_tree().process_frame
 	ok("The host's pause shows here, with the name", get_tree().paused and main.hud._pause.visible and main.hud._pause_title.text.contains("paused the game"), main.hud._pause_title.text)
+	ok("Joining a paused game", await main.join_stage(paused) and get_tree().paused and main.hud._pause.visible and main.fade.modulate.a < 0.1)
 	get_tree().paused = false
 	main.queue_free()
 	await get_tree().process_frame

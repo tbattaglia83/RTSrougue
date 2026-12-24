@@ -39,7 +39,7 @@ func _ready() -> void:
 func _fade(to: float, time: float) -> void:
 	if _fade_tw:
 		_fade_tw.kill()
-	_fade_tw = create_tween()
+	_fade_tw = create_tween().set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)     # a guest can join a paused game
 	_fade_tw.tween_property(fade, "modulate:a", to, time)
 	await _fade_tw.finished
 

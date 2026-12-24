@@ -71,6 +71,7 @@ ffmpeg -y -i assets/sfx/music.wav -c:a libvorbis -q:a 1 assets/sfx/music.ogg && 
 godot --headless --fixed-fps 30 res://tests/rules.tscn       # the rules do what the item and unit texts say
 godot --headless --fixed-fps 30 res://tests/autoplay.tscn    # a bot plays a whole run
 godot --headless --fixed-fps 30 res://tests/boss_test.tscn   # a scripted player fights the boss
+godot --headless --fixed-fps 30 res://tests/sync_test.tscn   # online co-op: a host and a guest that share only bytes
 ```
 
 `input_test`, `shot` and `contact` in `tests/` need a display; the top of each script says how to run it. All game numbers are in `scripts/db.gd`.
