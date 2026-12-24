@@ -7,7 +7,7 @@ const ORE_PRICE := 0.5
 const FLUX_PRICE := 0.7
 # Enemy strength per stage. Stage 6 is lower because the boss has its own numbers.
 const HP_BY_STAGE := [1.0, 2.1, 3.8, 6.0, 8.6, 1.8]
-const DMG_BY_STAGE := [1.0, 1.5, 2.0, 2.7, 3.2, 1.5]
+const DMG_BY_STAGE := [1.0, 1.5, 2.0, 2.8, 3.5, 1.6]
 
 var stage := 1
 var difficulty := 1
@@ -83,9 +83,14 @@ func diff() -> Dictionary:
 	return DB.DIFFICULTY[difficulty]
 
 
+## The hive answers to how many people play: one base, but more hands on it.
+func crowd() -> float:
+	return 1.0 + DB.PER_FRIEND * (players.size() - 1)
+
+
 ## Enemies get tougher every stage and, slowly, every minute.
 func enemy_hp_mult() -> float:
-	return (HP_BY_STAGE[stage - 1] + time / 60.0 * 0.008) * diff().hp
+	return (HP_BY_STAGE[stage - 1] + time / 60.0 * 0.008) * diff().hp * crowd()
 
 
 func enemy_dmg_mult() -> float:
