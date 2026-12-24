@@ -5,8 +5,9 @@ extends Node
 ## Scenarios: menu, start, battle, boss, hive (a scouted enemy base), pause, end
 ## (the end screen, with many items), card (one unit selected, with a tooltip),
 ## base (a whole base at work), tech (the newer buildings),
-## hoard (Hoard and Shroud), items (item effects of both sides), wreck (things of the player's being destroyed). For another size, put
-## --resolution 3440x1440 before the scene.
+## hoard (Hoard and Shroud), hive_list (the hive's items, opened),
+## items (item effects of both sides), wreck (things of the player's being destroyed).
+## For another size, put --resolution 3440x1440 before the scene.
 
 var out := "/tmp/shots"
 var main: Node
@@ -79,6 +80,13 @@ func _ready() -> void:
 		w.set_physics_process(false)
 		await get_tree().create_timer(0.6).timeout
 		await snap("hoard")
+	elif what == "hive_list":
+		for id in ["hollow_rounds", "hollow_rounds", "servo_boots", "plating", "plating", "plating", "arc_coil", "leech", "broodcore"]:
+			Run.add_item(id, true)
+		main.hud.pin_hive_list()
+		w.item_found.emit("broodcore", true)
+		await get_tree().create_timer(0.9).timeout
+		await snap("hive_list")
 	elif what == "items":
 		for id in ["dead_switch", "ghosts", "volatile", "broodcore", "arc_coil", "rocket_pods", "rally_flag", "marked"]:
 			for i in 2:
