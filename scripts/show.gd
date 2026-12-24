@@ -46,7 +46,7 @@ func setup(hud_: Hud) -> void:
 	_phase = w.phase
 	if w.phase == World.Phase.LANDING:
 		film = 1.0
-		say("Stage %d of 6" % Run.stage, w.stage.name, goal(w.stage), UI.ORANGE, 5.2, 0.62)
+		say("Stage %d of 6" % Run.stage, w.stage.name, goal(w.stage), UI.ORANGE, 5.2, 0.68)
 		Sfx.play("title")
 	_layout()
 
@@ -134,4 +134,4 @@ func _enter(was: int) -> void:
 			c.select([])
 			c.shake = 1.2
 			var next: Dictionary = DB.STAGES[mini(Run.stage, DB.STAGES.size() - 1)]
-			say("Next: stage %d of 6" % (Run.stage + 1) if not next.get("boss", false) else "Next: the final stage", next.name, goal(next), UI.ORANGE, 9.0, 0.66)
+			say("Next: stage %d of 6" % (Run.stage + 1) if not next.get("boss", false) else "Next: the final stage", next.name, goal(next), UI.ORANGE, 9.0, 0.71)

@@ -186,6 +186,7 @@ func _ready() -> void:
 		DirAccess.make_dir_recursive_absolute(out)
 	seed(5)
 	Hud.settings_path = "user://input_test.cfg"
+	DirAccess.remove_absolute(Hud.settings_path)
 	Hud.set_tips_off(false)
 	get_viewport().scaling_3d_scale = 0.25   # software rendering is slow; the interface stays sharp
 	main = load("res://scenes/main.tscn").instantiate()
@@ -221,6 +222,18 @@ func t_menu() -> void:
 		check("menu: Controls opens the list", not main.menu.find_children("*", "RichTextLabel", true, false).filter(func(n): return n.is_visible_in_tree()).is_empty())
 		await key(KEY_ESCAPE)
 		check("menu: Esc closes the list", main.menu.find_children("*", "RichTextLabel", true, false).filter(func(n): return n.is_visible_in_tree()).is_empty())
+	await click(mid(find_button(main.menu, "Settings")))
+	await frames(3)
+	check("menu: Settings opens the panel", is_instance_valid(main.settings))
+	await click(mid(find_button(main.settings, "Low")))
+	await click(mid(main.settings.find_children("*", "HSlider", true, false)[2]) - Vector2(80, 0))
+	var kept := ConfigFile.new()
+	kept.load(Hud.settings_path)
+	check("settings are kept in the file", kept.get_value("settings", "quality") == 0 and kept.get_value("settings", "music") < 0.4, str(kept.get_value("settings", "music")))
+	check("the music slider turns the music down", absf(AudioServer.get_bus_volume_linear(AudioServer.get_bus_index("Music")) - Settings.value("music")) < 0.01)
+	await key(KEY_ESCAPE)
+	await frames(2)
+	check("menu: Esc closes the settings", not is_instance_valid(main.settings))
 	for b2: Button in main.menu.find_children("*", "Button", true, false):
 		if "Standard" in b2.text:
 			b = b2
@@ -754,6 +767,13 @@ func t_hive_list() -> void:
 	hud._on_item("stasis", true)
 	await frames(2)
 	check("a new hive item flashes with its name", hud._enemy_new.visible and DB.ITEMS.stasis.name in hud._enemy_new.text)
+	check("and a card says what it does", hud._hive_card.visible and hud._hive_card.find_children("*", "Label", true, false).any(func(l): return l.text == DB.ITEMS.stasis.desc))
+	w.message.emit("The hive is attacking", Color("ff6a5a"))
+	check("an attack shows the banner and a direction", hud._banner.visible and hud._banner_text.text == "The hive is attacking" and hud.incoming() != Vector2.INF)
+	check("compass words fit the map", Hud.compass(Vector2(0, -1)) == "north" and Hud.compass(Vector2(1, 1)) == "south-east" and Hud.compass(Vector2(-1, 0.1)) == "west")
+	hud.advise("test", "A hint", 5.0)
+	hud._advised.other = w.time + 9.0
+	check("a hint shows above the selection", hud._advice.visible and hud._advice.text == "A hint")
 	for id in DB.ITEMS:
 		Run.enemy_items[id] = 2
 	Run.items_changed.emit()
@@ -820,10 +840,15 @@ func t_lift_off() -> void:
 	await frames(12)
 	check("killing the hive clears the stage", w.phase == World.Phase.CLEARED and hud._lift.visible)
 	await snap("cleared")
+	await wait(2.8)
+	check("then the summary shows what this stage brought", hud._summary.visible and hud._summary.find_children("*", "Label", true, false).any(func(l): return l.text == w.stage.name + " is yours"))
+	check("LIFT OFF stays clear of it", not hud._summary.get_global_rect().intersects(hud._lift.get_global_rect()))
 	var worlds := w
 	var bs := w.mine().filter(func(e): return e.is_building).size()
 	await click(mid(hud._lift))
 	check("LIFT OFF starts the engines", w.phase == World.Phase.LIFTOFF)
+	await wait(0.8)
+	check("the panels make room for the flight", hud.root.modulate.a < 0.05 and c.sel.is_empty())
 	c.select([w.main_core()])
 	Run.ore = 500
 	await key(KEY_Q)
@@ -849,6 +874,7 @@ func t_end_screens() -> void:
 	await snap("game_over")
 	var b := find_button(hud, "New run")
 	check("losing the last Core shows the end screen", b != null)
+	check("with advice for the next run", hud.find_children("*", "Label", true, false).any(func(l): return l.text.begins_with("Next time: ")))
 	await key(KEY_ESCAPE)
 	check("Esc doesn't pause the end screen", not get_tree().paused)
 	if get_tree().paused:

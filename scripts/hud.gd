@@ -71,6 +71,7 @@ var _advice_tw: Tween
 var _advised := {}             # hint -> world time it may come again
 var _advice_t := 0.0
 var _idle_since := -1.0
+var _hot := 0                  # things that were hit in the last seconds
 var _wave_until := -1.0        # an attack is on its way
 var _wave_from := Vector2.INF
 var _settings: Settings
@@ -704,7 +705,7 @@ func _unhandled_key_input(ev: InputEvent) -> void:
 		return
 	match ev.keycode:
 		KEY_ESCAPE, KEY_P:
-			if is_instance_valid(_settings) and not _settings.is_queued_for_deletion():
+			if is_instance_valid(_settings):
 				_settings.close()
 			elif ev.keycode == KEY_ESCAPE and c.mode != "" and not get_tree().paused:
 				c.cancel_mode()
@@ -1152,7 +1153,7 @@ func _group_card(t: String, group: Array, size: float) -> Control:
 				hp += e.hp
 				full += e.max_hp
 		bar.value = hp / maxf(1.0, full))
-	if group.size() > 1:
+	if group.size() > 1 or size > 70:
 		var l := UI.label(_count(group.size(), t), 15, UI.TEXT, true)
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		b.add_child(l)
@@ -1217,14 +1218,14 @@ func incoming() -> Vector2:
 
 ## Follows an announced attack, and sets the music. Once it has reached the base, the fight speaks for itself.
 func _watch_attack() -> void:
-	var hot := 0
+	_hot = 0
 	var front := Vector2.INF
 	for e in w.ents:
 		if e.seen and w.time - e.last_hit < 2.5:
-			hot += 1
+			_hot += 1
 		if e.team == DB.ENEMY and not e.is_building and e.moving and e.d.get("cost", 0) > 0 and (front == Vector2.INF or e.pos.distance_to(World.START) < front.distance_to(World.START)):
 			front = e.pos
-	Sfx.heat(1.0 if w.phase == World.Phase.PLAY and (hot >= 4 or Entity.ok(w.boss)) else 0.0)
+	Sfx.heat(1.0 if w.phase == World.Phase.PLAY and (_hot >= 4 or Entity.ok(w.boss)) else 0.0)
 	if w.time < _wave_until and front != Vector2.INF:
 		_wave_from = front
 		if front.distance_to(World.START) < 17.0:
@@ -1248,6 +1249,8 @@ func _give_advice() -> void:
 	elif _idle_since >= 0 and w.time - _idle_since > 6.0:
 		var n := c.idle_workers().size()
 		advise("idle", "%d Rig%s nothing to do. Press Tab, then right-click ore." % [n, " has" if n == 1 else "s have"], 60.0)
+	elif _hot > 0:
+		return            # no small talk in a fight
 	elif Run.stage <= 2 and w.chests.any(func(x): return x.known and x.cost <= Run.credits) and not w.ents.any(func(e): return e.team == DB.PLAYER and not e.is_building and e.order_kind() == "buy"):
 		advise("chest", "You can pay for a chest. Right-click it with any unit.", 90.0)
 	elif Run.stage <= 2 and Run.ore > 450:

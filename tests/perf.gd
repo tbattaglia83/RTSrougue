@@ -25,6 +25,7 @@ func _ready() -> void:
 	get_window().borderless = true
 	get_window().set_flag(Window.FLAG_NO_FOCUS, true)
 	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
+	Hud.settings_path = "user://perf.cfg"      # not the player's own graphics settings
 	print(RenderingServer.get_video_adapter_name())
 	main = load("res://scenes/main.tscn").instantiate()
 	add_child(main)

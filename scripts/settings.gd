@@ -102,13 +102,17 @@ func _init() -> void:
 
 func close() -> void:
 	closed.emit()
-	queue_free()
+	get_parent().queue_free()
 
 
 ## In the middle of `over`, above everything there.
 static func open(over: Control) -> Settings:
+	var dim := ColorRect.new()
+	dim.color = Color(0.01, 0.015, 0.03, 0.6)
+	over.add_child(dim)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var s := Settings.new()
-	over.add_child(s)
+	dim.add_child(s)
 	s.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	s.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	s.grow_vertical = Control.GROW_DIRECTION_BOTH
