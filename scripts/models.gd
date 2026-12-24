@@ -145,11 +145,13 @@ static func smooth_edges(view: Viewport) -> void:
 ## Sun, ambient light and tonemapping for a stage.
 static func light(parent: Node, data: Dictionary) -> void:
 	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-43, 40, 0)     # low enough for shadows that show every shape
+	# From the left and a little behind: shadows fall to the right, beside things. With the sun
+	# behind the camera every shadow hides behind the thing that throws it.
+	sun.rotation_degrees = Vector3(-40, 258, 0)
 	sun.light_color = data.sun
 	sun.light_energy = 0.86
 	sun.shadow_enabled = true
-	sun.shadow_opacity = 0.8
+	sun.shadow_opacity = 0.9
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	sun.directional_shadow_split_1 = 0.45
 	sun.directional_shadow_max_distance = 90.0
@@ -171,18 +173,25 @@ static func light(parent: Node, data: Dictionary) -> void:
 	env.glow_hdr_threshold = 0.95
 	if fancy():
 		smooth_edges(parent.get_viewport())
-		sun.light_energy = 2.15
-		sun.shadow_opacity = 0.9
-		sun.shadow_blur = 1.6
+		sun.light_energy = 2.95
+		sun.shadow_opacity = 1.0
+		sun.shadow_blur = 1.1
 		sun.shadow_bias = 0.05
 		sun.shadow_normal_bias = 1.2
 		RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM)
-		env.ambient_light_energy = 0.62
+		env.ambient_light_energy = 0.42
+		# A weak cool light from the camera's side, so fronts in the shade keep their colours
+		var fill := DirectionalLight3D.new()
+		fill.rotation_degrees = Vector3(-30, 15, 0)
+		fill.light_color = Color("b8c8ff")
+		fill.light_energy = 0.55
+		fill.light_specular = 0.0
+		parent.add_child(fill)
 		env.ssao_enabled = true
-		env.ssao_radius = 1.8
+		env.ssao_radius = 2.4
 		env.ssao_intensity = 4.0
 		env.ssao_power = 1.4
-		env.ssao_light_affect = 0.4
+		env.ssao_light_affect = 0.65     # darkens the ground right under things, also in the sun
 		env.glow_intensity = 0.8
 		env.glow_strength = 1.1
 		env.glow_hdr_threshold = 1.1

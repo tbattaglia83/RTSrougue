@@ -1252,7 +1252,7 @@ func _give_advice() -> void:
 	if buying and _advice.visible and _advice.text == CHEST_HINT:       # someone is on the way: enough said
 		_advice_tw.kill()
 		_advice.visible = false
-	if w.time < _advice_t:
+	if w.time < _advice_t or show.talking():
 		return
 	var used := w.supply_used()
 	var cap := w.supply_cap()

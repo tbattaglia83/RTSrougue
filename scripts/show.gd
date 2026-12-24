@@ -84,6 +84,11 @@ func say(kicker: String, name_: String, line: String, col: Color, sec: float, at
 	_tw.tween_property(_title, "modulate:a", 0.0, 0.6)
 
 
+## Are there big words on the screen? Hints wait for them.
+func talking() -> bool:
+	return _tw != null and _tw.is_running()
+
+
 func _layout() -> void:
 	var h := size.y * 0.095 * smoothstep(0.0, 1.0, film)
 	_bars[0].position = Vector2.ZERO
