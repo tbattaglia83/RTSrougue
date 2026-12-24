@@ -8,6 +8,9 @@ varying vec3 wp;
 
 void vertex() {
 	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	// Godot turns the normals of a MultiMesh with the plain instance matrix. That is wrong for
+	// rocks that are stretched sideways, and made flat tops as dark as walls.
+	NORMAL /= vec3(dot(MODEL_MATRIX[0], MODEL_MATRIX[0]), dot(MODEL_MATRIX[1], MODEL_MATRIX[1]), dot(MODEL_MATRIX[2], MODEL_MATRIX[2]));
 }
 
 void fragment() {

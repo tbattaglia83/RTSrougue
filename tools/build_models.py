@@ -1072,9 +1072,9 @@ def spine():
     t = Part("Turret", (0, 0, .3))
     neck = [(0, 0, .2), (0, -.34, .7), (0, -.42, 1.2), (0, -.16, 1.68), (0, .26, 1.96)]
     sweep(t, neck, [(.5, .5), (.44, .4), (.36, .32), (.3, .26), (.24, .2)],
-          lambda k, a: ramp(math.sin(a), (-1, "#c8ff4a"), (-.55, "#7a4f9a"), (0, d), (1, m)), segs=8, steps=2,
-          bump=lambda k, a: 1 + (.07 * math.sin(k * 44) if math.sin(a) < 0 else 0))
-    for y, z, w, tl in ((-.2, .5, .56, -62), (-.36, .92, .5, -80), (-.36, 1.34, .43, -112), (-.12, 1.72, .36, -140)):
+          lambda k, a: ramp(math.sin(a), (-1, m), (0, d), (1, "#b98ad6" if math.sin(k * 40) > -.2 else "#5c2a72")), segs=8, steps=3,
+          bump=lambda k, a: 1 + (.08 * math.sin(k * 40) if math.sin(a) > 0 else 0))     # ribbed throat in front
+    for y, z, w, tl in ((-.14, .52, .54, 108), (-.34, .96, .5, 90), (-.34, 1.38, .44, 64), (-.06, 1.74, .37, 36)):
         plate(t, (0, y + .1, z), w, w, .6, d, m, e, tilt=tl, segs=6, point=.2)
     for sx in (-1, 1):          # hood
         for z, l in ((1.02, .5), (1.32, .66), (1.62, .54)):
@@ -1379,7 +1379,7 @@ def rubble():
     for k, z, c in ((1.02, -.1, GREY_D), (.96, .1, GREY), (.88, .15, GREY_L), (.8, .3, GREY), (.68, .35, GREY_L), (.3, .38, GREY)):
         P.append([(math.cos(2 * math.pi * i / n) * k * wob[(i * (1 if k > .85 else 5)) % n], math.sin(2 * math.pi * i / n) * k * wob[(i * (1 if k > .85 else 5)) % n],
                    z + rnd.uniform(-.03, .03)) for i in range(n)])
-        C.append([mix(hx(c), hx(GREY_D), rnd.uniform(0, .4)) for i in range(n)])
+        C.append([mix(hx(c), hx(GREY_D), rnd.uniform(.35, .85)) for i in range(n)])
     grid(b, P, C, smooth=False)
     for i in range(14):
         a = 2 * math.pi * i / 14 + rnd.uniform(-.2, .2)
@@ -1716,7 +1716,7 @@ MODELS = {
     "vent": vent, "money": money,
     "rock_a": lambda: boulder(80, (1.1, 1.0, .9)), "rock_b": rock_b,
     "spire": spire, "arch": arch, "rubble": rubble,
-    "mesa_a": lambda: mesa(90, 1.35, 3), "mesa_b": lambda: mesa(93, .85, 2),
+    "mesa_a": lambda: mesa(90, 1.6, 3), "mesa_b": lambda: mesa(93, 1.0, 2),
     "ice_a": lambda: ice(100, 6, 1.5), "ice_b": lambda: ice(104, 5, 1.0),
     "mossy_a": lambda: boulder(110, (1.0, 1.0, .95), "#8ba063"), "mossy_b": lambda: boulder(117, (1.2, .85, .7), "#8ba063"),
     "basalt_a": lambda: basalt(120, 1.45), "basalt_b": lambda: basalt(124, .85),

@@ -143,7 +143,7 @@ func corpse(e: Entity) -> void:
 			p.visible = false
 	var tw := m.create_tween()
 	var wide := e.radius
-	if e.is_building or e.type == "boss":
+	if e.is_building or e.type in ["boss", "pod"]:
 		tw.tween_property(m, "scale", m.scale * Vector3(1.12, 0.3, 1.12), 0.9).set_trans(Tween.TRANS_BOUNCE).set_ease(Tween.EASE_OUT)
 		wide *= 1.5
 		for i in 5:
