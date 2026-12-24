@@ -3,17 +3,20 @@ extends Node
 ## It only knows what a player can see, and thinks twice a second.
 ## godot --headless --fixed-fps 30 res://tests/autoplay.tscn -- seed=1 diff=1 runs=1
 ## Options: greed=0.3 (share of mined ore sold for chests), hunt=0/1 (chase Couriers),
+## mix=4 (army: 0 fixed, 1 Troopers, 2 Crawlers, 3 Gunships, 4 whatever the items favour),
 ## stop=6 (last stage to play), v=1 (log every event), look=1 (also run the visuals).
 
 const THINK := 15             # physics steps between decisions
 const STALL := 1500.0         # a stage longer than this counts as a stall
 
-var opt := {seed = 1, diff = 1, runs = 1, greed = 0.3, hunt = 1, stop = 6, v = 0, look = 0}
+var opt := {seed = 1, diff = 1, runs = 1, greed = 0.3, hunt = 1, stop = 6, v = 0, look = 0, mix = 4}
 var w: World
 var result := ""              # "", "next", "won", "lost"
 var mode := "home"
 var goal := Vector2.INF
 var push_power := 0.0
+var trained := {}             # units ordered this run, by type
+var push_lost := 0            # buildings and Rigs lost when the push began
 var rest_t := 0.0             # no pushing before this time, after a failed push
 var last_ore := 0
 var fund := 0.0               # mined ore set aside for chests
@@ -55,6 +58,7 @@ func _play(s: int) -> bool:
 	for side in gifts:
 		for id in gifts[side]:
 			Run.add_item(id, side == "hive")
+	trained = {}
 	while true:
 		await _stage(s)
 		if result == "next" and Run.stage < int(opt.stop):
@@ -62,6 +66,7 @@ func _play(s: int) -> bool:
 			continue
 		print("RUN seed %d diff %d: %s at stage %d, %s, kills %d, items %s, hive %s" % [s, opt.diff, "WON" if result == "won" else result.to_upper(),
 				Run.stage, _clock(Run.time), Run.kills, _bag(Run.items), str(_bag(Run.enemy_items)) + " " + str(Run.enemy_items) if opt.v else _bag(Run.enemy_items)])
+		print("BUILD seed %d mix %d shares %s trained %s items %s hive %s" % [s, opt.mix, str(_shares()), str(trained), str(Run.items), str(Run.enemy_items)])
 		w.queue_free()
 		await get_tree().process_frame
 		await get_tree().process_frame
@@ -127,9 +132,9 @@ func _stage(s: int) -> void:
 				result = "stall"
 	if cleared_at == 0.0:
 		cleared_at = w.time
-	print("s%d stage %d %-6s fight %s total %s | army %s peak %d | lost %d units %d rigs %d bld | chests me %d hive %d couriers killed %d | waves %d pushes %d kills %d | ore %d flux %d $%d stuck %d%s" % [
+	print("s%d stage %d %-6s fight %s total %s | army %s peak %d | lost %d units %d rigs %d bld | chests me %d hive %d couriers killed %d | waves %d %s pushes %d kills %d | ore %d flux %d $%d stuck %d%s" % [
 			s, Run.stage, result, _clock(cleared_at), _clock(w.time), before if before != "" else "none", peak, lost_units, lost_workers, lost_buildings,
-			Run.chests - own0, Run.enemy_chests - foe0, hive_shut, w.ai.wave_no, pushes, Run.kills - kills0, Run.ore, Run.flux, Run.credits, stuck,
+			Run.chests - own0, Run.enemy_chests - foe0, hive_shut, w.ai.wave_no, str(w.ai.wave_sizes), pushes, Run.kills - kills0, Run.ore, Run.flux, Run.credits, stuck,
 			(" | boss %d%%" % (100.0 * w.boss.hp / w.boss.max_hp)) if Entity.ok(w.boss) else ""])
 
 
@@ -211,7 +216,7 @@ func _power(list: Array) -> float:
 
 ## What this bot thinks it takes to beat the hive of this stage.
 func _need() -> float:
-	return (w.stage.cap * 0.95 + w.stage.spines * 2.5) * 0.8 * pow(Run.enemy_hp_mult() * Run.enemy_dmg_mult(), 0.4)
+	return (w.ai.cap() * 0.95 + w.stage.spines * 2.5) * 0.8 * pow(Run.enemy_hp_mult() * Run.enemy_dmg_mult(), 0.4)
 
 
 func _foe_power(p: Vector2, r: float) -> float:
@@ -256,7 +261,7 @@ func _workers() -> void:
 	var rigs := w.mine("worker")
 	var want_flux := 0
 	if w.has_ready("barracks"):
-		want_flux = clampi(int(rigs.size() * 0.27), 0, 6)
+		want_flux = clampi(int(rigs.size() * (0.27 if _heavy() < 0.5 else 0.42)), 0, 6 if _heavy() < 0.5 else 9)
 	var on_flux := 0
 	for r in rigs:
 		if r.order_kind() == "gather" and r.orders[0].kind == "flux":
@@ -331,19 +336,22 @@ func _build() -> void:
 	var makers: int = have.get("barracks", 0) + have.get("foundry", 0) + have.get("airfield", 0)
 	var type := ""
 	var t := Run.time
+	var heavy := _heavy()
 	if used + 3 + makers * 2 >= cap + 8 * int(have.get("new_habitat", 0)) and cap < 150:
 		type = "habitat"
 	elif pending >= 2:
 		return
 	elif not have.has("barracks") and rigs >= 8:
 		type = "barracks"
-	elif have.get("barracks", 0) < 2 and rigs >= 11 and t > 110:
+	elif have.get("barracks", 0) < 2 and rigs >= 11 and t > 110 and (heavy < 0.6 or have.has("foundry")):
 		type = "barracks"
 	elif have.get("turret", 0) < 1 and t > 100:
 		type = "turret"
 	elif not have.has("foundry") and w.has_ready("barracks") and rigs >= 13 and t > 170:
 		type = "foundry"
-	elif have.get("barracks", 0) < 3 and rigs >= 15 and t > 330:
+	elif heavy > 0.5 and have.get("foundry", 0) < 2 + int(Run.stage >= 2) + int(Run.stage >= 3) and t > 240:
+		type = "foundry"
+	elif have.get("barracks", 0) < 3 and heavy < 0.6 and rigs >= 15 and t > 330:
 		type = "barracks"
 	elif have.get("turret", 0) < 1 + int(Run.stage * 1.5) and t > 240:
 		type = "turret"
@@ -351,6 +359,13 @@ func _build() -> void:
 		type = "foundry"
 	elif have.get("foundry", 0) < 3 and Run.stage >= 4:
 		type = "foundry"
+	elif Run.ore > 900:     # a full bank wins nothing: more production, more Sentries
+		if have.get("barracks", 0) < 6 and have.get("barracks", 0) <= 2 * have.get("foundry", 0):
+			type = "barracks"
+		elif have.get("foundry", 0) < 4 and Run.flux > 150:
+			type = "foundry"
+		elif have.get("turret", 0) < 4 + 2 * Run.stage:
+			type = "turret"
 	if type == "":
 		type = _extra_building(have, t)
 	if type == "" or Run.ore < DB.BUILDINGS[type].ore or Run.flux < DB.BUILDINGS[type].flux:
@@ -368,7 +383,7 @@ func _build() -> void:
 func _extra_building(have: Dictionary, t: float) -> String:
 	if not w.has_ready("barracks"):
 		return ""
-	for x in [["uplink", 1, 140], ["workshop", 1, 200], ["airfield", 1, 280], ["mortar", int(Run.stage / 2.0), 300]]:
+	for x in [["uplink", 1, 140], ["workshop", 1, 200], ["airfield", 2 if opt.mix > 0 and Run.stage > 1 and _shares().gunship > 0.3 else 1, 280], ["mortar", int(Run.stage / 2.0), 300]]:
 		if have.get(x[0], 0) < x[1] and t > x[2]:
 			return x[0]
 	return ""
@@ -405,11 +420,60 @@ func _train() -> void:
 			b.rally = _home()
 		if saving or b.queue.size() >= 2:
 			continue
+		var pick := ""
 		if b.type == "barracks":
 			var menders: int = types.get("mender", 0)
-			b.train("mender" if menders < 8 and menders * 6 < types.get("trooper", 0) and Run.flux >= 25 else "trooper")
+			var line: int = types.get("trooper", 0) + (2 * (types.get("crawler", 0) + types.get("gunship", 0)) if opt.mix > 0 else 0)
+			pick = "mender" if menders < 8 and menders * 6 < line and Run.flux >= 25 else "trooper"
+			# leave ore for the machines when those are the plan
+			if pick == "trooper" and opt.mix > 0 and Run.ore < 400 and types.get("trooper", 0) >= 6 and _behind(types) != "trooper" and w.has_ready("foundry") and Run.flux >= 75:
+				continue
+		elif opt.mix > 0:
+			pick = "crawler" if b.type == "foundry" else "gunship"
+			# the other kind of machine first, unless there is plenty
+			if _behind(types, true) != pick and w.has_ready("airfield" if b.type == "foundry" else "foundry") and Run.ore < 500:
+				continue
 		else:
-			b.train("crawler" if b.type == "foundry" else "gunship")
+			pick = "crawler" if b.type == "foundry" else "gunship"
+		if b.train(pick) == "":
+			trained[pick] = trained.get(pick, 0) + 1
+
+
+## Which unit an item speaks for, by the kind it names.
+const KIND_UNITS := {light = "trooper", heavy = "crawler", flyer = "gunship"}
+
+
+## How much of the army's supply each fighting unit should be.
+func _shares() -> Dictionary:
+	match int(opt.mix):
+		1: return {trooper = 0.9, crawler = 0.05, gunship = 0.05}
+		2: return {trooper = 0.25, crawler = 0.7, gunship = 0.05}
+		3: return {trooper = 0.25, crawler = 0.05, gunship = 0.7}
+	var s := {trooper = 3.0, crawler = 1.5, gunship = 1.0}
+	for id in Run.items:
+		for r in DB.ITEMS[id].get("roles", []):
+			if KIND_UNITS.has(r):
+				s[KIND_UNITS[r]] += Run.items[id] * [1.0, 1.6, 2.5][DB.ITEMS[id].tier]
+	var sum: float = s.trooper + s.crawler + s.gunship
+	for k in s:
+		s[k] = snappedf(s[k] / sum, 0.01)
+	return s
+
+
+func _heavy() -> float:
+	return 0.35 if opt.mix == 0 else 1.0 - _shares().trooper
+
+
+## The unit furthest below its share.
+func _behind(types: Dictionary, machines := false) -> String:
+	var s := _shares()
+	var best := ""
+	for k in s:
+		if machines and k == "trooper":
+			continue
+		if best == "" or types.get(k, 0) * DB.UNITS[k].supply / s[k] < types.get(best, 0) * DB.UNITS[best].supply / s[best]:
+			best = k
+	return best
 
 
 func _home() -> Vector2:
@@ -495,12 +559,17 @@ func _fight() -> void:
 		_send(men, threat.pos if threat else _home())
 		return
 	var hurt := w.time - w.under_attack_t < 3.0
-	if threat and (mode != "push" or _foe_power(threat.pos, 14.0) > 0.25 * _need() or _centre(men).distance_to(World.START) < 45.0):
+	if threat and (mode != "push" or _foe_power(threat.pos, 14.0) > 0.25 * _need() or _centre(men).distance_to(World.START) < 45.0
+			or lost_buildings + lost_workers >= push_lost + 3):
 		if mode != "defend" and opt.v:
 			print("  [%s] defending" % _clock(w.time))
 		mode = "defend"
 		_send(men, threat.pos)
 		return
+	if threat:     # pushing: whoever is still near home deals with it
+		var near := men.filter(func(u): return u.pos.distance_to(World.START) < 40.0)
+		_send(near, threat.pos)
+		men = men.filter(func(u): return not near.has(u))
 	if mode == "defend":
 		mode = "home"
 	if hurt and mode != "push":
@@ -512,6 +581,7 @@ func _fight() -> void:
 			if ready and w.time > rest_t and w.ai.wave_t > 35.0:
 				mode = "push"
 				push_power = p
+				push_lost = lost_buildings + lost_workers
 				pushes += 1
 				if opt.v:
 					print("  [%s] push with %.0f" % [_clock(w.time), p])
