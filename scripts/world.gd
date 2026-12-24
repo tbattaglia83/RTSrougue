@@ -1,0 +1,1002 @@
+class_name World
+extends Node3D
+## One stage: the map, everything on it, and the rules. Simulated at 30 steps a second.
+
+signal message(text: String, color: Color)
+signal item_found(id: String, enemy: bool)
+signal stage_done              # the base has left the planet
+signal run_over(won: bool)
+signal cleared
+signal boss_spawned(b: Unit)
+
+const SIZE := 128
+const START := Vector2(28.5, 99.5)   # centre of the first Core on every map
+const FOG := 64
+const LEAVE_TIME := 90.0
+
+enum Phase { LANDING, PLAY, CLEARED, LIFTOFF, OVER }
+
+var phase := Phase.LANDING
+var phase_t := 0.0
+var time := 0.0
+var stage: Dictionary
+var stats := [{}, {}]
+var ents: Array = []
+var nodes: Array = []
+var chests: Array = []
+var fx: Fx
+var ai: EnemyAI
+var boss: Unit = null
+var grid := AStarGrid2D.new()
+var blocked_build := {}                # cells too close to resources
+var projectiles: Array = []
+var under_attack_t := -99.0
+var under_attack_pos := Vector2.ZERO
+var enemy_seen := {}                   # enemy buildings scouted so far
+
+var _hash := {}
+var _bursts: Array = []
+var _path_budget := 0
+var _strike_t := 0.0
+var _vis_t := 0.0
+var _vision := PackedByteArray()       # 1 where the player sees now
+var _fog := PackedByteArray()          # smoothed brightness, 0..255
+var _explored := PackedByteArray()
+var _fog_tex: ImageTexture
+var _stamps := {}
+var ground_mat: ShaderMaterial
+
+
+func _ready() -> void:
+	stage = Run.stage_data()
+	fx = Fx.new()
+	add_child(fx)
+	recalc_stats()
+	Run.items_changed.connect(recalc_stats)
+	_vision.resize(FOG * FOG)
+	_fog.resize(FOG * FOG)
+	_explored.resize(FOG * FOG)
+	grid.region = Rect2i(0, 0, SIZE, SIZE)
+	grid.offset = Vector2(0.5, 0.5)
+	grid.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
+	grid.default_compute_heuristic = AStarGrid2D.HEURISTIC_OCTILE
+	grid.default_estimate_heuristic = AStarGrid2D.HEURISTIC_OCTILE
+	grid.update()
+	ai = EnemyAI.new()
+	ai.w = self
+	MapGen.new().build(self)
+	_make_fog_quad()
+	_land()
+
+
+# ------------------------------------------------------------------- stats
+func recalc_stats() -> void:
+	for t in DB.UNITS:
+		var u: Dictionary = DB.UNITS[t]
+		var base := {hp = float(u.hp), armor = u.armor, dmg = float(u.dmg), range = u.range, rate = u.rate, speed = u.speed,
+			regen = 0.0, crit = 0.0, splash = u.get("splash", 0.0), leech = 0.0}
+		stats[DB.PLAYER][t] = _player_mods(t, u, base.duplicate())
+		stats[DB.ENEMY][t] = _enemy_mods(t, u, base)
+	for t in DB.BUILDINGS:
+		var b: Dictionary = DB.BUILDINGS[t]
+		var base := {hp = float(b.hp), armor = b.armor, dmg = float(b.get("dmg", 0)), range = b.get("range", 0.0), rate = b.get("rate", 1.0),
+			speed = 0.0, regen = 0.0, crit = 0.0, splash = 0.0, leech = 0.0}
+		var pb := base.duplicate()
+		if t == "turret":
+			pb.rate /= 1.0 + 0.2 * Run.n("gyro_mount")
+			pb.hp *= 1.0 + 0.1 * Run.n("gyro_mount")
+		stats[DB.PLAYER][t] = pb
+		base.hp *= Run.enemy_hp_mult()
+		base.dmg *= Run.enemy_dmg_mult()
+		base.regen = base.hp * 0.01 * Run.en("regrowth")
+		if t == "spine" and Run.en("glands") > 0:
+			base.splash = 1.0 + 0.4 * Run.en("glands")
+		stats[DB.ENEMY][t] = base
+	for e in ents:
+		e.refresh_stats()
+
+
+func _player_mods(t: String, u: Dictionary, s: Dictionary) -> Dictionary:
+	s.regen = 1.0 * Run.n("dressing")
+	s.crit = 0.08 * Run.n("scope")
+	s.leech = 0.06 * Run.n("leech")
+	if not u.get("air", false):
+		s.speed *= 1.0 + 0.08 * Run.n("servo_boots")
+	match t:
+		"trooper":
+			s.dmg *= 1.0 + 0.15 * Run.n("hollow_rounds")
+		"crawler":
+			s.hp *= 1.0 + 0.18 * Run.n("plating")
+			s.armor += Run.n("plating")
+		"gunship":
+			s.speed *= 1.0 + 0.15 * Run.n("afterburner")
+	return s
+
+
+func _enemy_mods(t: String, _u: Dictionary, s: Dictionary) -> Dictionary:
+	s.hp *= Run.enemy_hp_mult() * (1.0 + 0.1 * Run.en("chitin"))
+	s.dmg *= Run.enemy_dmg_mult() * (1.0 + 0.08 * Run.en("fury"))
+	s.speed *= 1.0 + 0.1 * minf(Run.en("fury"), 6)
+	s.rate /= 1.0 + 0.08 * Run.en("adrenal")
+	s.regen = s.hp * 0.01 * Run.en("regrowth") * (0.1 if t == "boss" else 1.0)
+	match t:
+		"skitter":
+			s.dmg *= 1.0 + 0.2 * Run.en("mandibles")
+		"brute":
+			s.armor += 2 * Run.en("hide")
+		"spitter":
+			if Run.en("glands") > 0:
+				s.splash = 1.0 + 0.4 * Run.en("glands")
+	return s
+
+
+# -------------------------------------------------------------------- spawning
+func spawn_unit(team: int, type: String, at: Vector2) -> Unit:
+	var u: Unit = Boss.new() if type == "boss" else Unit.new()
+	add_child(u)
+	u.setup(self, team, type, at)
+	ents.append(u)
+	if team == DB.ENEMY:
+		u.seen = false
+	return u
+
+
+func place_building(team: int, type: String, at: Vector2, progress := 1.0) -> Building:
+	var b := Building.new()
+	add_child(b)
+	b.setup(self, team, type, at)
+	b.progress = progress
+	if progress < 1.0:
+		b.hp = b.max_hp * (0.1 + 0.9 * progress)
+	b.cell = Vector2i((at - Vector2.ONE * b.size * 0.5).round())
+	set_cells(b.cell, b.size, true)
+	ents.append(b)
+	if team == DB.ENEMY:
+		b.seen = false
+		_update_creep()
+	return b
+
+
+func set_cells(c: Vector2i, size: int, on: bool) -> void:
+	for x in size:
+		for y in size:
+			grid.set_point_solid(c + Vector2i(x, y), on)
+
+
+func snap(type: String, at: Vector2) -> Vector2:
+	var s: float = DB.BUILDINGS[type].size
+	return (at - Vector2.ONE * s * 0.5).round() + Vector2.ONE * s * 0.5
+
+
+## `at` must be snapped. Player buildings can't sit on resources, chests or enemies.
+func can_place(type: String, at: Vector2, team := DB.PLAYER) -> bool:
+	var s: int = DB.BUILDINGS[type].size
+	var c := Vector2i((at - Vector2.ONE * s * 0.5).round())
+	for x in s:
+		for y in s:
+			var p := c + Vector2i(x, y)
+			if not grid.is_in_boundsv(p) or grid.is_point_solid(p) or blocked_build.has(p):
+				return false
+	for ch in chests:
+		if is_instance_valid(ch) and not ch.opened and ch.pos.distance_to(at) < s * 0.5 + 1.6:
+			return false
+	if team == DB.PLAYER:
+		if phase != Phase.LANDING and not explored(at):
+			return false
+		for e in near(at, s * 0.5 + 1.0):
+			if e.team != team and not e.air:
+				return false
+	return true
+
+
+func find_spot(type: String, around: Vector2, max_r := 24.0, team := DB.PLAYER) -> Vector2:
+	var r := 0.0
+	while r <= max_r:
+		var steps := maxi(1, int(r * 4))
+		for i in steps:
+			var p := snap(type, around + Vector2.from_angle(TAU * i / steps) * r)
+			if can_place(type, p, team):
+				return p
+		r += 1.0
+	return Vector2.INF
+
+
+## Player places a building. Workers then have to construct it.
+func order_building(type: String, at: Vector2, workers: Array, queue := false) -> bool:
+	var b := DB.info(type)
+	if not Run.can_afford(b) or not can_place(type, at):
+		return false
+	Run.pay(b)
+	var e := place_building(DB.PLAYER, type, at, 0.0001)
+	for wk in workers:
+		wk.give({k = "build", b = e}, queue)
+	Sfx.at("place", at)
+	return true
+
+
+func building_finished(b: Building) -> void:
+	message.emit("%s ready" % b.d.name, Color("7dffa0"))
+	Sfx.at("ready", b.pos)
+	fx.ring_burst(b.pos, b.size, Color("7dffa0"))
+
+
+func cancel_building(b: Building) -> void:
+	Run.pay(b.d, -0.75 * (1.0 if b.progress < 1.0 else 0.0))
+	kill(b, null)
+
+
+# -------------------------------------------------------------------- queries
+func mine(type := "") -> Array:
+	return ents.filter(func(e): return e.team == DB.PLAYER and not e.dead and (type == "" or e.type == type))
+
+
+func has_ready(type: String) -> bool:
+	for e in ents:
+		if e.team == DB.PLAYER and e.type == type and e.ready_to_use():
+			return true
+	return false
+
+
+func main_core() -> Building:
+	for e in ents:
+		if e.team == DB.PLAYER and e.type == "core" and not e.dead:
+			return e
+	return null
+
+
+func supply_used() -> int:
+	var s := 0
+	for e in ents:
+		if e.team == DB.PLAYER and not e.dead:
+			if e.is_building:
+				for q in e.queue:
+					s += DB.UNITS[q].supply
+			else:
+				s += e.d.supply
+	return s
+
+
+func supply_cap() -> int:
+	var s := 0
+	for e in ents:
+		if e.team == DB.PLAYER and e.is_building and e.progress >= 1.0 and not e.dead:
+			s += e.d.get("supply", 0)
+	return mini(s, 150)
+
+
+func objectives_left() -> Dictionary:
+	var o := {heart = 0, spawner = 0}
+	for e in ents:
+		if e.team == DB.ENEMY and not e.dead and o.has(e.type):
+			o[e.type] += 1
+	return o
+
+
+func _hkey(p: Vector2) -> int:
+	return int(p.x * 0.25) * 64 + int(p.y * 0.25)
+
+
+## Entities whose edge is within r of p.
+func near(p: Vector2, r: float) -> Array:
+	var out := []
+	var reach := r + 3.2    # biggest radius
+	if r < 2.5:
+		reach = r + 1.1     # crowding checks only care about small units
+	for cx in range(maxi(0, int((p.x - reach) * 0.25)), mini(31, int((p.x + reach) * 0.25)) + 1):
+		for cy in range(maxi(0, int((p.y - reach) * 0.25)), mini(31, int((p.y + reach) * 0.25)) + 1):
+			var cell: Variant = _hash.get(cx * 64 + cy)
+			if cell != null:
+				for e in cell:
+					if not e.dead and p.distance_to(e.pos) <= r + e.radius:
+						out.append(e)
+	return out
+
+
+func foes_in(p: Vector2, r: float, team: int) -> Array:
+	return near(p, r).filter(func(e): return e.team != team and (team == DB.ENEMY or e.seen))
+
+
+func find_target(u: Entity, reach: float) -> Variant:
+	var best: Variant = null
+	var best_s := INF
+	for e in near(u.pos, reach + u.radius):
+		if e.team == u.team or not u.can_hit(e):
+			continue
+		if u.team == DB.PLAYER and not e.seen:
+			continue
+		var s: float = u.pos.distance_to(e.pos) - e.radius
+		if e.st.dmg <= 0:
+			s += 4.0 if not e.is_building else 7.0
+		if s < best_s:
+			best_s = s
+			best = e
+	return best
+
+
+func find_hurt(u: Entity, reach: float) -> Variant:
+	var best: Variant = null
+	var worst := 0.99
+	for e in near(u.pos, reach):
+		if e.team == u.team and e != u and not e.is_building and e.hp / e.max_hp < worst:
+			worst = e.hp / e.max_hp
+			best = e
+	return best
+
+
+func nearest_node(p: Vector2, kind: String, max_d: float) -> ResourceNode:
+	var best: ResourceNode = null
+	var bd := max_d
+	for n in nodes:
+		if n.kind == kind and n.amount > 0:
+			# spread workers out a little
+			var dd: float = n.pos.distance_to(p) + randf() * 3.0
+			if dd < bd:
+				bd = dd
+				best = n
+	return best
+
+
+func nearest_dropoff(u: Unit) -> Building:
+	var best: Building = null
+	var bd := INF
+	for e in ents:
+		if e.team == u.team and e.is_building and e.progress >= 1.0 and not e.dead and e.type in ["core", "heart"]:
+			var dd: float = e.pos.distance_to(u.pos)
+			if dd < bd:
+				bd = dd
+				best = e
+	return best
+
+
+func deposit(u: Unit) -> void:
+	if u.team == DB.PLAYER:
+		Run.set(u.cargo_kind, Run.get(u.cargo_kind) + u.cargo)
+	else:
+		ai.deposit(u.cargo)
+	u.cargo = 0
+
+
+func remove_node3(n: ResourceNode) -> void:
+	nodes.erase(n)
+	for c in _disc(n.pos, 0.95):
+		grid.set_point_solid(c, false)
+	n.queue_free()
+
+
+# ---------------------------------------------------------------- pathfinding
+func _disc(p: Vector2, r: float) -> Array:
+	var out := []
+	for x in range(floori(p.x - r), ceili(p.x + r) + 1):
+		for y in range(floori(p.y - r), ceili(p.y + r) + 1):
+			if Vector2(x + 0.5, y + 0.5).distance_to(p) <= r and grid.is_in_bounds(x, y):
+				out.append(Vector2i(x, y))
+	return out
+
+
+func block_disc(p: Vector2, r: float) -> void:
+	for c in _disc(p, r):
+		grid.set_point_solid(c, true)
+
+
+func solid(p: Vector2) -> bool:
+	var c := Vector2i(floori(p.x), floori(p.y))
+	return not grid.is_in_boundsv(c) or grid.is_point_solid(c)
+
+
+func nearest_free(p: Vector2) -> Vector2:
+	if not solid(p):
+		return p
+	for r in range(1, 14):
+		var best := Vector2.INF
+		for i in r * 8:
+			var q := p + Vector2.from_angle(TAU * i / (r * 8.0)) * r * 0.7
+			if not solid(q) and (best == Vector2.INF or q.distance_squared_to(p) < best.distance_squared_to(p)):
+				best = q
+		if best != Vector2.INF:
+			return best
+	return p
+
+
+func take_path_budget() -> bool:
+	_path_budget -= 1
+	return _path_budget >= 0
+
+
+func clear_line(a: Vector2, b: Vector2) -> bool:
+	var v := b - a
+	var l := v.length()
+	if l < 0.01:
+		return true
+	var side := v.orthogonal() / l * 0.38
+	var n := int(l / 0.5) + 1
+	for i in n + 1:
+		var p := a + v * (float(i) / n)
+		if solid(p + side) or solid(p - side):
+			return false
+	return true
+
+
+func find_path(from: Vector2, to: Vector2) -> PackedVector2Array:
+	var goal := to
+	if solid(goal):
+		# walk back from the target towards us until there is open ground
+		var dir := (from - to).normalized()
+		var l := from.distance_to(to)
+		var k := 0.0
+		while k < l and solid(goal):
+			k += 0.4
+			goal = to + dir * k
+		if solid(goal):
+			goal = nearest_free(to)
+	var start := nearest_free(from)
+	if clear_line(start, goal):
+		return PackedVector2Array([goal])
+	var raw := grid.get_point_path(Vector2i(start), Vector2i(goal), true)
+	if raw.size() < 2:
+		return PackedVector2Array([goal]) if raw.size() == 1 else PackedVector2Array()
+	# pull the string tight: keep only the corners we need
+	var out := PackedVector2Array()
+	var at := start
+	var i := 0
+	while i < raw.size() - 1:
+		var j := mini(i + 1, raw.size() - 1)
+		var hop := 2
+		while i + hop < raw.size() and hop <= 32 and clear_line(at, raw[i + hop]):
+			j = i + hop
+			hop += 3
+		out.append(raw[j])
+		at = raw[j]
+		i = j
+	if raw[-1].distance_to(goal) < 1.0:
+		out.append(goal)
+	return out
+
+
+# --------------------------------------------------------------------- combat
+func attack(a: Entity, t: Entity) -> void:
+	var dmg: float = a.st.dmg
+	var splash: float = a.st.splash
+	match a.d.proj:
+		"hit":
+			_shoot(a, t, dmg)
+			if a.team == DB.PLAYER and a.type in ["trooper", "turret"]:
+				for i in Run.n("twin_barrels"):
+					var others := foes_in(a.pos, a.st.range + a.radius, a.team).filter(func(e): return a.can_hit(e))
+					if not others.is_empty():
+						_shoot(a, others.pick_random(), dmg)
+			Sfx.at("shot" if a.type != "turret" else "turret", a.pos)
+		"melee":
+			if splash > 0:
+				splash_hit(t.pos, splash, dmg, a, false)
+			else:
+				hit(t, dmg, a)
+			Sfx.at("bite", a.pos)
+		"shell":
+			var sieged: bool = a.sieged
+			var r := splash
+			if sieged:
+				dmg *= 2.3 * (1.0 + 0.2 * Run.n("gyro_treads"))
+				r = 2.4
+			_launch(a, t, dmg, r, 24.0, 0.25 if sieged else 0.08, Color("ffd27a"), 0.32, "cluster")
+			fx.burst(a.center() + Vector3(-sin(a.aim), 0.3, -cos(a.aim)) * 2.0, Color("ffb347"), 0.9, 0)
+			Sfx.at("cannon", a.pos)
+		"acid":
+			_launch(a, t, dmg, splash, 15.0, 0.22, Color("b6ff3c"), 0.26)
+			Sfx.at("spit", a.pos)
+
+
+func _shoot(a: Entity, t: Entity, dmg: float) -> void:
+	var from := a.center()
+	var fwd := Vector3(t.pos.x - a.pos.x, 0, t.pos.y - a.pos.y).normalized()
+	fx.tracer(from + fwd * (a.radius + 0.4), t.center(), Color("ffd08a"), 0.07 if a.type == "trooper" else 0.12)
+	hit(t, dmg, a)
+	if a.team == DB.PLAYER and a.type == "trooper" and randf() < 0.15 * Run.n("arc_coil"):
+		var last := t
+		for e in foes_in(t.pos, 5.0, a.team).slice(0, 4):
+			if e != t:
+				fx.tracer(last.center(), e.center(), Color("8fd8ff"), 0.14)
+				last = e
+				hit(e, dmg * 0.8, a)
+
+
+func _launch(a: Entity, t: Entity, dmg: float, splash: float, spd: float, arc: float, col: Color, size: float, tag := "", delay := 0.0) -> void:
+	var from := a.center()
+	var to := t.center()
+	projectiles.append({from = from, to = to, t = -delay, dur = maxf(0.12, from.distance_to(to) / spd), arc = arc * from.distance_to(to),
+		target = t, src = a, team = a.team, dmg = dmg, splash = splash, col = col, size = size, tag = tag, node = null})
+
+
+func rocket(a: Unit, t: Entity, delay: float) -> void:
+	_launch(a, t, 26.0, 1.6, 17.0, 0.2, Color("ff9a4a"), 0.24, "rocket", delay)
+
+
+func _tick_projectiles(dt: float) -> void:
+	for i in range(projectiles.size() - 1, -1, -1):
+		var p: Dictionary = projectiles[i]
+		p.t += dt
+		if p.t < 0:
+			continue
+		if p.node == null and fx.enabled:
+			var m := fx._mesh("ball", fx._ball)
+			m.scale = Vector3.ONE * p.size * 1.6
+			m.material_override.albedo_color = p.col
+			p.node = m
+		if Entity.ok(p.target):
+			p.to = p.target.center()
+		if p.t >= p.dur:
+			projectiles.remove_at(i)
+			if p.node:
+				p.node.visible = false
+				fx._pool["ball"].append(p.node)
+			_land_projectile(p)
+			continue
+		if p.node:
+			var k: float = p.t / p.dur
+			p.node.position = p.from.lerp(p.to, k) + Vector3.UP * p.arc * 4.0 * k * (1.0 - k)
+
+
+func _land_projectile(p: Dictionary) -> void:
+	var at := Vector2(p.to.x, p.to.z)
+	var src: Variant = p.src if is_instance_valid(p.src) else null
+	if p.splash > 0:
+		fx.burst(p.to, p.col, 0.8 + p.splash * 0.7, 6)
+		splash_hit(at, p.splash, p.dmg, src, true, p.team)
+		if p.tag == "cluster" and p.team == DB.PLAYER:
+			for i in 2 * Run.n("cluster"):
+				var q := at + Vector2.from_angle(randf() * TAU) * randf_range(1.0, 2.6)
+				fx.burst(Vector3(q.x, 0.3, q.y), Color("ffb347"), 1.1, 3)
+				splash_hit(q, 1.4, p.dmg * 0.35, src, true, p.team)
+		if p.tag != "":
+			Sfx.at("boom", at)
+	elif Entity.ok(p.target):
+		fx.burst(p.to, p.col, 0.6, 3)
+		hit(p.target, p.dmg, src)
+
+
+func splash_hit(at: Vector2, r: float, dmg: float, src: Variant, air := true, team := -1) -> void:
+	var tm: int = team if team >= 0 else src.team
+	for e in near(at, r):
+		if e.team != tm and (air or not e.air):
+			hit(e, dmg * (1.0 if e.pos.distance_to(at) - e.radius < r * 0.5 else 0.6), src)
+
+
+func hit(t: Entity, dmg: float, src: Variant) -> void:
+	if t.dead or phase == Phase.LIFTOFF or phase == Phase.LANDING:
+		return
+	var crit := false
+	if src != null and src.st.crit > 0 and randf() < src.st.crit:
+		dmg *= 2.0
+		crit = true
+	dmg = maxf(0.5, dmg - t.st.armor)
+	if t.shield > 0:
+		var s := minf(t.shield, dmg)
+		t.shield -= s
+		dmg -= s
+	t.hp -= dmg
+	t.last_hit = time
+	t.hit_flash()
+	if crit and t.seen:
+		fx.text(t.center(), str(roundi(dmg)), Color("ffd23c"))
+	if src != null and not src.dead:
+		if src.st.leech > 0 and not src.is_building:
+			src.hp = minf(src.max_hp, src.hp + dmg * src.st.leech)
+		if not t.is_building:
+			t.alert(src)
+		if t.team == DB.ENEMY:
+			ai.on_hit(t, src)
+	if t.team == DB.PLAYER and time - under_attack_t > 12.0 and (t.is_building or t.is_worker()):
+		under_attack_t = time
+		under_attack_pos = t.pos
+		message.emit("Your base is under attack", Color("ff6a5a"))
+		Sfx.play("alert")
+	if t.hp <= 0:
+		kill(t, src)
+
+
+func heal(src: Unit, t: Entity) -> void:
+	var amount: float = src.d.heal * (1.0 + 0.35 * Run.n("emitter"))
+	t.hp = minf(t.max_hp, t.hp + amount)
+	fx.tracer(src.center(), t.center(), Color("7dffa0"), 0.1)
+
+
+func kill(e: Entity, _src: Variant) -> void:
+	if e.dead:
+		return
+	e.dead = true
+	ents.erase(e)
+	var big := 3.2 if e.is_building else e.radius * 2.0
+	if e.seen:
+		fx.burst(e.center(), Color("ff9a4a") if e.team == DB.PLAYER or e.is_building else Color("d64a9a"), big, 14 if big > 1.5 else 7)
+		Sfx.at("boom" if e.is_building or e.radius > 0.8 else "die", e.pos)
+	if e.is_building:
+		set_cells(e.cell, e.size, false)
+		fx.ring_burst(e.pos, e.size * 1.4, Color("ffb347"))
+	if e.team == DB.ENEMY:
+		_enemy_died(e)
+	else:
+		_friend_died(e)
+	e.set_process(false)
+	e.queue_free()
+
+
+func _enemy_died(e: Entity) -> void:
+	if phase == Phase.PLAY:
+		Run.kills += 1
+		if Run.n("lucky_coin") > 0 and not e.is_building:
+			Run.credits += Run.n("lucky_coin")
+	if e is Unit and e.carried_credits > 0:
+		Run.credits += e.carried_credits
+		message.emit("Courier down: +$%d" % e.carried_credits, Color("ffc04d"))
+		fx.text(e.center(), "+$%d" % e.carried_credits, Color("ffc04d"))
+		Sfx.play("cash")
+	if phase == Phase.PLAY and Run.n("volatile") > 0:
+		fx.burst(e.center(), Color("ff7a3c"), 2.0, 4)
+		# delayed, so that chains ripple outwards instead of recursing
+		_bursts.append({t = 0.12, p = e.pos, dmg = 18.0 * Run.n("volatile")})
+	if Run.en("broodcore") > 0 and e.type in ["brute", "spitter"] and phase == Phase.PLAY:
+		for i in Run.en("broodcore") * (3 if e.type == "brute" else 1):
+			spawn_unit(DB.ENEMY, "skitter", nearest_free(e.pos + Vector2.from_angle(randf() * TAU))).give({k = "amove", p = e.pos + Vector2(0, 1)})
+	if e.type == "boss":
+		_win_run()
+		return
+	if e.is_building:
+		_update_creep()
+		if e.type == "heart" and phase == Phase.PLAY:
+			message.emit("Hive Heart destroyed! It left a free chest behind.", Color("7dffa0"))
+			var c := add_chest("large", e.pos)
+			c.cost = 0
+			c.free_reward = true
+		var o := objectives_left()
+		if phase == Phase.PLAY and not Run.is_boss_stage() and o.heart + o.spawner == 0:
+			_clear_stage()
+
+
+func _friend_died(e: Entity) -> void:
+	if e.type == "core" and main_core() == null and phase != Phase.OVER:
+		phase = Phase.OVER
+		Sfx.play("lose")
+		run_over.emit(false)
+		return
+	if e is Unit and e.type != "worker" and Run.n("second_wind") > 0 and randf() < 1.0 - pow(0.8, Run.n("second_wind")):
+		var c := main_core()
+		if c:
+			var u := spawn_unit(DB.PLAYER, e.type, nearest_free(c.pos + Vector2(4, 4)))
+			u.hp = u.max_hp * 0.5
+			fx.ring_burst(u.pos, 2.0, Color("7dffa0"))
+			message.emit("Second Wind: %s is back" % u.d.name, Color("7dffa0"))
+
+
+func _clear_stage() -> void:
+	phase = Phase.CLEARED
+	phase_t = LEAVE_TIME
+	for e in ents.duplicate():
+		if e.team == DB.ENEMY:
+			kill(e, null)
+	message.emit("Hive destroyed! Lift off before the planet breaks up.", Color("7dffa0"))
+	Sfx.play("win")
+	cleared.emit()
+
+
+func _win_run() -> void:
+	if phase == Phase.OVER:
+		return
+	phase = Phase.OVER
+	for e in ents.duplicate():
+		if e.team == DB.ENEMY:
+			kill(e, null)
+	Sfx.play("win")
+	run_over.emit(true)
+
+
+# --------------------------------------------------------------------- chests
+func add_chest(tier: String, at: Vector2) -> Chest:
+	var c := Chest.new()
+	add_child(c)
+	c.setup(self, tier, at)
+	chests.append(c)
+	return c
+
+
+func buy_chest(c: Chest, buyer: Unit) -> bool:
+	if c.opened:
+		return false
+	var odds: Array = DB.CHESTS[c.tier].odds
+	if buyer.team == DB.PLAYER:
+		if Run.credits < c.cost:
+			message.emit("Need $%d for this chest. Sell ore or flux to get credits." % c.cost, Color("ff6a5a"))
+			Sfx.play("deny")
+			return false
+		Run.credits -= c.cost
+		Run.chests += 1
+		var id := Run.roll_item(odds)
+		Run.add_item(id)
+		item_found.emit(id, false)
+		Sfx.play("chest")
+	else:
+		buyer.carried_credits = 0
+		Run.enemy_chests += 1
+		var id := Run.roll_item(odds, true)
+		Run.add_item(id, true)
+		item_found.emit(id, true)
+		Sfx.play("enemy_chest")
+	fx.burst(Vector3(c.pos.x, 1.0, c.pos.y), DB.CHESTS[c.tier].color, 2.2, 18)
+	c.open()
+	chests.erase(c)
+	return true
+
+
+# ----------------------------------------------------------- landing and lift-off
+func _land() -> void:
+	phase = Phase.LANDING
+	phase_t = 3.2
+	if Run.saved_buildings.is_empty():
+		place_building(DB.PLAYER, "core", START)
+		for i in 6:
+			spawn_unit(DB.PLAYER, "worker", START + Vector2(-2.5 + i, 3.6))
+	else:
+		# biggest first, so that anything that no longer fits is small and easy to move
+		var list := Run.saved_buildings.duplicate()
+		list.sort_custom(func(a, b): return DB.BUILDINGS[a.type].size > DB.BUILDINGS[b.type].size)
+		for s in list:
+			var at := snap(s.type, START + s.off)
+			if not can_place(s.type, at):
+				at = find_spot(s.type, at, 40.0)
+			if at == Vector2.INF:
+				continue
+			var b := place_building(DB.PLAYER, s.type, at, s.progress)
+			b.hp = b.max_hp * minf(1.0, s.hp + 0.35)
+		var i := 0
+		for s in Run.saved_units:
+			var a := i * 2.4
+			var u := spawn_unit(DB.PLAYER, s.type, nearest_free(START + Vector2.from_angle(a) * (4.5 + 0.55 * sqrt(i) * 1.6)))
+			u.hp = u.max_hp * minf(1.0, s.hp + 0.35)
+			i += 1
+	for e in ents:
+		if e.team == DB.PLAYER:
+			if e.is_building:
+				e.lift = 45.0
+			else:
+				e.position_lift = 45.0
+	Sfx.play("engines")
+
+
+func _landed() -> void:
+	phase = Phase.PLAY
+	for e in ents:
+		if e.team == DB.PLAYER:
+			if e.is_building:
+				fx.ring_burst(e.pos, e.size * 1.5, Color("ffd9b0"), 0.7)
+				fx.burst(Vector3(e.pos.x, 0.3, e.pos.y), Color("c9a888"), 2.0, 14)
+			elif e.is_worker():
+				var nn := nearest_node(e.pos, "ore", 22.0)
+				if nn:
+					e.give({k = "gather", n = nn, kind = "ore", at = nn.pos})
+	Sfx.play("thud")
+	message.emit("Stage %d: %s" % [Run.stage, stage.name], Color("ffc04d"))
+	if Run.is_boss_stage():
+		message.emit("Something huge is waking up. Get ready.", Color("ff6a5a"))
+
+
+func can_lift_off() -> bool:
+	return phase == Phase.CLEARED
+
+
+func lift_off() -> void:
+	if not can_lift_off():
+		return
+	phase = Phase.LIFTOFF
+	phase_t = 5.0
+	var c := main_core()
+	Run.saved_buildings = []
+	Run.saved_units = []
+	for e in ents:
+		if e.team != DB.PLAYER:
+			continue
+		if e.is_building:
+			while not e.queue.is_empty():
+				e.cancel_last()
+			Run.saved_buildings.append({type = e.type, off = e.pos - c.pos, hp = e.hp / e.max_hp, progress = e.progress})
+		else:
+			if e.cargo > 0:
+				deposit(e)
+			Run.saved_units.append({type = e.type, hp = e.hp / e.max_hp})
+	Sfx.play("engines")
+
+
+func _animate_flight(dt: float) -> void:
+	for e in ents:
+		if e.team != DB.PLAYER:
+			continue
+		var h := 0.0
+		if phase == Phase.LANDING:
+			var k := clampf(phase_t / 3.2, 0.0, 1.0)
+			h = 45.0 * k * k
+		else:
+			var k := clampf((5.0 - phase_t - (0.0 if not e.is_building else 0.8)) / 3.8, 0.0, 1.0)
+			h = 60.0 * k * k * k
+		if e.is_building:
+			e.lift = h
+		else:
+			e.position_lift = h
+			e.prev = e.pos
+		if h > 0.2 and h < 20.0 and randf() < dt * 14.0:
+			fx.burst(Vector3(e.pos.x, h, e.pos.y), Color("ffb060"), 0.9 * e.radius, 0)
+			fx.ring_burst(e.pos, e.radius * 2.4, Color(0.9, 0.8, 0.7, 0.5), 0.6)
+
+
+# ------------------------------------------------------------------- main loop
+func _physics_process(dt: float) -> void:
+	time += dt
+	match phase:
+		Phase.LANDING:
+			phase_t -= dt
+			_animate_flight(dt)
+			_update_vision(dt)
+			if phase_t <= 0:
+				_landed()
+			return
+		Phase.LIFTOFF:
+			phase_t -= dt
+			_animate_flight(dt)
+			if phase_t <= 0:
+				phase = Phase.OVER
+				stage_done.emit()
+			return
+		Phase.CLEARED:
+			phase_t -= dt
+			if phase_t <= 0:
+				lift_off()
+				return
+	_path_budget = 14
+	_hash.clear()
+	for e in ents:
+		var k := _hkey(e.pos)
+		if _hash.has(k):
+			_hash[k].append(e)
+		else:
+			_hash[k] = [e]
+	if phase == Phase.PLAY:
+		Run.tick(dt)
+		ai.tick(dt)
+		_tick_orbital(dt)
+	for e in ents.duplicate():
+		if not e.dead:
+			e.tick(dt)
+			if phase == Phase.LIFTOFF:
+				return
+	_tick_projectiles(dt)
+	for i in range(_bursts.size() - 1, -1, -1):
+		_bursts[i].t -= dt
+		if _bursts[i].t <= 0:
+			var b: Dictionary = _bursts[i]
+			_bursts.remove_at(i)
+			splash_hit(b.p, 2.6, b.dmg, null, true, DB.PLAYER)
+	_update_vision(dt)
+
+
+func _tick_orbital(dt: float) -> void:
+	if Run.n("orbital") == 0:
+		return
+	_strike_t -= dt * Run.n("orbital")
+	if _strike_t > 0:
+		return
+	var foes := ents.filter(func(e): return e.team == DB.ENEMY and e.seen and e.type != "gatherer")
+	if foes.is_empty():
+		return
+	_strike_t = 9.0
+	var t: Entity = foes.pick_random()
+	fx.beam(t.pos, Color("ff6a5a"))
+	Sfx.at("boom", t.pos)
+	splash_hit(t.pos, 2.2, 90.0, null, true, DB.PLAYER)
+
+
+func _process(delta: float) -> void:
+	for e in ents:
+		e.update_visual(delta)
+
+
+# -------------------------------------------------------------- sight and fog
+func _update_vision(dt: float) -> void:
+	_vis_t -= dt
+	if _vis_t > 0:
+		return
+	_vis_t = 0.12
+	_vision.fill(0)
+	for e in ents:
+		if e.team != DB.PLAYER:
+			continue
+		var r := int(e.d.sight * 0.5 * (0.5 if e.is_building and e.progress < 1.0 else 1.0))
+		var cx := int(e.pos.x * 0.5)
+		var cy := int(e.pos.y * 0.5)
+		for o: Vector2i in _stamp(r):
+			var x := cx + o.x
+			var y := cy + o.y
+			if x >= 0 and y >= 0 and x < FOG and y < FOG:
+				_vision[y * FOG + x] = 1
+	for i in _vision.size():
+		if _vision[i] == 1:
+			_explored[i] = 1
+	for e in ents:
+		if e.team == DB.ENEMY:
+			var now := sees(e.pos)
+			if e.is_building:
+				if now:
+					enemy_seen[e.get_instance_id()] = true
+				e.seen = now or enemy_seen.has(e.get_instance_id())
+			else:
+				e.seen = now or e.type == "boss"
+	for c in chests:
+		if not c.known and sees(c.pos):
+			c.known = true
+		c.visible = c.known
+	if _fog_tex:
+		for i in _fog.size():
+			var want := 255 if _vision[i] == 1 else (115 if _explored[i] == 1 else 18)
+			var have := _fog[i]
+			if have != want:
+				_fog[i] = mini(have + 60, want) if have < want else maxi(have - 24, want)
+		_fog_tex.update(Image.create_from_data(FOG, FOG, false, Image.FORMAT_R8, _fog))
+
+
+func _stamp(r: int) -> Array:
+	if not _stamps.has(r):
+		var a: Array = []
+		for x in range(-r, r + 1):
+			for y in range(-r, r + 1):
+				if x * x + y * y <= r * r + r * 0.6:
+					a.append(Vector2i(x, y))
+		_stamps[r] = a
+	return _stamps[r]
+
+
+func _fog_i(p: Vector2) -> int:
+	return clampi(int(p.y * 0.5), 0, FOG - 1) * FOG + clampi(int(p.x * 0.5), 0, FOG - 1)
+
+
+func sees(p: Vector2) -> bool:
+	return _vision[_fog_i(p)] == 1
+
+
+func explored(p: Vector2) -> bool:
+	return _explored[_fog_i(p)] == 1
+
+
+func reveal_all() -> void:
+	_explored.fill(1)
+
+
+func fog_texture() -> Texture2D:
+	return _fog_tex
+
+
+func _make_fog_quad() -> void:
+	if not fx.enabled:
+		return
+	_fog.fill(18)
+	_fog_tex = ImageTexture.create_from_image(Image.create_from_data(FOG, FOG, false, Image.FORMAT_R8, _fog))
+	var q := MeshInstance3D.new()
+	var m := QuadMesh.new()
+	m.size = Vector2(2, 2)
+	q.mesh = m
+	var mat := ShaderMaterial.new()
+	mat.shader = preload("res://shaders/fog.gdshader")
+	mat.set_shader_parameter("fog_tex", _fog_tex)
+	mat.set_shader_parameter("map_size", float(SIZE))
+	mat.render_priority = 100
+	q.material_override = mat
+	q.custom_aabb = AABB(Vector3(-500, -500, -500), Vector3(1000, 1000, 1000))
+	q.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(q)
+
+
+func _update_creep() -> void:
+	if ground_mat == null:
+		return
+	var list := PackedVector4Array()
+	for e in ents:
+		if e.team == DB.ENEMY and e.type in ["heart", "spawner"] and list.size() < 14:
+			list.append(Vector4(e.pos.x, e.pos.y, 15.0 if e.type == "heart" else 9.0, 0))
+	var n := list.size()
+	list.resize(14)
+	ground_mat.set_shader_parameter("creep", list)
+	ground_mat.set_shader_parameter("creep_count", n)

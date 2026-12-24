@@ -1,0 +1,93 @@
+class_name Overlay
+extends Control
+## Drawn over the 3D view: health bars, chest prices, selection box, rally lines, floating text.
+
+var w: World
+var c: Controls
+var font: Font = preload("res://assets/fonts/ChakraPetch-Bold.ttf")
+
+
+func _process(_d: float) -> void:
+	queue_redraw()
+
+
+func _draw() -> void:
+	if w == null or not is_instance_valid(w):
+		return
+	var view := get_rect().grow(60)
+	for e in w.ents:
+		if not e.seen or e.type == "boss":
+			continue
+		var hurt: bool = e.hp < e.max_hp - 0.5
+		var building: bool = e.is_building and (e.progress < 1.0 or not e.queue.is_empty()) and e.team == DB.PLAYER
+		if not (hurt or e.selected or e.shield > 0 or building or c.hover is Entity and c.hover == e or e.type == "courier"):
+			continue
+		if w.phase == World.Phase.LANDING or w.phase == World.Phase.LIFTOFF:
+			continue
+		var p := c.cam.unproject_position(e.position + Vector3(0, e.height + 0.6, 0))
+		if not view.has_point(p):
+			continue
+		var wd := clampf(e.radius * 46.0, 26.0, 110.0)
+		var r := Rect2(p.x - wd / 2, p.y - 5, wd, 5)
+		draw_rect(r.grow(1.5), Color(0, 0, 0, 0.75))
+		var k: float = clampf(e.hp / e.max_hp, 0, 1)
+		var col := Color("ff4f6a") if e.team == DB.ENEMY else (Color("6be58a") if k > 0.6 else (Color("ffc04d") if k > 0.3 else Color("ff6a5a")))
+		draw_rect(Rect2(r.position, Vector2(wd * k, 5)), col)
+		if e.shield > 0:
+			draw_rect(Rect2(r.position + Vector2(0, -4), Vector2(wd * minf(1, e.shield / 50.0), 3)), Color("8fd8ff"))
+		if building:
+			var q: float = e.progress if e.progress < 1.0 else e.train_t / e.train_time()
+			draw_rect(Rect2(r.position + Vector2(0, 7), Vector2(wd, 4)), Color(0, 0, 0, 0.7))
+			draw_rect(Rect2(r.position + Vector2(0, 7), Vector2(wd * q, 4)), Color("6ff2ff"))
+		if e.type == "courier":
+			_label(p + Vector2(0, -12), "$%d" % e.carried_credits, Color("ffc04d"), 17)
+	for ch in w.chests:
+		if ch.known and not ch.opened:
+			var p := c.cam.unproject_position(ch.position + Vector3(0, 2.3, 0))
+			if view.has_point(p):
+				var s := "FREE" if ch.cost == 0 else "$%d" % ch.cost
+				_label(p, s, DB.CHESTS[ch.tier].color if Run.credits >= ch.cost else Color(0.72, 0.74, 0.78), 19 if ch != c.sel_chest else 24)
+	for t in w.fx.texts:
+		var p := c.cam.unproject_position(t.p + Vector3(0, 1.0 + t.t * 1.6, 0))
+		_label(p, t.s, Color(t.col, 1.0 - t.t / 1.1), 20)
+	# rally points and queued orders
+	for e in c.sel:
+		if not Entity.ok(e) or e.team != DB.PLAYER:
+			continue
+		if e.is_building:
+			if e.rally != Vector2.INF:
+				_line(e.pos, e.rally, Color("7dffa0"))
+		elif c.sel.size() <= 24:
+			var from: Vector2 = e.pos
+			for o in e.orders:
+				var to: Variant = o.get("p", null)
+				if o.has("t") and Entity.ok(o.t): to = o.t.pos
+				if o.has("c") and is_instance_valid(o.c): to = o.c.pos
+				if to == null:
+					continue
+				_line(from, to, Color("ff5a5a") if o.k in ["attack", "amove"] else Color("7dffa0"))
+				from = to
+	if c.dragging:
+		var r := Rect2(c.drag_from, Vector2.ZERO).expand(get_local_mouse_position())
+		draw_rect(r, Color(0.49, 1, 0.63, 0.12))
+		draw_rect(r, Color("7dffa0"), false, 1.5)
+	if c.mode == "attack":
+		var m := get_local_mouse_position()
+		draw_arc(m, 14, 0, TAU, 24, Color("ff5a5a"), 2.0)
+		for i in 4:
+			var v := Vector2.from_angle(TAU * i / 4)
+			draw_line(m + v * 9, m + v * 20, Color("ff5a5a"), 2.0)
+
+
+func _line(a: Vector2, b: Vector2, col: Color) -> void:
+	var p := c.cam.unproject_position(Vector3(a.x, 0.1, a.y))
+	var q := c.cam.unproject_position(Vector3(b.x, 0.1, b.y))
+	draw_line(p, q, Color(col, 0.35), 1.5, true)
+	draw_circle(q, 4, Color(col, 0.7))
+
+
+func _label(p: Vector2, s: String, col: Color, size_: int) -> void:
+	var wd := font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, size_).x
+	var at := p - Vector2(wd / 2, 0)
+	draw_string_outline(font, at, s, HORIZONTAL_ALIGNMENT_LEFT, -1, size_, 6, Color(0, 0, 0, 0.8 * col.a))
+	draw_string(font, at, s, HORIZONTAL_ALIGNMENT_LEFT, -1, size_, col)
