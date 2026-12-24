@@ -60,6 +60,13 @@ for t in "$@"; do
 	case "$t" in web|windows|linux) ;; *) echo "Unknown target: $t (use web, windows or linux)" >&2; exit 1 ;; esac
 done
 
+# Tells downloads apart, so that friends with different ones hear about it (scripts/net/net.gd)
+ID_FILE=scripts/net/build_id.gd
+trap 'rm -f "$ID_FILE" "$ID_FILE.uid"' EXIT
+ID="$(git rev-parse --short=10 HEAD 2>/dev/null || date +%s)"
+[ -z "$(git status --porcelain 2>/dev/null)" ] || ID="$ID-$({ git status --porcelain; git diff HEAD; } | git hash-object --stdin | cut -c1-8)"
+printf 'const ID := "%s"\n' "$ID" > "$ID_FILE"
+
 echo "Importing assets"
 # The first import of a clean checkout can complain about classes it has not indexed yet, so only its exit code counts.
 "$GODOT" --headless --path . --import >>"$LOG" 2>&1 || { tail -40 "$LOG" >&2; exit 1; }
