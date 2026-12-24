@@ -21,9 +21,11 @@ The last commit holds it as work in progress. Goal on Standard: the bot wins hal
 - Purple Brutes stand out least on stage 5.
 - Never checked: a person playing it, how it sounds, the Windows .exe. Export templates are not installed on Tim's PC.
 
-## Next: online co-op
-Decided: 3 players, one team, sharing one base. The plan is join codes through a Cloudflare relay, following the multiplayer guide in the project's files (not in this repository).
-The game's side is built and tested without a network (`tests/sync_test`). Still to do: join it to the connection in `scripts/net/`, a lobby, and playing it with three people.
+## Online co-op
+3 players, one team, sharing one base, by join code through a Cloudflare relay. It works on one PC with a local relay and is not online yet: `relay/README.md` has the steps, and until `ADDRESS` in `scripts/net/relay_link.gd` is filled in, "Play with friends" stays hidden.
+- `scripts/net/` is the connection, `scripts/coop.gd` joins it to the game. `node tests/net_test.mjs play` lets three copies play together over bad lines and compares them.
+- A cut stops the game for everyone for up to a minute. Whoever left or crashed can join again with the same code and name and gets their seat back. If the host leaves, the game is over.
+- Not tried: the real relay, two homes, three people, a guest on a much slower PC, big fights over the network.
 - Host decides everything: only the host runs the rules. A guest's `World` (`puppet = true`) glides, draws and plays events, nothing else.
 - Every player order is plain data and goes through `World.command(player, cmd)`; the formats are at the top of `commands.gd`. The host checks each one as if a stranger had sent it. In a guest's world the same call only emits `ordered(cmd)`.
 - `snapshot.gd` turns the game into bytes: `full()` when a stage starts or someone joins, `update()` several times a second. Measured with 270 entities: full about 4-7 KB, update 4 KB at most. `events.gd` holds the one-off effects.
