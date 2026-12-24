@@ -155,7 +155,7 @@ const ITEMS := {
 	"dice": {name = "Loaded Dice", tier = 2, desc = "Every chance is rolled twice, and the better result counts."},
 	"twin_barrels": {name = "Twin Barrels", tier = 2, roles = ["light", "defence"], desc = "Light units and defences also hit a second target with every attack."},
 	"gyro_treads": {name = "Gyro Treads", tier = 2, roles = ["heavy"], desc = "Heavy units attack what is in reach while they move, and move 20% faster. Crawlers can move in Siege Mode, at half speed."},
-	"orbital": {name = "Orbital Contract", tier = 2, grows = true, desc = "Every 9s a strike from orbit hits an enemy in sight for 90 damage. A circle warns a second ahead."},
+	"orbital": {name = "Orbital Contract", tier = 2, grows = true, desc = "Every 12s a strike from orbit hits an enemy in sight for 55 damage. A circle warns a second ahead."},
 	"contagion": {name = "Contagious Courage", tier = 2, roles = ["light"], desc = "When a light unit kills something, friends within 5 attack 60% faster and move 35% faster for 3s."},
 }
 

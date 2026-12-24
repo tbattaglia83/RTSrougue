@@ -1688,10 +1688,10 @@ func _tick_orbital(team: int, dt: float) -> void:
 	if foes.is_empty():
 		_strike_t[team] = 0.5
 		return
-	_strike_t[team] = 9.0
+	_strike_t[team] = 12.0
 	var t: Entity = foes.pick_random()
 	fx.telegraph(t.pos, 2.2, 1.0, GLOW[team])
-	_bursts.append({t = 1.0, p = t.pos, r = 2.2, dmg = grown(90.0), team = team, beam = true})
+	_bursts.append({t = 1.0, p = t.pos, r = 2.2, dmg = grown(55.0), team = team, beam = true})
 
 
 func _process(delta: float) -> void:

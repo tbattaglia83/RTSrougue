@@ -598,7 +598,7 @@ func _items() -> void:
 			unit("worker" if team == DB.PLAYER else "skitter", C, team).give({k = "hold"})
 			t = dummy(C + Vector2(5, 0), foe)
 			var hidden := dummy(C + Vector2(40, 0), foe)
-			await until(func(): return not t.hits.is_empty(), 12.0)
+			await until(func(): return not t.hits.is_empty(), 15.0)
 			t.hits.clear()
 			await run(inum("orbital") * 3 + 0.5)
 			near("Orbital Contract strikes" + x, t.hits.filter(func(v): return v > 20).size(), 3 * n)
