@@ -7,5 +7,5 @@ StarCraft-style RTS crossed with Risk of Rain 2, in Godot 4.8 (GL Compatibility 
 - `scripts/entity.gd` > `unit.gd` > `boss.gd`, and `building.gd`. `enemy_ai.gd` is the hive. `map_gen.gd` builds maps.
 - `scripts/controls.gd` camera, selection, orders. `hud.gd`, `overlay.gd`, `minimap.gd`, `ui.gd` are the interface.
 - Stored references to entities can be freed: check with `Entity.ok(e)`, and keep such variables untyped.
-- Models: edit `tools/build_models.py`, run it with Python that has `bpy`, then `godot --headless --import`. Icons: `tools/make_icons.py`. Sound: `tools/make_sfx.py`.
+- Models: edit `tools/build_models.py`, run it with Python that has `bpy`, then `godot --headless --import`. Vertex colours are sRGB, alpha 0 = glowing. Ground texture: `tools/make_ground.py`. Look at models with `tests/contact.gd`. Icons: `tools/make_icons.py`. Sound: `tools/make_sfx.py`.
 - Headless simulation: `godot --headless --fixed-fps 30 res://tests/<name>.tscn`. Screenshots: see `tests/shot.gd`.

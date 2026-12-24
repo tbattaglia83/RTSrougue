@@ -1,8 +1,18 @@
 shader_type spatial;
-uniform sampler2D noise_tex : repeat_enable, filter_linear_mipmap;
+// Calm ground: two close base colours in big soft patches, fine grain, thin cracks,
+// and one accent (sand ripples, snow, puddles, embers, veins) that differs per stage.
+// detail_tex: r = soft clouds, g = distance to a crack, b = grain, a = second clouds.
+uniform sampler2D detail_tex : repeat_enable, filter_linear_mipmap;
 uniform vec3 col_a : source_color;
 uniform vec3 col_b : source_color;
-uniform vec3 col_c : source_color;
+uniform vec3 col_c : source_color;       // accent patches
+uniform float accent = 0.35;             // share of ground covered by the accent
+uniform float accent_soft = 0.06;
+uniform float accent_shine = 0.0;
+uniform float ripples = 0.0;
+uniform float crack = 0.25;              // darkness of the cracks
+uniform vec3 crack_glow : source_color = vec3(0.0);
+uniform float grain = 0.22;
 uniform vec4 creep[14]; // xy = centre, z = radius
 uniform int creep_count = 0;
 varying vec2 wp;
@@ -12,25 +22,32 @@ void vertex() {
 }
 
 void fragment() {
-	float big = texture(noise_tex, wp * 0.011).r;
-	float mid = texture(noise_tex, wp * 0.047 + 0.3).r;
-	float fine = texture(noise_tex, wp * 0.21).r;
-	float n = big * 0.6 + mid * 0.4;
-	vec3 c = mix(col_a, col_b, smoothstep(0.32, 0.52, n));
-	c = mix(c, col_c, smoothstep(0.54, 0.72, n + (fine - 0.5) * 0.25) * 0.5);
-	c *= 0.62 + fine * 0.3;
-	// thin cracks
-	float crack = abs(mid - 0.5);
-	c *= mix(0.72, 1.0, smoothstep(0.0, 0.02, crack));
+	vec4 big = texture(detail_tex, wp * 0.0113);
+	vec4 mid = texture(detail_tex, wp.yx * 0.047 + 0.37);
+	vec4 near = texture(detail_tex, wp * 0.19);
+	float fine = near.b - 0.5;
+	vec3 c = mix(col_a, col_b, smoothstep(0.3, 0.7, big.r * 0.7 + mid.r * 0.3));
+	float wave = sin(wp.x * 2.1 + wp.y * 3.4 + (mid.a - 0.5) * 9.0);
+	float patch_n = big.a * 0.62 + mid.a * 0.38;
+	float edge = 1.0 - accent;
+	float acc = smoothstep(edge - accent_soft, edge + accent_soft, patch_n + fine * 0.12);
+	float lines = 1.0 - smoothstep(0.01, 0.06, mid.g);
+	lines *= smoothstep(0.35, 0.65, mid.r) * (1.0 - acc);
+	c *= 1.0 - lines * crack;
+	c = mix(c, col_c, acc);
+	c *= 1.0 + fine * grain + wave * ripples * 0.07 * (0.4 + acc);
+	vec3 glow = crack_glow * lines * smoothstep(0.45, 0.7, big.a) * (1.0 - smoothstep(0.0, 0.035, mid.g));
 	// hive growth around enemy buildings
 	float cr = 0.0;
 	for (int i = 0; i < creep_count; i++) {
-		float d = distance(wp, creep[i].xy) + (mid - 0.5) * 7.0 + (fine - 0.5) * 1.5;
-		cr = max(cr, 1.0 - smoothstep(creep[i].z - 1.2, creep[i].z, d));
+		float d = distance(wp, creep[i].xy) + (mid.r - 0.5) * 7.0 + (near.r - 0.5) * 1.6;
+		cr = max(cr, 1.0 - smoothstep(creep[i].z - 0.7, creep[i].z, d));
 	}
-	vec3 creep_col = mix(vec3(0.075, 0.025, 0.09), vec3(0.24, 0.06, 0.2), fine * fine * 1.5);
-	c = mix(c, creep_col, cr * 0.94);
+	float vein = 1.0 - smoothstep(0.02, 0.16, texture(detail_tex, wp * 0.1).g);
+	vec3 creep_col = mix(vec3(0.24, 0.185, 0.26), vec3(0.37, 0.23, 0.35), vein * 0.8) * (1.0 + fine * 0.3);
+	c = mix(c, creep_col, cr);
 	ALBEDO = c;
-	ROUGHNESS = mix(0.95, 0.45, cr);
-	SPECULAR = mix(0.15, 0.4, cr);
+	EMISSION = glow * (1.0 - cr);
+	ROUGHNESS = mix(mix(0.95, 0.35, acc * accent_shine), 0.55, cr);
+	SPECULAR = mix(mix(0.1, 0.5, acc * accent_shine), 0.3, cr);
 }

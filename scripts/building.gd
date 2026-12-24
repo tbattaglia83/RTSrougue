@@ -123,8 +123,9 @@ func update_visual(delta: float) -> void:
 	_puff_t -= delta
 	if lift > 0.15 and _puff_t <= 0:
 		_puff_t = 0.05
-		for i in 1 if size < 4 else 2:
-			w.fx.thrust(position + Vector3(randf_range(-0.6, 0.6) * radius, 0, randf_range(-0.6, 0.6) * radius), 0.55 + size * 0.14)
+		var corner := Vector3(1 if randf() < 0.5 else -1, 0, 1 if randf() < 0.7 else -1) * radius * 0.8
+		w.fx.thrust(position + corner, 0.6 + size * 0.2)
+		w.fx.thrust(position + corner * Vector3(-1, 1, 1), 0.6 + size * 0.2)
 	if _flying and lift <= 0.15:
 		w.fx.dust(pos, radius * 1.5, Color("c9ac90"), 6 + size * 2)
 	_flying = lift > 0.15

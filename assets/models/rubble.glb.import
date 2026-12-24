@@ -3,13 +3,13 @@
 importer="scene"
 importer_version=1
 type="PackedScene"
-uid="uid://cx7leskagbjxh"
-path="res://.godot/imported/plant.glb-efa8cf78c591e5ee1a6bb1bbbf0fdbff.scn"
+uid="uid://2rkvwkcke1ap"
+path="res://.godot/imported/rubble.glb-42e1191cd7f1a1e15a31dab20e2c1152.scn"
 
 [deps]
 
-source_file="res://assets/models/plant.glb"
-dest_files=["res://.godot/imported/plant.glb-efa8cf78c591e5ee1a6bb1bbbf0fdbff.scn"]
+source_file="res://assets/models/rubble.glb"
+dest_files=["res://.godot/imported/rubble.glb-42e1191cd7f1a1e15a31dab20e2c1152.scn"]
 
 [params]
 

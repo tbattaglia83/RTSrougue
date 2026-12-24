@@ -4,35 +4,42 @@ Run:  python tools/build_models.py            (with the `bpy` module installed)
   or: blender -b -P tools/build_models.py
 
 Models face +Y in Blender, which is -Z (forward) in Godot. Colours are vertex
-colours; faces use one of two materials, "Body" (lit) or "Glow" (unlit). Named
+colours with baked ambient occlusion; an alpha of 0 marks a face that glows. Named
 parts (Turret, LegL, Rotor, ...) stay separate objects so the game can animate them.
 """
 import math
 import os
 import random
+import sys
 
 import bpy  # must come first: it provides bmesh and mathutils
 import bmesh
 from mathutils import Euler, Matrix, Vector
+from mathutils.bvhtree import BVHTree
 
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "models")
 
 # --- palette (sRGB hex) ---
-HULL, HULL_D, STEEL, DARK = "#d9dde3", "#8d97a6", "#56606f", "#252b35"
+HULL, HULL_D, STEEL, DARK = "#c2c9d4", "#8792a3", "#56606f", "#2c333f"
 TEAM, TEAM_D = "#ff8a2b", "#b9541a"
 CYAN, AMBER, GREEN = "#6ff2ff", "#ffc04d", "#7dffa0"
-CHIT, CHIT_D, CHIT_L, FLESH = "#4b2a5e", "#26142f", "#7a4a8c", "#a8456b"
-BONE, ACID, MAGENTA = "#dbc9a8", "#b6ff3c", "#ff4fb0"
+UNDER, UNDER_L, FLESH = "#54306a", "#76478f", "#d9627f"     # hive undersides
+ROSE, ROSE_L = "#d8408c", "#ff8fc0"                        # skitter
+VIOLET, VIOLET_L = "#6a5fe0", "#a6a0ff"                    # spitter
+PURPLE, PURPLE_L = "#9447c8", "#cf8cf2"                    # brute and hive buildings
+AZURE, AZURE_L = "#3f7fe0", "#8fc4ff"                      # wasp
+BONE, ACID, MAGENTA = "#f0dfba", "#b6ff3c", "#ff4fb0"
+
+
+def mix(a, b, k):
+    return tuple(x + (y - x) * k for x, y in zip(a, b))
 
 
 def rgb(h, k=1.0):
+    # Kept as sRGB on purpose: Godot's Compatibility renderer uses vertex colours as they
+    # are, without converting them. Linear values come out far too dark and too red.
     h = h.lstrip("#")
-    out = []
-    for i in (0, 2, 4):
-        c = int(h[i:i + 2], 16) / 255
-        c = c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
-        out.append(min(1.0, c * k))
-    return (*out, 1.0)
+    return (*(min(1.0, int(h[i:i + 2], 16) / 255 * k) for i in (0, 2, 4)), 1.0)
 
 
 class Part:
@@ -43,26 +50,28 @@ class Part:
         self.bm = bmesh.new()
         self.col = self.bm.loops.layers.float_color.new("Color")
 
-    def _finish(self, geom_faces, mat, col, glow, shade=0.0, smooth=False):
-        verts = {v for f in geom_faces for v in f.verts}
+    def _finish(self, faces, mat, col, glow, smooth=False, top=None):
+        verts = {v for f in faces for v in f.verts}
         for v in verts:
             v.co = mat @ v.co
-        zs = [v.co.z for v in verts]
-        lo, hi = min(zs), max(zs)
-        for f in geom_faces:
-            f.material_index = 1 if glow else 0
+        lo, hi = min(v.co.z for v in verts), max(v.co.z for v in verts)
+        base, up = rgb(col), rgb(top or col)
+        for f in faces:
             f.smooth = smooth
+            f.normal_update()
+            edge = f.material_index == 1    # bevelled edges catch the light
+            f.material_index = 0
             for l in f.loops:
-                k = 1.0
-                if not glow and hi > lo:
-                    k = 0.72 + 0.28 * (l.vert.co.z - lo) / (hi - lo)
-                c = rgb(col, k)
-                l[self.col] = c
-
-    def _new(self, op, **kw):
-        before = set(self.bm.faces)
-        op(self.bm, **kw)
-        return [f for f in self.bm.faces if f not in before]
+                z = (l.vert.co.z - lo) / max(hi - lo, 1e-5)
+                c = mix(base, up, min(1.0, max(0.0, z * 1.6 - .55))) if top else base
+                if glow:
+                    l[self.col] = (*c[:3], 0.0)
+                else:
+                    k = .9 + .1 * z
+                    c = [min(1.0, x * k) for x in c[:3]]
+                    if edge:
+                        c = [x + (min(1.0, x * 1.22 + .05) - x) * .8 for x in c]
+                    l[self.col] = (*c, 1.0)
 
     def box(self, c, s, col, rot=(0, 0, 0), bevel=0.06, taper=1.0, glow=False):
         tmp = bmesh.new()
@@ -75,8 +84,10 @@ class Part:
             v.co.y *= s[1]
             v.co.z *= s[2]
         if bevel > 0:
-            bmesh.ops.bevel(tmp, geom=tmp.edges[:], offset=min(bevel, min(s) * 0.3),
-                            segments=1, affect="EDGES")
+            new = bmesh.ops.bevel(tmp, geom=tmp.edges[:], offset=min(bevel, min(s) * 0.3),
+                                  segments=1, affect="EDGES")
+            for f in new["faces"]:
+                f.material_index = 1
         self._merge(tmp, c, rot, col, glow)
         return self
 
@@ -86,11 +97,13 @@ class Part:
                               radius2=max(r2, 0.001), depth=h)
         if bevel > 0:
             edges = [e for e in tmp.edges if abs(e.verts[0].co.z - e.verts[1].co.z) < 1e-5]
-            bmesh.ops.bevel(tmp, geom=edges, offset=bevel, segments=1, affect="EDGES")
+            new = bmesh.ops.bevel(tmp, geom=edges, offset=bevel, segments=1, affect="EDGES")
+            for f in new["faces"]:
+                f.material_index = 1
         self._merge(tmp, c, rot, col, glow)
         return self
 
-    def ball(self, c, s, col, rot=(0, 0, 0), sub=2, glow=False, noise=0.0, seed=0, smooth=False):
+    def ball(self, c, s, col, rot=(0, 0, 0), sub=2, glow=False, noise=0.0, seed=0, smooth=False, top=None):
         tmp = bmesh.new()
         bmesh.ops.create_icosphere(tmp, subdivisions=sub, radius=1.0)
         rnd = random.Random(seed)
@@ -98,10 +111,10 @@ class Part:
         for v in tmp.verts:
             k = 1 + rnd.uniform(-noise, noise)
             v.co = Vector((v.co.x * s[0], v.co.y * s[1], v.co.z * s[2])) * k
-        self._merge(tmp, c, rot, col, glow, smooth)
+        self._merge(tmp, c, rot, col, glow, smooth, top)
         return self
 
-    def tube(self, pts, radii, col, segs=7, glow=False):
+    def tube(self, pts, radii, col, segs=7, glow=False, smooth=False, top=None):
         """Tapered tube through points: legs, tusks, tendrils, pipes."""
         tmp = bmesh.new()
         pts = [Vector(p) for p in pts]
@@ -116,10 +129,10 @@ class Part:
                 tmp.faces.new((a[k], a[(k + 1) % segs], b[(k + 1) % segs], b[k]))
         tmp.faces.new(list(reversed(rings[0])))
         tmp.faces.new(rings[-1])
-        self._merge(tmp, (0, 0, 0), (0, 0, 0), col, glow)
+        self._merge(tmp, (0, 0, 0), (0, 0, 0), col, glow, smooth, top)
         return self
 
-    def _merge(self, tmp, c, rot, col, glow, smooth=False):
+    def _merge(self, tmp, c, rot, col, glow, smooth=False, top=None):
         mat = Matrix.Translation(Vector(c) - self.pivot) @ Euler([math.radians(a) for a in rot]).to_matrix().to_4x4()
         me = bpy.data.meshes.new("tmp")
         bmesh.ops.recalc_face_normals(tmp, faces=tmp.faces[:])
@@ -129,7 +142,7 @@ class Part:
         self.bm.from_mesh(me)
         bpy.data.meshes.remove(me)
         self.bm.faces.ensure_lookup_table()
-        self._finish(self.bm.faces[n:], mat, col, glow, smooth=smooth)
+        self._finish(self.bm.faces[n:], mat, col, glow, smooth, top)
 
     def mirror_x(self, fn):
         for sx in (-1, 1):
@@ -137,19 +150,62 @@ class Part:
         return self
 
 
+def sphere_dirs(n):
+    out = []
+    for i in range(n):
+        z = 1 - 2 * (i + .5) / n
+        r, a = math.sqrt(1 - z * z), i * 2.39996
+        out.append(Vector((r * math.cos(a), r * math.sin(a), z)))
+    return out
+
+
+def bake_ao(parts, reach, ground, strength=.42):
+    """Darkens corners that are hidden by the rest of the model or by the ground."""
+    verts, polys = [], []
+    for p in parts:
+        n = len(verts)
+        p.bm.verts.index_update()
+        p.bm.normal_update()
+        verts += [v.co + p.pivot for v in p.bm.verts]
+        polys += [[v.index + n for v in f.verts] for f in p.bm.faces]
+    tree = BVHTree.FromPolygons(verts, polys)
+    dirs = sphere_dirs(40)
+    for p in parts:
+        for f in p.bm.faces:
+            mid = f.calc_center_median() + p.pivot
+            for l in f.loops:
+                c = l[p.col]
+                if c[3] == 0:
+                    continue
+                n = l.vert.normal if f.smooth else f.normal
+                at = (l.vert.co + p.pivot).lerp(mid, .12) + f.normal * reach * .02
+                total = hidden = 0.0
+                for d in dirs:
+                    w = d.dot(n)
+                    if w <= .05:
+                        continue
+                    total += w
+                    if ground and d.z < 0 and at.z / -d.z < reach:
+                        hidden += w * .7
+                    else:
+                        hit = tree.ray_cast(at, d, reach)
+                        if hit[0] is not None:
+                            hidden += w * (1 - .6 * hit[3] / reach)
+                k = 1 - strength * hidden / max(total, 1e-5)
+                l[p.col] = (c[0] * k, c[1] * k, c[2] * k, 1.0)
+
+
 def export(name, parts):
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    mats = []
-    for m in ("Body", "Glow"):
-        mat = bpy.data.materials.new(m)
-        mats.append(mat)
+    size = max(max(abs(x) for x in v.co + p.pivot) for p in parts for v in p.bm.verts)
+    bake_ao(parts, min(size * .55, 2.5), name not in ("gunship", "wasp", "money"))
+    mat = bpy.data.materials.new("Body")
     root = bpy.data.objects.new(name, None)
     bpy.context.scene.collection.objects.link(root)
     tris = 0
     for p in parts:
         me = bpy.data.meshes.new(p.name)
-        for m in mats:
-            me.materials.append(m)
+        me.materials.append(mat)
         p.bm.to_mesh(me)
         p.bm.free()
         me.calc_loop_triangles()
@@ -161,7 +217,8 @@ def export(name, parts):
         bpy.context.scene.collection.objects.link(ob)
     bpy.ops.export_scene.gltf(filepath=os.path.join(OUT, name + ".glb"), export_format="GLB",
                               export_vertex_color="NAME", export_vertex_color_name="Color",
-                              export_all_vertex_colors=False, export_active_vertex_color_when_no_material=False, export_yup=True, export_animations=False)
+                              export_all_vertex_colors=False, export_active_vertex_color_when_no_material=False,
+                              export_texcoords=False, export_yup=True, export_animations=False)
     print(f"{name}: {tris} tris, {len(parts)} parts")
 
 
@@ -249,11 +306,13 @@ def crawler():
     t.box((0, .5, 1.14), (.34, .3, .3), STEEL, bevel=.06)
     t.cyl((0, 1.15, 1.15), .11, .09, 1.3, DARK, rot=(-90, 0, 0), segs=10)
     t.cyl((0, 1.78, 1.15), .15, .15, .22, STEEL, rot=(-90, 0, 0), segs=10)
-    s = Part("Struts", (0, 0, .5))
+    s = Part("Struts", (0, 0, 0))
     for sx in (-1, 1):
         for sy in (-1, 1):
-            s.box((sx * 1.15, sy * .75, .35), (.7, .18, .16), STEEL, rot=(0, sx * 28, 0), bevel=.03)
-            s.cyl((sx * 1.42, sy * .75, .1), .2, .16, .16, TEAM, segs=8)
+            s.tube([(sx * .8, sy * .7, .7), (sx * 1.2, sy * .95, .78), (sx * 1.62, sy * 1.2, .1)], [.13, .13, .09], HULL_D, segs=6)
+            s.box((sx * 1.22, sy * .97, .84), (.34, .3, .2), TEAM, rot=(0, 0, sx * sy * 32), bevel=.05)
+            s.cyl((sx * 1.62, sy * 1.2, .09), .34, .22, .18, STEEL, segs=8, bevel=.03)
+            s.cyl((sx * 1.62, sy * 1.2, .2), .1, .1, .06, AMBER, segs=8, glow=True)
     return [b, t, s]
 
 
@@ -378,201 +437,243 @@ def turret():
 
 
 # ---------------------------------------------------------------------- enemy
-def bug_leg(name, x, y, out, z=.5, r=.07, col=CHIT, fwd=0.0):
+def bug_leg(name, x, y, out, z=.5, r=.07, col=UNDER_L, fwd=0.0, top=None):
     sx = 1 if x > 0 else -1
     p = Part(name, (x, y, z))
-    p.tube([(x, y, z), (x + sx * out * .5, y + fwd * .5, z + out * .45), (x + sx * out, y + fwd, .02)],
-           [r, r * 1.15, r * .25], col, segs=6)
+    p.tube([(x, y, z), (x + sx * out * .5, y + fwd * .5, z + out * .5), (x + sx * out, y + fwd, .02)],
+           [r, r * 1.25, r * .3], col, segs=5, smooth=True, top=top)
     return p
 
 
 def skitter():
+    """Low and narrow, with two long blades held forward."""
     b = Part("Body")
-    b.ball((0, -.32, .5), (.32, .46, .28), CHIT, sub=2, noise=.05, seed=1)
-    b.ball((0, .2, .5), (.26, .32, .23), CHIT_L, sub=2, noise=.05, seed=2)
-    b.ball((0, .52, .52), (.18, .22, .16), CHIT_D, sub=1)
+    b.ball((0, -.42, .5), (.27, .52, .25), UNDER, sub=3, top=ROSE, smooth=True)
+    b.ball((0, .12, .54), (.3, .34, .23), UNDER, sub=3, top=ROSE_L, smooth=True)
+    b.ball((0, .5, .52), (.19, .25, .15), ROSE, sub=1, smooth=True)
     for i in range(3):
-        b.cyl((0, -.55 + i * .28, .78), .07, 0, .28, BONE, rot=(30, 0, 0), segs=5)
+        b.cyl((0, -.72 + i * .27, .78), .08, 0, .34, BONE, rot=(38, 0, 0), segs=4)
     for sx in (-1, 1):
-        b.ball((sx * .1, .68, .58), .055, MAGENTA, sub=1, glow=True)
-        b.tube([(sx * .12, .6, .45), (sx * .3, .9, .5), (sx * .1, 1.15, .42)], [.06, .05, .01], BONE, segs=5)
-    return [b, bug_leg("LegL", -.2, .15, .5, fwd=.25), bug_leg("LegR", .2, .15, .5, fwd=.25),
-            bug_leg("LegL2", -.22, -.2, .55, fwd=-.25), bug_leg("LegR2", .22, -.2, .55, fwd=-.25)]
+        b.ball((sx * .1, .64, .6), .06, "#ffe14f", sub=1, glow=True)
+        b.tube([(sx * .22, .3, .56), (sx * .58, .55, .86), (sx * .5, .92, .74)], [.07, .08, .07], ROSE, segs=5, smooth=True)
+        b.tube([(sx * .5, .84, .78), (sx * .36, 1.2, .62), (sx * .12, 1.52, .26)], [.1, .09, .01], BONE, segs=4)
+    return [b, bug_leg("LegL", -.2, .1, .58, r=.075, fwd=.2, col=ROSE), bug_leg("LegR", .2, .1, .58, r=.075, fwd=.2, col=ROSE),
+            bug_leg("LegL2", -.2, -.35, .62, r=.075, fwd=-.35, col=ROSE), bug_leg("LegR2", .2, -.35, .62, r=.075, fwd=-.35, col=ROSE)]
 
 
 def spitter():
+    """A swollen glowing sac behind, a raised neck in front."""
     b = Part("Body")
-    b.ball((0, -.3, .72), (.44, .56, .42), CHIT, sub=2, noise=.05, seed=4)
-    b.ball((0, -.42, .95), (.3, .34, .28), ACID, sub=2, glow=True)
-    for y in (-.62, -.36, -.1):
-        b.tube([(-.34, y, .8), (0, y, 1.26), (.34, y, .8)], [.05, .06, .05], CHIT_D, segs=5)
-    b.tube([(0, .1, .75), (0, .42, 1.15), (0, .72, 1.25)], [.24, .17, .14], CHIT_L, segs=8)
-    b.ball((0, .82, 1.25), (.2, .28, .17), CHIT_D, sub=1)
-    b.ball((0, 1.05, 1.2), (.09, .1, .07), ACID, sub=1, glow=True)
+    b.ball((0, -.2, .68), (.42, .5, .34), UNDER, sub=3, top=VIOLET, smooth=True)
+    b.ball((0, -.62, .92), (.5, .54, .46), ACID, sub=2, glow=True)
+    b.ball((0, -.66, .74), (.55, .58, .4), UNDER, sub=3, top=VIOLET, smooth=True)
+    for y in (-.95, -.62, -.28):
+        k = 1 - abs(y + .62) * .7
+        b.tube([(-.55 * k, y, .8), (-.36 * k, y, 1.24 * (.75 + .25 * k)), (0, y, 1.45 * (.75 + .25 * k)),
+                (.36 * k, y, 1.24 * (.75 + .25 * k)), (.55 * k, y, .8)], [.06, .06, .07, .06, .06], VIOLET_L, segs=5, smooth=True)
+    b.tube([(0, .1, .72), (0, .42, 1.0), (0, .66, 1.3)], [.25, .18, .15], VIOLET, segs=8, smooth=True)
+    b.ball((0, .84, 1.32), (.25, .32, .19), VIOLET, sub=3, top=VIOLET_L, smooth=True)
+    b.ball((0, 1.12, 1.24), (.12, .1, .08), ACID, sub=1, glow=True)
     for sx in (-1, 1):
-        b.ball((sx * .13, .92, 1.36), .05, ACID, sub=1, glow=True)
-        b.cyl((sx * .2, .62, 1.4), .07, 0, .4, BONE, rot=(40, sx * 20, 0), segs=5)
-    return [b, bug_leg("LegL", -.3, .15, .5, .6, .09, fwd=.2), bug_leg("LegR", .3, .15, .5, .6, .09, fwd=.2),
-            bug_leg("LegL2", -.32, -.4, .55, .6, .09, fwd=-.2), bug_leg("LegR2", .32, -.4, .55, .6, .09, fwd=-.2)]
+        b.ball((sx * .17, .98, 1.42), .06, ACID, sub=1, glow=True)
+        b.tube([(sx * .18, .7, 1.42), (sx * .42, .5, 1.7), (sx * .46, .2, 1.78)], [.07, .05, .01], BONE, segs=4)
+    return [b, bug_leg("LegL", -.3, .15, .58, .6, .1, VIOLET, .25), bug_leg("LegR", .3, .15, .58, .6, .1, VIOLET, .25),
+            bug_leg("LegL2", -.36, -.45, .62, .6, .1, VIOLET, -.25), bug_leg("LegR2", .36, -.45, .62, .6, .1, VIOLET, -.25)]
 
 
 def brute():
+    """A wide slab: three overlapping shell plates and a horned head plate."""
     b = Part("Body")
-    b.ball((0, -.2, 1.15), (.85, 1.05, .75), CHIT, sub=2, noise=.05, seed=6)
-    b.ball((0, .05, 1.5), (.95, .8, .5), CHIT_D, sub=2, noise=.06, seed=7)
-    b.ball((0, .85, 1.1), (.46, .48, .42), CHIT_L, sub=2, noise=.04, seed=8)
-    b.box((0, 1.2, 1.28), (.62, .26, .26), BONE, rot=(-25, 0, 0), bevel=.07)
-    for i, x in enumerate((-.55, 0, .55)):
-        b.cyl((x, -.2, 2.05), .16, 0, .6, BONE, rot=(25, x * 40, 0), segs=6)
-        b.cyl((x * .8, -.75, 1.8), .14, 0, .5, BONE, rot=(45, x * 40, 0), segs=6)
+    b.ball((0, -.1, 1.0), (.86, 1.1, .66), UNDER, sub=2, top=PURPLE, smooth=True)
+    for i, (y, w, z) in enumerate(((-.78, .8, 1.3), (-.2, 1.08, 1.5), (.42, 1.0, 1.42))):
+        b.ball((0, y, z), (w, .56, .38), PURPLE, rot=(-16, 0, 0), sub=3 if i else 2, top=PURPLE_L, smooth=True)
+        for x in (-.62, 0, .62):
+            b.cyl((x * w, y - .22, z + .38 - abs(x) * .22), .13, 0, .62, BONE, rot=(38, x * 55, 0), segs=5)
+    b.ball((0, .98, 1.05), (.5, .46, .4), PURPLE, sub=1, smooth=True)
+    b.box((0, 1.2, 1.3), (.95, .42, .3), BONE, rot=(-28, 0, 0), bevel=.1, taper=.72)
     for sx in (-1, 1):
-        b.ball((sx * .2, 1.22, 1.06), .07, MAGENTA, sub=1, glow=True)
-        b.tube([(sx * .35, 1.0, .95), (sx * .62, 1.5, .85), (sx * .4, 1.95, 1.15)], [.15, .12, .02], BONE, segs=6)
-        b.box((sx * .6, .1, 1.25), (.06, .5, .1), MAGENTA, rot=(0, sx * 35, 0), bevel=0, glow=True)
+        b.ball((sx * .27, 1.42, 1.08), .085, "#ffe14f", sub=1, glow=True)
+        b.tube([(sx * .42, 1.05, .95), (sx * .82, 1.5, .82), (sx * .52, 2.05, 1.12)], [.18, .15, .02], BONE, segs=6)
+        b.tube([(sx * .42, 1.15, 1.42), (sx * .7, 1.25, 1.75), (sx * .66, 1.6, 1.98)], [.13, .1, .01], BONE, segs=5)
+        b.box((sx * .82, .1, 1.2), (.08, .9, .1), MAGENTA, bevel=0, glow=True)
     parts = [b]
-    for n, x, y in (("LegL", -.65, .45), ("LegR", .65, .45), ("LegL2", -.65, -.65), ("LegR2", .65, -.65)):
+    for n, x, y in (("LegL", -.7, .5), ("LegR", .7, .5), ("LegL2", -.7, -.65), ("LegR2", .7, -.65)):
         p = Part(n, (x, y, .95))
-        p.tube([(x, y, 1.0), (x * 1.25, y, .5), (x * 1.2, y + .05, .05)], [.3, .22, .26], CHIT, segs=8)
-        p.ball((x * 1.2, y + .15, .1), (.26, .3, .12), CHIT_D, sub=1)
+        p.tube([(x, y, 1.05), (x * 1.38, y, .62), (x * 1.3, y + .05, .05)], [.32, .27, .3], PURPLE, segs=7, smooth=True)
+        for k in (-.16, 0, .16):
+            p.cyl((x * 1.3 + k, y + .36, .1), .09, 0, .3, BONE, rot=(-90, 0, 0), segs=4)
         parts.append(p)
     return parts
 
 
 def wasp():
+    """Slim and blue with wide pale wings and a banded tail."""
     b = Part("Body")
-    b.ball((0, .15, .5), (.3, .4, .28), CHIT, sub=2, noise=.04, seed=9)
-    b.tube([(0, -.1, .5), (0, -.6, .48), (0, -1.0, .25), (0, -1.15, -.05)], [.22, .26, .15, .02], CHIT_L, segs=8)
-    b.ball((0, -.6, .52), (.2, .24, .2), ACID, sub=1, glow=True)
-    b.ball((0, .6, .52), (.2, .22, .18), CHIT_D, sub=1)
+    b.ball((0, .18, .52), (.29, .38, .27), UNDER, sub=3, top=AZURE, smooth=True)
+    b.tube([(0, -.05, .52), (0, -.35, .56), (0, -.7, .5), (0, -1.05, .28), (0, -1.3, -.1)], [.12, .25, .24, .13, .01],
+           AZURE, segs=8, smooth=True)
+    for y, r, z in ((-.35, .27, .56), (-.68, .255, .5)):
+        b.cyl((0, y, z), r, r, .13, ACID, rot=(90, 0, 0), segs=8, glow=True)
+    b.ball((0, .62, .54), (.21, .23, .18), AZURE, sub=1, top=AZURE_L, smooth=True)
     for sx in (-1, 1):
-        b.ball((sx * .12, .76, .58), .07, MAGENTA, sub=1, glow=True)
-        b.tube([(sx * .1, .7, .42), (sx * .2, .9, .25), (sx * .06, 1.0, .1)], [.05, .04, .01], BONE, segs=5)
+        b.ball((sx * .15, .74, .6), .08, "#ffe14f", sub=1, glow=True)
+        b.tube([(sx * .1, .72, .42), (sx * .24, .98, .25), (sx * .08, 1.12, .1)], [.055, .045, .01], BONE, segs=4)
+        b.tube([(sx * .2, .2, .4), (sx * .38, .1, .1), (sx * .3, -.12, -.12)], [.05, .04, .01], AZURE, segs=4)
     parts = [b]
     for n, sx in (("WingL", -1), ("WingR", 1)):
         w = Part(n, (sx * .18, .15, .72))
-        w.box((sx * .85, .1, .74), (1.35, .42, .03), "#c78bd6", rot=(0, 0, sx * 12), bevel=0, taper=.8)
-        w.box((sx * .7, -.28, .72), (.95, .3, .03), CHIT_L, rot=(0, 0, sx * -22), bevel=0, taper=.8)
-        w.tube([(sx * .18, .15, .74), (sx * 1.5, .42, .77)], [.05, .015], CHIT_D, segs=5)
+        for pts, col in (([(.1, .22), (.75, .52), (1.6, .5), (1.72, .3), (1.2, .02), (.1, .02)], "#e2d4ff"),
+                         ([(.1, .02), (.95, -.08), (1.18, -.34), (.8, -.55), (.1, -.14)], AZURE_L)):
+            tmp = bmesh.new()
+            top = [tmp.verts.new((sx * (x + .08), y + .1, .74 + x * .08)) for x, y in pts]
+            low = [tmp.verts.new((v.co.x, v.co.y, v.co.z - .03)) for v in top]
+            tmp.faces.new(top)
+            tmp.faces.new(list(reversed(low)))
+            for i in range(len(top)):
+                tmp.faces.new((top[i], low[i], low[(i + 1) % len(top)], top[(i + 1) % len(top)]))
+            w._merge(tmp, (0, 0, 0), (0, 0, 0), col, False)
+        w.tube([(sx * .18, .3, .76), (sx * .85, .62, .83), (sx * 1.7, .58, .89)], [.05, .035, .012], AZURE, segs=4)
         parts.append(w)
     return parts
 
 
 def gatherer():
+    """A round pale grub. No blades: harmless at a glance."""
     b = Part("Body")
-    b.ball((0, -.05, .5), (.42, .55, .34), FLESH, sub=2, noise=.05, seed=11)
-    b.ball((0, -.15, .7), (.38, .46, .24), CHIT, sub=2, noise=.05, seed=12)
-    b.ball((0, .5, .44), (.2, .2, .18), CHIT_D, sub=1)
+    b.ball((0, -.08, .46), (.44, .6, .34), "#c46a72", sub=3, top="#ffc2ad", smooth=True)
+    for y, k in ((-.42, .82), (-.1, 1.04), (.22, .86)):
+        b.tube([(-.43 * k, y, .5), (-.3 * k, y, .5 + .27 * k), (0, y, .5 + .36 * k), (.3 * k, y, .5 + .27 * k), (.43 * k, y, .5)],
+               [.05] * 5, FLESH, segs=5, smooth=True)
+    b.ball((0, .52, .44), (.23, .22, .19), FLESH, sub=1, smooth=True)
     for sx in (-1, 1):
-        b.ball((sx * .1, .64, .5), .05, MAGENTA, sub=1, glow=True)
-        b.tube([(sx * .2, .45, .4), (sx * .34, .8, .35), (sx * .1, .98, .25)], [.08, .06, .02], BONE, segs=5)
+        b.ball((sx * .12, .68, .5), .05, "#ffe14f", sub=1, glow=True)
+        b.tube([(sx * .2, .52, .38), (sx * .36, .85, .32), (sx * .12, 1.02, .22)], [.09, .07, .02], BONE, segs=4)
     cargo = Part("Cargo", (0, -.2, .9))
-    cargo.ball((0, -.2, 1.0), .22, CYAN, sub=1, noise=.2, seed=3, glow=True)
-    return [b, cargo, bug_leg("LegL", -.3, .2, .35, .4, .07), bug_leg("LegR", .3, .2, .35, .4, .07),
-            bug_leg("LegL2", -.3, -.3, .35, .4, .07), bug_leg("LegR2", .3, -.3, .35, .4, .07)]
+    cargo.ball((0, -.2, 1.0), .26, CYAN, sub=1, noise=.2, seed=3, glow=True)
+    return [b, cargo, bug_leg("LegL", -.3, .2, .36, .4, .08, FLESH), bug_leg("LegR", .3, .2, .36, .4, .08, FLESH),
+            bug_leg("LegL2", -.3, -.3, .36, .4, .08, FLESH), bug_leg("LegR2", .3, -.3, .36, .4, .08, FLESH)]
 
 
 def courier():
-    """The enemy that walks out to buy chests: a beetle with a sack of credits."""
+    """The enemy that walks out to buy chests: a gold beetle with a sack of credits
+    and a big coin (Spin) floating above it."""
     b = Part("Body")
-    b.ball((0, 0, .75), (.5, .72, .4), CHIT_L, sub=2, noise=.04, seed=14)
-    b.ball((0, .74, .72), (.28, .3, .24), CHIT_D, sub=1)
-    b.ball((0, -.2, 1.25), (.52, .56, .46), "#8a6a2f", sub=2, noise=.07, seed=15)
-    b.tube([(-.3, -.2, 1.62), (0, -.2, 1.72), (.3, -.2, 1.62)], [.07, .1, .07], BONE, segs=6)
-    for i, (x, y) in enumerate(((0, .12), (.2, -.05), (-.2, 0), (.05, -.45))):
-        b.cyl((x, y, 1.68), .13, .13, .05, AMBER, rot=(20 * i, 15, 0), segs=10, glow=True)
+    b.ball((0, .05, .7), (.52, .74, .38), "#8a5a1c", sub=3, top="#ffc23a", smooth=True)
+    b.ball((0, .76, .72), (.29, .3, .24), "#c98a22", sub=1, smooth=True)
+    b.ball((0, -.28, 1.12), (.5, .5, .44), "#b98a4a", sub=2, noise=.05, seed=15, top="#e8c48a", smooth=True)
+    b.tube([(-.32, -.28, 1.5), (0, -.28, 1.6), (.32, -.28, 1.5)], [.08, .12, .08], MAGENTA, segs=5)
     for sx in (-1, 1):
-        b.ball((sx * .14, .95, .82), .07, AMBER, sub=1, glow=True)
-        b.tube([(sx * .1, .9, .9), (sx * .3, 1.2, 1.3), (sx * .45, 1.3, 1.25)], [.04, .03, .02], BONE, segs=5)
-    return [b, bug_leg("LegL", -.4, .35, .5, .65, .09, fwd=.2), bug_leg("LegR", .4, .35, .5, .65, .09, fwd=.2),
-            bug_leg("LegL2", -.4, -.4, .5, .65, .09, fwd=-.2), bug_leg("LegR2", .4, -.4, .5, .65, .09, fwd=-.2)]
+        b.ball((sx * .15, .97, .82), .075, MAGENTA, sub=1, glow=True)
+        b.tube([(sx * .1, .9, .9), (sx * .32, 1.2, 1.3), (sx * .48, 1.3, 1.25)], [.045, .035, .02], BONE, segs=4)
+        b.box((sx * .5, .1, .78), (.06, .7, .08), AMBER, bevel=0, glow=True)
+    c = Part("Spin", (0, -.1, 2.35))
+    c.cyl((0, -.1, 2.35), .42, .42, .1, "#ffd23c", rot=(90, 0, 0), segs=14, glow=True)
+    c.cyl((0, -.1, 2.35), .5, .5, .07, "#c98a22", rot=(90, 0, 0), segs=14)
+    c.box((0, -.1, 2.35), (.1, .16, .5), "#c98a22", bevel=0)
+    leg_ = "#c98a22"
+    return [b, c, bug_leg("LegL", -.4, .35, .52, .6, .1, leg_, .2), bug_leg("LegR", .4, .35, .52, .6, .1, leg_, .2),
+            bug_leg("LegL2", -.4, -.4, .52, .6, .1, leg_, -.2), bug_leg("LegR2", .4, -.4, .52, .6, .1, leg_, -.2)]
 
 
 def heart():
     b = Part("Body")
-    b.ball((0, 0, .1), (2.6, 2.6, .55), CHIT_D, sub=3, noise=.06, seed=20)
+    b.ball((0, 0, .1), (2.6, 2.6, .55), UNDER, sub=3, noise=.05, seed=20, top=UNDER_L, smooth=True)
     for i in range(7):
         a = 2 * math.pi * i / 7
         c, s = math.cos(a), math.sin(a)
-        b.tube([(c * 2.5, s * 2.5, .1), (c * 2.1, s * 2.1, 1.4), (c * 1.3, s * 1.3, 2.7), (c * .5, s * .5, 3.5)],
-               [.42, .34, .24, .05], CHIT, segs=7)
-        b.cyl((c * 2.25, s * 2.25, 1.35), .14, 0, .6, BONE, rot=(0, 60, math.degrees(a)), segs=5)
-        b.ball((c * 2.4, s * 2.4, .45), .2, MAGENTA, sub=1, glow=True)
+        b.tube([(c * 2.5, s * 2.5, .1), (c * 2.25, s * 2.25, 1.4), (c * 1.5, s * 1.5, 2.7), (c * .75, s * .75, 3.5)],
+               [.46, .38, .26, .03], PURPLE, segs=7, smooth=True, top=PURPLE_L)
+        b.tube([(c * 2.4, s * 2.4, 1.2), (c * 2.85, s * 2.85, 1.75), (c * 2.8, s * 2.8, 2.2)], [.16, .12, .01], BONE, segs=5)
+        b.ball((c * 2.5, s * 2.5, .5), .24, MAGENTA, sub=1, glow=True)
     p = Part("Pulse", (0, 0, 1.6))
-    p.ball((0, 0, 1.6), (1.35, 1.35, 1.3), FLESH, sub=3, noise=.04, seed=21)
-    p.ball((0, 0, 2.05), (.95, .95, 1.0), MAGENTA, sub=2, glow=True, noise=.03, seed=22)
+    p.ball((0, 0, 1.55), (1.4, 1.4, 1.3), FLESH, sub=3, noise=.03, seed=21, top="#ff9db0", smooth=True)
+    p.ball((0, 0, 2.05), (.98, .98, 1.02), MAGENTA, sub=2, glow=True)
     for i in range(5):
         a = 2 * math.pi * i / 5 + .3
-        p.tube([(math.cos(a) * 1.35, math.sin(a) * 1.35, 1.2), (math.cos(a) * 1.2, math.sin(a) * 1.2, 2.2),
-                (0, 0, 3.05)], [.1, .12, .08], CHIT_D, segs=6)
+        p.tube([(math.cos(a) * 1.38, math.sin(a) * 1.38, 1.2), (math.cos(a) * 1.15, math.sin(a) * 1.15, 2.3),
+                (0, 0, 3.08)], [.13, .14, .1], PURPLE, segs=6, smooth=True)
     return [b, p]
 
 
 def spawner():
     b = Part("Body")
-    b.ball((0, 0, .1), (1.55, 1.55, .4), CHIT_D, sub=2, noise=.08, seed=24)
+    b.ball((0, 0, .1), (1.55, 1.55, .4), UNDER, sub=2, noise=.07, seed=24, top=UNDER_L, smooth=True)
     for i in range(5):
         a = 2 * math.pi * i / 5
         c, s = math.cos(a), math.sin(a)
-        b.tube([(c * 1.45, s * 1.45, .1), (c * 1.35, s * 1.35, 1.1), (c * .9, s * .9, 1.75)], [.26, .2, .04], CHIT, segs=6)
+        b.tube([(c * 1.45, s * 1.45, .1), (c * 1.4, s * 1.4, 1.0), (c * 1.0, s * 1.0, 1.7)], [.28, .22, .03], PURPLE, segs=6,
+               smooth=True, top=PURPLE_L)
     p = Part("Pulse", (0, 0, .9))
-    for i, (x, y, r) in enumerate(((.4, .35, .62), (-.45, .2, .56), (.05, -.5, .6))):
-        p.ball((x, y, .85), (r, r, r * 1.35), FLESH, sub=2, noise=.03, seed=25 + i)
-        p.ball((x, y, 1.3), (r * .62, r * .62, r * .75), ACID, sub=2, glow=True)
+    for i, (x, y, r) in enumerate(((.42, .36, .64), (-.47, .2, .58), (.05, -.52, .62))):
+        p.ball((x, y, .85), (r, r, r * 1.3), FLESH, sub=2, noise=.03, seed=25 + i, top="#ff9db0", smooth=True)
+        p.ball((x, y, 1.32), (r * .64, r * .64, r * .75), ACID, sub=2, glow=True)
     return [b, p]
 
 
 def spine():
     b = Part("Body")
-    b.ball((0, 0, .08), (1.0, 1.0, .34), CHIT_D, sub=2, noise=.08, seed=30)
-    for i in range(4):
-        a = 2 * math.pi * i / 4 + .4
-        b.cyl((math.cos(a) * .7, math.sin(a) * .7, .45), .14, 0, .7, BONE, rot=(0, 25, math.degrees(a)), segs=5)
+    b.ball((0, 0, .08), (1.0, 1.0, .34), UNDER, sub=2, noise=.07, seed=30, top=UNDER_L, smooth=True)
+    for i in range(5):
+        a = 2 * math.pi * i / 5 + .4
+        c, s = math.cos(a), math.sin(a)
+        b.tube([(c * .65, s * .65, .2), (c * 1.0, s * 1.0, .6), (c * .95, s * .95, 1.0)], [.16, .12, .01], BONE, segs=5)
     t = Part("Turret", (0, 0, .3))
-    t.tube([(0, 0, .2), (0, -.35, .95), (0, -.15, 1.7), (0, .35, 2.05)], [.42, .32, .25, .2], CHIT, segs=8)
-    t.ball((0, .5, 2.05), (.28, .42, .24), CHIT_L, sub=2)
-    t.ball((0, .86, 2.0), .13, ACID, sub=1, glow=True)
-    t.tube([(0, .5, 2.2), (0, .9, 2.5), (0, 1.4, 2.35)], [.1, .08, .01], BONE, segs=5)
+    t.tube([(0, 0, .2), (0, -.4, .95), (0, -.2, 1.7), (0, .35, 2.05)], [.44, .34, .27, .22], PURPLE, segs=8, smooth=True, top=PURPLE_L)
+    t.ball((0, .52, 2.05), (.34, .46, .28), PURPLE, sub=2, top=PURPLE_L, smooth=True)
+    t.ball((0, .92, 1.98), .17, ACID, sub=1, glow=True)
+    t.tube([(0, .4, 2.25), (0, .85, 2.62), (0, 1.45, 2.45)], [.13, .1, .01], BONE, segs=5)
+    for z, y in ((.8, -.72), (1.3, -.72), (1.75, -.42)):
+        t.cyl((0, y, z), .11, 0, .5, BONE, rot=(75, 0, 0), segs=5)
     for sx in (-1, 1):
-        t.ball((sx * .16, .7, 2.2), .06, MAGENTA, sub=1, glow=True)
+        t.ball((sx * .2, .74, 2.2), .075, "#ffe14f", sub=1, glow=True)
+        t.tube([(sx * .25, .7, 1.95), (sx * .42, 1.05, 1.85), (sx * .18, 1.35, 1.8)], [.08, .06, .01], BONE, segs=4)
     return [b, t]
 
 
 def boss():
-    """Final boss: a walking hive about nine units tall."""
+    """Final boss: a walking hive about nine units tall, a glowing brood chamber
+    slung under a crown of bone."""
     b = Part("Body")
-    b.ball((0, -.6, 5.0), (2.3, 3.0, 1.9), CHIT, sub=3, noise=.04, seed=40)
-    b.ball((0, -.5, 6.1), (2.5, 2.6, 1.3), CHIT_D, sub=3, noise=.05, seed=41)
-    b.ball((0, 1.6, 4.7), (1.5, 1.4, 1.2), CHIT_L, sub=2, noise=.04, seed=42)
-    b.ball((0, -.4, 3.6), (1.3, 1.6, .9), MAGENTA, sub=2, glow=True)
-    for y in (-1.8, -.9, 0, .9):
-        b.tube([(-1.9, y, 4.6), (-1.0, y, 3.0), (0, y, 2.6), (1.0, y, 3.0), (1.9, y, 4.6)], [.22, .2, .16, .2, .22], CHIT_D, segs=6)
+    hot, shell, shell_l = "#ff5a3c", "#7a2242", "#c23a56"
+    b.ball((0, -.6, 5.0), (2.3, 3.0, 1.8), "#43203c", sub=3, top=shell, smooth=True)
+    for y, w, z, r in ((-2.6, 1.5, 5.7, -34), (-1.5, 2.2, 6.25, -18), (-.2, 2.55, 6.45, -8), (1.0, 2.2, 6.1, 8)):
+        b.ball((0, y, z), (w, 1.05, .8), shell, rot=(r, 0, 0), sub=3, top=shell_l, smooth=True)
+    b.ball((0, 1.7, 4.8), (1.4, 1.4, 1.15), "#43203c", sub=3, top=shell, smooth=True)
+    b.ball((0, -.6, 3.7), (1.55, 2.0, 1.1), hot, sub=2, glow=True)
+    for y in (-2.0, -1.1, -.2, .7):
+        k = 1 - abs(y + .6) * .16
+        b.tube([(-2.1 * k, y, 4.7), (-1.45 * k, y, 3.2), (0, y, 3.7 - 1.25 * k), (1.45 * k, y, 3.2), (2.1 * k, y, 4.7)],
+               [.24, .22, .18, .22, .24], BONE, segs=6, smooth=True)
     for i in range(5):
-        y = -2.4 + i * .95
-        h = 2.0 - abs(i - 2) * .35
-        b.cyl((0, y, 7.5), .38, 0, h, BONE, rot=(18, 0, 0), segs=6)
+        y = -2.7 + i * .95
+        h = 2.5 - abs(i - 2) * .4
+        zz = (6.5, 7.0, 7.25, 7.15, 6.8)[i]
+        b.tube([(0, y, zz - .2), (0, y - .15, zz + h * .55), (0, y - .7, zz + h)], [.42, .27, .02], BONE, segs=6)
         for sx in (-1, 1):
-            b.cyl((sx * 1.4, y, 7.0), .28, 0, h * .8, BONE, rot=(18, sx * 32, 0), segs=6)
-            b.ball((sx * 2.0, y * .8, 5.6), (.2, .3, .3), ACID, sub=1, glow=True)
+            b.tube([(sx * 1.35, y, zz - .6), (sx * 1.95, y - .1, zz + h * .3), (sx * 2.1, y - .6, zz + h * .65)], [.32, .21, .02], BONE, segs=5)
+            b.ball((sx * 2.15 * (1 - abs(i - 2) * .1), y * .85, 5.55), (.2, .34, .34), "#ffb03c", sub=1, glow=True)
     h = Part("Head", (0, 2.4, 4.8))
-    h.ball((0, 3.1, 4.8), (1.05, 1.3, .85), CHIT_D, sub=2, noise=.04, seed=43)
-    h.box((0, 3.7, 5.35), (1.7, 1.1, .5), BONE, rot=(-20, 0, 0), bevel=.16, taper=.7)
-    h.ball((0, 4.1, 4.5), (.42, .3, .25), ACID, sub=1, glow=True)
+    h.ball((0, 3.1, 4.8), (1.1, 1.3, .85), "#43203c", sub=3, top=shell, smooth=True)
+    h.box((0, 3.65, 5.4), (2.1, 1.3, .55), BONE, rot=(-20, 0, 0), bevel=.18, taper=.66)
+    h.ball((0, 4.15, 4.45), (.55, .35, .3), hot, sub=1, glow=True)
     for sx in (-1, 1):
-        h.ball((sx * .55, 4.15, 5.0), (.2, .16, .13), MAGENTA, sub=1, glow=True)
-        h.ball((sx * .85, 3.85, 4.9), (.13, .13, .1), MAGENTA, sub=1, glow=True)
-        h.tube([(sx * .7, 3.6, 4.3), (sx * 1.3, 4.6, 3.9), (sx * .9, 5.7, 4.5)], [.32, .26, .03], BONE, segs=7)
-        h.tube([(sx * .8, 3.1, 5.4), (sx * 1.7, 3.3, 6.5), (sx * 1.5, 4.4, 7.4)], [.3, .22, .03], BONE, segs=7)
+        h.ball((sx * .6, 4.3, 5.0), (.24, .18, .15), "#ffe14f", sub=1, glow=True)
+        h.ball((sx * .98, 3.95, 4.9), (.16, .15, .12), "#ffe14f", sub=1, glow=True)
+        h.tube([(sx * .75, 3.6, 4.3), (sx * 1.5, 4.7, 3.9), (sx * 1.0, 5.9, 4.5)], [.38, .3, .03], BONE, segs=7, smooth=True)
+        h.tube([(sx * .85, 3.1, 5.5), (sx * 2.0, 3.2, 6.6), (sx * 2.3, 4.2, 7.6), (sx * 1.7, 5.0, 8.1)], [.36, .3, .18, .02], BONE, segs=7,
+               smooth=True)
     parts = [b, h]
     for n, sx, y in (("LegL", -1, 1.2), ("LegR", 1, 1.2), ("LegL2", -1, -2.0), ("LegR2", 1, -2.0)):
         p = Part(n, (sx * 1.9, y, 5.0))
         f = .6 if y > 0 else -.6
-        p.tube([(sx * 1.8, y, 5.0), (sx * 3.6, y + f, 6.0), (sx * 4.1, y + f * 1.5, 2.6), (sx * 4.3, y + f * 1.8, .1)],
-               [.75, .62, .5, .3], CHIT, segs=8)
-        p.ball((sx * 3.6, y + f, 6.0), .75, CHIT_D, sub=2, noise=.06, seed=45)
-        p.cyl((sx * 4.0, y + f, 6.7), .24, 0, 1.2, BONE, rot=(0, sx * 25, 0), segs=6)
-        p.ball((sx * 4.3, y + f * 1.8, .25), (.62, .7, .3), CHIT_D, sub=1)
+        p.tube([(sx * 1.8, y, 5.0), (sx * 2.8, y + f * .6, 5.9), (sx * 3.7, y + f, 6.0), (sx * 4.15, y + f * 1.5, 2.6), (sx * 4.3, y + f * 1.8, .1)],
+               [.75, .72, .66, .5, .34], shell, segs=8, smooth=True, top=shell_l)
+        p.ball((sx * 3.65, y + f, 6.05), .82, shell, sub=2, top=shell_l, smooth=True)
+        p.tube([(sx * 3.8, y + f, 6.5), (sx * 4.3, y + f, 7.3), (sx * 4.2, y + f * 1.6, 8.0)], [.3, .2, .02], BONE, segs=5)
+        p.tube([(sx * 4.2, y + f * 1.4, 4.6), (sx * 4.75, y + f * 1.5, 4.5), (sx * 5.0, y + f * 1.5, 3.9)], [.2, .14, .01], BONE, segs=5)
+        p.ball((sx * 4.3, y + f * 1.8, .28), (.66, .74, .34), shell, sub=1, smooth=True)
         for k in (-1, 0, 1):
-            p.cyl((sx * 4.3 + k * .35, y + f * 1.8 + .65, .16), .15, 0, .6, BONE, rot=(-90, 0, 0), segs=5)
+            p.cyl((sx * 4.3 + k * .4, y + f * 1.8 + .75, .2), .18, 0, .75, BONE, rot=(-90, 0, -k * 16), segs=5)
         parts.append(p)
     return parts
 
@@ -624,40 +725,277 @@ def vent():
 
 
 # --------------------------------------------------------------------- scenery
-def rock(seed, s, col="#ffffff"):
+# Rocks have a footprint of about one unit, so that map_gen.gd can scale them to the
+# blocked circle. They are light grey; the stage's rock colour tints them.
+GREY, GREY_D, GREY_L = "#c4beb6", "#978f88", "#efeae2"
+
+
+def ngon(rnd, n, r, wobble):
+    return [(math.cos(2 * math.pi * i / n) * r * (1 + rnd.uniform(-wobble, wobble)),
+             math.sin(2 * math.pi * i / n) * r * (1 + rnd.uniform(-wobble, wobble))) for i in range(n)]
+
+
+def slab(b, ring, z0, z1, inset, col, top=None):
+    """A flat-topped layer from an outline, narrowing upwards."""
+    cx, cy = (sum(p[k] for p in ring) / len(ring) for k in (0, 1))
+    tmp = bmesh.new()
+    lo = [tmp.verts.new((x, y, z0)) for x, y in ring]
+    hi = [tmp.verts.new((cx + (x - cx) * inset, cy + (y - cy) * inset, z1)) for x, y in ring]
+    for i in range(len(ring)):
+        j = (i + 1) % len(ring)
+        tmp.faces.new((lo[i], lo[j], hi[j], hi[i]))
+    tmp.faces.new(hi)
+    b._merge(tmp, (0, 0, 0), (0, 0, 0), col, False, False, top)
+
+
+def rubble():
+    """The skirt under every rock cluster: shows exactly which ground is blocked."""
+    b = Part("Body")
+    rnd = random.Random(70)
+    slab(b, ngon(rnd, 18, 1.0, .05), -.1, .16, .9, GREY_D)
+    slab(b, ngon(rnd, 13, .84, .07), .1, .3, .86, GREY)
+    for i in range(9):
+        a = rnd.uniform(0, 2 * math.pi)
+        k = rnd.uniform(.05, .17)
+        d = rnd.uniform(.72, .95)
+        b.ball((math.cos(a) * d, math.sin(a) * d, .16), (k, k, k * 1.3), GREY_D, sub=1, noise=.2, seed=i, top=GREY_L)
+    return [b]
+
+
+def boulder(seed, s, moss=None):
     b = Part("Body")
     rnd = random.Random(seed)
-    b.ball((0, 0, s[2] * .4), (s[0], s[1], s[2]), "#c9c4be", sub=2, noise=.16, seed=seed)
+    b.ball((0, 0, s[2] * .4), s, GREY_D, sub=2, noise=.1, seed=seed, top=moss or GREY_L)
     for i in range(3):
         a = rnd.uniform(0, 6.28)
         k = rnd.uniform(.3, .5)
-        b.ball((math.cos(a) * s[0] * .95, math.sin(a) * s[1] * .95, s[2] * .15), (s[0] * k, s[1] * k, s[2] * k),
-               "#a8a29b", sub=1, noise=.16, seed=seed + i + 1)
+        b.ball((math.cos(a) * s[0] * .85, math.sin(a) * s[1] * .85, s[2] * .15), (s[0] * k, s[1] * k, s[2] * k),
+               GREY_D, sub=1, noise=.14, seed=seed + i + 1, top=moss or GREY)
     return [b]
 
 
 def spire():
     b = Part("Body")
-    for i, (x, y, r, h, t) in enumerate(((0, 0, .85, 4.2, 4), (.95, .3, .6, 2.6, 14), (-.8, -.4, .65, 3.0, -10), (.1, .95, .5, 1.8, -6))):
-        b.cyl((x, y, h / 2 - .2), r, r * .42, h, "#c4beb6", rot=(t * .5, t, i * 31), segs=6, bevel=.08)
+    for i, (x, y, r, h, t) in enumerate(((0, 0, .6, 2.9, 4), (.62, .2, .42, 1.8, 14), (-.55, -.3, .45, 2.1, -10), (.05, .65, .36, 1.2, -6))):
+        b.cyl((x, y, h / 2 - .15), r, r * .42, h, GREY, rot=(t * .5, t, i * 31), segs=6, bevel=.07)
     return [b]
 
 
 def arch():
     b = Part("Body")
     b.tube([(-1.7, 0, -.2), (-1.5, .1, 1.5), (-.6, 0, 2.7), (.6, -.1, 2.8), (1.5, 0, 1.7), (1.8, .1, -.2)],
-           [.75, .55, .5, .48, .55, .8], "#c9c4be", segs=7)
-    b.ball((-1.2, .7, .2), (.6, .5, .4), "#a8a29b", sub=1, noise=.15, seed=70)
+           [.75, .55, .5, .48, .55, .8], GREY, segs=7, top=GREY_L)
+    b.ball((-1.2, .7, .2), (.6, .5, .4), GREY_D, sub=1, noise=.15, seed=70)
     return [b]
 
 
-def plant():
+def mesa(seed, tall):
+    b = Part("Body")
+    rnd = random.Random(seed)
+    z, r = -.1, 1.0
+    ring = ngon(rnd, 10, 1.0, .12)
+    for i in range(4):
+        h = tall * rnd.uniform(.22, .32)
+        slab(b, [(x * r, y * r) for x, y in ring], z, z + h, rnd.uniform(.9, .96), (GREY_D, GREY_L, GREY, GREY_L)[i])
+        z += h
+        r *= rnd.uniform(.78, .9)
+    return [b]
+
+
+def ice(seed, n, tall):
+    b = Part("Body")
+    rnd = random.Random(seed)
+    for i in range(n):
+        a = 2 * math.pi * i / max(1, n - 1)
+        r = 0 if i == 0 else .55
+        h = tall * (1 if i == 0 else rnd.uniform(.45, .8))
+        w = .42 if i == 0 else rnd.uniform(.26, .36)
+        rot = (0, 0 if i == 0 else rnd.uniform(14, 30), math.degrees(a))
+        q = Euler([math.radians(v) for v in rot]).to_matrix()
+        at = Vector((math.cos(a) * r, math.sin(a) * r, -.1))
+        b.cyl(at + q @ Vector((0, 0, h * .4)), w * .8, w, h * .8, "#9fb9cc", rot=rot, segs=5, )
+        b.cyl(at + q @ Vector((0, 0, h * .95)), w, w * .12, h * .3, "#f2fbff", rot=rot, segs=5)
+    return [b]
+
+
+def basalt(seed, tall):
+    b = Part("Body")
+    rnd = random.Random(seed)
+    s = .36
+    for qx in range(-2, 3):
+        for qy in range(-2, 3):
+            x, y = s * 1.74 * (qx + qy * .5), s * 1.5 * qy
+            d = math.hypot(x, y)
+            if d > (1.0 if tall > 1 else .7):
+                continue
+            h = tall * max(.18, 1.05 - d * .75 + rnd.uniform(-.2, .2))
+            b.cyl((x, y, h / 2 - .1), s, s * .97, h + .1, GREY_D, segs=6, bevel=.045 if tall > 1 else 0, rot=(0, 0, 30))
+            b.cyl((x, y, h + .0), s * .8, s * .8, .03, GREY_L, segs=6, rot=(0, 0, 30))
+    return [b]
+
+
+def ribs():
+    b = Part("Body")
+    b.ball((0, 0, .1), (.95, 1.0, .5), GREY_D, sub=2, noise=.08, seed=140, top=GREY, smooth=True)
+    for y, k in ((-.6, .75), (-.2, 1.0), (.2, .95), (.6, .7)):
+        for sx in (-1, 1):
+            b.tube([(sx * .8 * k, y, .1), (sx * .95 * k, y, .8 * k), (sx * .5 * k, y + .05, 1.35 * k), (sx * .12, y + .08, 1.4 * k)],
+                   [.12, .11, .08, .02], "#f3e4d0", segs=5, smooth=True)
+    return [b]
+
+
+def growth():
+    b = Part("Body")
+    rnd = random.Random(150)
+    for i in range(6):
+        a = 2 * math.pi * i / 5
+        r, k = (0, .62) if i == 5 else (.58, rnd.uniform(.3, .46))
+        b.ball((math.cos(a) * r, math.sin(a) * r, k * .7), (k, k, k * 1.25), GREY_D, sub=2 if i == 5 else 1, noise=.05, seed=151 + i,
+               top=GREY_L, smooth=True)
+        b.ball((math.cos(a) * r, math.sin(a) * r, k * 1.85), (k * .3, k * .3, k * .16), "#ff8fe0", sub=1, glow=True)
+    return [b]
+
+
+def fangs(seed, n, tall):
+    b = Part("Body")
+    rnd = random.Random(seed)
+    b.ball((0, 0, .05), (1.0, .95, .42), GREY_D, sub=2, noise=.08, seed=seed, top=GREY, smooth=True)
+    for i in range(n):
+        a = 2 * math.pi * i / n + rnd.uniform(-.3, .3)
+        c, s = math.cos(a), math.sin(a)
+        h = tall * rnd.uniform(.65, 1)
+        b.tube([(c * .55, s * .55, .1), (c * .75, s * .75, h * .5), (c * .5, s * .5, h)], [.24, .18, .02], "#f3e4d0", segs=6, smooth=True)
+    return [b]
+
+
+# --- small props: no shadow, nothing blocks on them, colours are final ---
+def tuft(seed, n, col, tip, tall, lean):
+    b = Part("Body")
+    rnd = random.Random(seed)
+    for i in range(n):
+        a = 2 * math.pi * i / n + rnd.uniform(-.3, .3)
+        c, s, h, l = math.cos(a), math.sin(a), tall * rnd.uniform(.6, 1), lean * rnd.uniform(.6, 1.2)
+        b.tube([(c * .06, s * .06, 0), (c * l * .4, s * l * .4, h * .65), (c * l, s * l, h)], [.05, .04, .004], col, segs=3, top=tip)
+    return [b]
+
+
+def stones(seed, col):
+    b = Part("Body")
+    rnd = random.Random(seed)
+    for i in range(5):
+        k = rnd.uniform(.1, .26)
+        b.ball((rnd.uniform(-.5, .5), rnd.uniform(-.5, .5), k * .3), (k, k * .9, k * .7), col, sub=1, noise=.16, seed=seed + i)
+    return [b]
+
+
+def cactus():
+    b = Part("Body")
+    for x, y, r, h in ((0, 0, .2, .75), (.34, .1, .15, .42), (-.24, .26, .13, .34)):
+        b.cyl((x, y, h / 2), r * .85, r, h, "#6f7f45", segs=7, bevel=.05)
+        b.ball((x, y, h), (r * .95, r * .95, r * .6), "#8a9a55", sub=1, smooth=True)
+        b.ball((x, y, h + r * .55), r * .35, "#ff9a5a", sub=1)
+    return [b]
+
+
+def snowdrift():
+    b = Part("Body")
+    b.ball((0, 0, -.02), (.8, .5, .2), "#b9cbd8", sub=2, top="#b4c3ce", smooth=True)
+    b.ball((.5, .25, -.02), (.42, .36, .14), "#b9cbd8", sub=1, top="#b4c3ce", smooth=True)
+    return [b]
+
+
+def ice_chip():
+    b = Part("Body")
+    for x, y, h, t in ((0, 0, .7, 8), (.22, .1, .45, 28), (-.18, .12, .4, -26)):
+        b.cyl((x, y, h * .4), .1, .0, h, "#7fc6dc", rot=(t * .4, t, 0), segs=5)
+    return [b]
+
+
+def fern():
     b = Part("Body")
     for i in range(6):
-        a = 2 * math.pi * i / 6
-        c, s = math.cos(a), math.sin(a)
-        b.tube([(0, 0, 0), (c * .22, s * .22, .5), (c * .6, s * .6, .62), (c * .85, s * .85, .35)], [.07, .08, .06, .01], "#ffffff", segs=5)
-    b.ball((0, 0, .42), .15, "#ffffff", sub=1, glow=True)
+        a = 2 * math.pi * i / 6 + (i % 2) * .2
+        c, s, k = math.cos(a), math.sin(a), .75 + .25 * (i % 2)
+        tmp = bmesh.new()
+        pts = []
+        for r, z, w in ((.05, .05, .03), (.35, .42, .16), (.68, .46, .12), (.95, .22, .01)):
+            pts.append([tmp.verts.new((c * r * k - s * w * e, s * r * k + c * w * e, z * k)) for e in (-1, 1)])
+        for p, q in zip(pts, pts[1:]):
+            tmp.faces.new((p[0], p[1], q[1], q[0]))
+        b._merge(tmp, (0, 0, 0), (0, 0, 0), "#4f8a4a", False, False, "#9fd06a")
+    for f in b.bm.faces:    # single-sided leaves: make sure they face up
+        f.normal_update()
+        if f.normal.z < 0:
+            f.normal_flip()
+    return [b]
+
+
+def mushrooms():
+    b = Part("Body")
+    for x, y, h, r in ((0, 0, .6, .3), (.34, .12, .36, .2), (-.2, .28, .28, .16)):
+        b.cyl((x, y, h / 2), .06, .045, h, "#d8d2b8", segs=5)
+        b.cyl((x, y, h + r * .2), r, r * .35, r * .5, "#3f9a8a", segs=8)
+        b.cyl((x, y, h - r * .06), r * .8, r * .8, .02, "#7dffd0", segs=8, glow=True)
+        b.ball((x, y, h + r * .45), r * .28, "#a8ffe0", sub=1, glow=True)
+    return [b]
+
+
+def ember():
+    b = Part("Body")
+    b.cyl((0, 0, .14), .46, .24, .34, "#5c5054", segs=8, bevel=.03)
+    b.cyl((0, 0, .31), .2, .2, .03, "#ff8a3c", segs=8, glow=True)
+    b.ball((.45, .2, .05), .14, "#5c5054", sub=1, noise=.2, seed=3)
+    return [b]
+
+
+def stump():
+    b = Part("Body")
+    b.tube([(0, 0, 0), (.04, 0, .6), (.16, .05, 1.15)], [.14, .09, .02], "#7a6a68", segs=5)
+    b.tube([(.03, 0, .5), (-.25, .1, .85), (-.3, .16, 1.05)], [.06, .04, .01], "#7a6a68", segs=4)
+    b.tube([(.06, 0, .7), (.3, -.18, .9)], [.045, .01], "#7a6a68", segs=4)
+    return [b]
+
+
+def tendrils():
+    b = Part("Body")
+    for i in range(4):
+        a = 2 * math.pi * i / 4 + .3
+        c, s, h = math.cos(a), math.sin(a), .7 + .25 * (i % 2)
+        b.tube([(c * .1, s * .1, 0), (c * .38, s * .38, h * .6), (c * .25, s * .25, h), (c * .02, s * .02, h * .92)],
+               [.09, .07, .05, .015], "#7f5a96", segs=5, smooth=True, top="#c99be0")
+    return [b]
+
+
+def pods():
+    b = Part("Body")
+    for x, y, r in ((0, 0, .26), (.36, .12, .19), (-.2, .3, .16)):
+        b.ball((x, y, r * .7), (r, r, r * 1.2), "#8a5a94", sub=1, top="#c48ac8", smooth=True)
+        b.ball((x, y, r * 1.75), (r * .4, r * .4, r * .25), "#ff9ae6", sub=1, glow=True)
+    return [b]
+
+
+def polyps():
+    b = Part("Body")
+    for x, y, h, r in ((0, 0, .55, .17), (.26, .1, .35, .13), (-.16, .24, .42, .12), (.05, -.26, .26, .11)):
+        b.cyl((x, y, h / 2), r * .6, r, h, "#7a6a9a", segs=7)
+        b.cyl((x, y, h), r * .75, r * .75, .03, "#3a2a4a", segs=7)
+    return [b]
+
+
+def tooth():
+    b = Part("Body")
+    b.ball((0, 0, 0), (.36, .34, .16), "#7a3c48", sub=1, smooth=True)
+    b.tube([(0, 0, 0), (.06, .05, .5), (.28, .1, .95)], [.17, .13, .01], "#e6d2b4", segs=6, smooth=True)
+    b.tube([(-.2, .16, 0), (-.26, .24, .3), (-.2, .36, .5)], [.09, .07, .01], "#e6d2b4", segs=5, smooth=True)
+    return [b]
+
+
+def eyestalk():
+    b = Part("Body")
+    for x, y, h, r in ((0, 0, .75, .17), (.3, .14, .42, .12)):
+        b.tube([(x, y, 0), (x + .08, y, h * .5), (x, y, h)], [.08, .05, .05], "#a84a5c", segs=5, smooth=True)
+        b.ball((x, y, h + r * .6), r, "#f0d8c0", sub=1, smooth=True)
+        b.ball((x, y + r * .55, h + r * .95), r * .55, "#ff6a3c", sub=1, glow=True)
     return [b]
 
 
@@ -679,11 +1017,27 @@ MODELS = {
     "ore_a": lambda: crystal("#8ff3ff", "#2a86b8", 50, 6, .85, 1.7),
     "ore_b": lambda: crystal("#8ff3ff", "#2a86b8", 54, 5, .8, 1.45),
     "vent": vent, "money": money,
-    "rock_a": lambda: rock(80, (1.5, 1.3, 1.5)), "rock_b": lambda: rock(85, (2.0, 1.4, 1.1)),
-    "spire": spire, "arch": arch, "plant": plant,
+    "rock_a": lambda: boulder(80, (1.1, 1.0, .9)), "rock_b": lambda: boulder(85, (1.25, .9, .7)),
+    "spire": spire, "arch": arch, "rubble": rubble,
+    "mesa_a": lambda: mesa(90, 1.25), "mesa_b": lambda: mesa(93, .8),
+    "ice_a": lambda: ice(100, 6, 1.5), "ice_b": lambda: ice(104, 5, 1.0),
+    "mossy_a": lambda: boulder(110, (1.0, 1.0, .95), "#8ba063"), "mossy_b": lambda: boulder(117, (1.2, .85, .7), "#8ba063"),
+    "basalt_a": lambda: basalt(120, 1.45), "basalt_b": lambda: basalt(124, .85),
+    "ribs": ribs, "growth": growth, "fangs_a": lambda: fangs(130, 5, 1.5), "fangs_b": lambda: fangs(134, 4, 1.0),
 }
+PROPS = {
+    "scrub": lambda: tuft(200, 9, "#a8894e", "#d9bd74", .62, .5), "cactus": cactus, "stones": lambda: stones(210, "#a58a74"),
+    "snowdrift": snowdrift, "frost_grass": lambda: tuft(203, 9, "#5f94a8", "#c4eef2", .55, .35), "ice_chip": ice_chip,
+    "fern": fern, "mushrooms": mushrooms, "reeds": lambda: tuft(206, 8, "#4d7a44", "#a9cf62", 1.0, .25),
+    "ember": ember, "stump": stump, "slag": lambda: stones(214, "#6d6266"),
+    "tendrils": tendrils, "pods": pods, "polyps": polyps,
+    "tooth": tooth, "eyestalk": eyestalk, "scab": lambda: stones(218, "#8a4c58"),
+}
+MODELS |= PROPS
 
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
+    only = [a for a in sys.argv[1:] if a in MODELS]    # name models to rebuild just those
     for n, fn in MODELS.items():
-        export(n, fn())
+        if not only or n in only:
+            export(n, fn())

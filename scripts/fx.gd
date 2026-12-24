@@ -1,6 +1,11 @@
 class_name Fx
 extends Node3D
 ## Short-lived effects. All of them are pooled and capped, so big fights stay cheap.
+## Glows, sparks, smoke and dust are two MultiMeshes whose particles move in the vertex
+## shader: they cost something only at the moment they start.
+
+const MAX_GLOW := 640
+const MAX_SMOKE := 384
 
 var enabled := DisplayServer.get_name() != "headless"
 var live: Array = []          # {n, t, life, kind, ...}
@@ -10,7 +15,13 @@ var _ring_mat := ShaderMaterial.new()
 var _box := BoxMesh.new()
 var _ball := SphereMesh.new()
 var _quad := QuadMesh.new()
-var _spark := BoxMesh.new()
+var _now := 0.0
+var _glow: MultiMeshInstance3D
+var _smoke: MultiMeshInstance3D
+var _next := [0, 0]
+var _glint_t := 0.0
+var _beam_mat := ShaderMaterial.new()
+var _quad_up := QuadMesh.new()
 
 
 func _init() -> void:
@@ -18,7 +29,89 @@ func _init() -> void:
 	_ball.radial_segments = 10
 	_ball.rings = 5
 	_quad.orientation = PlaneMesh.FACE_Y
-	_spark.size = Vector3.ONE * 0.16
+	_beam_mat.shader = preload("res://shaders/beam.gdshader")
+	if enabled:
+		_glow = _swarm(MAX_GLOW, preload("res://shaders/puff.gdshader"))
+		_smoke = _swarm(MAX_SMOKE, preload("res://shaders/puff_smoke.gdshader"))
+
+
+func _swarm(count: int, shader: Shader) -> MultiMeshInstance3D:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = QuadMesh.new()
+	mm.instance_count = count
+	for i in count:
+		mm.set_instance_transform(i, Transform3D(Basis(Vector3.ZERO, Vector3.ZERO, Vector3(0.01, -9, 0)), Vector3.ZERO))
+	var mat := ShaderMaterial.new()
+	mat.shader = shader
+	mat.render_priority = 10
+	var m := MultiMeshInstance3D.new()
+	m.multimesh = mm
+	m.material_override = mat
+	m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	m.custom_aabb = AABB(Vector3(-500, -500, -500), Vector3(1000, 1000, 1000))
+	add_child(m)
+	return m
+
+
+## Starts one particle. stretch > 0 makes a hard spark or chip, 0 a soft puff that slows down.
+func puff(smoke: bool, at: Vector3, vel: Vector3, size0: float, size1: float, life: float, col: Color, gravity := 0.0, stretch := 0.0, delay := 0.0) -> void:
+	if not enabled:
+		return
+	var mm := (_smoke if smoke else _glow).multimesh
+	var i: int = _next[int(smoke)]
+	_next[int(smoke)] = (i + 1) % mm.instance_count
+	mm.set_instance_transform(i, Transform3D(Basis(vel, Vector3(size0, size1, gravity), Vector3(life, _now + delay, stretch)), at))
+	mm.set_instance_color(i, col)
+
+
+func _around(spread: float, up: float) -> Vector3:
+	var a := randf() * TAU
+	return Vector3(cos(a) * spread, up, sin(a) * spread) * randf_range(0.4, 1.0)
+
+
+## Dust rolling outwards over the ground.
+func dust(p: Vector2, r: float, col := Color("c9ac90"), n := 8) -> void:
+	for i in n:
+		var a := TAU * i / n + randf() * 0.6
+		var v := Vector3(cos(a), 0.12, sin(a))
+		puff(true, Vector3(p.x, 0.25, p.y) + v * r * 0.6, v * r * randf_range(2.0, 4.0), r * 0.25, r * randf_range(0.5, 0.8),
+			randf_range(0.8, 1.4), Color(col, 0.6))
+
+
+## One moment of engine flame under something that flies, with dust when it is near the ground.
+func thrust(at: Vector3, r: float) -> void:
+	puff(false, at, Vector3(0, -14, 0), 0.95 * r, 0.25 * r, 0.34, Color(1.0, 0.55, 0.2))
+	puff(false, at, Vector3(0, -8, 0), 0.5 * r, 0.15 * r, 0.2, Color(0.8, 0.92, 1.0))
+	if at.y < 16.0:
+		var near := 1.0 - at.y / 16.0
+		puff(false, Vector3(at.x, 0.3, at.z), Vector3.ZERO, 1.2 * r, 1.7 * r, 0.25, Color(1.0, 0.6, 0.3, 0.5 * near))
+		if randf() < 0.35 + 0.5 * near:
+			dust(Vector2(at.x, at.z), r * (1.0 + near), Color("d8bfa4"), 1)
+
+
+## Faint pillar of light over an unopened chest. Parent it to the chest's ring.
+func chest_beam(parent: Node3D, col: Color, tall: float) -> void:
+	if not enabled:
+		return
+	var m := MeshInstance3D.new()
+	m.mesh = _quad_up
+	m.material_override = _beam_mat
+	m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	m.set_instance_shader_parameter(&"color", Color(col, 0.8))
+	parent.add_child(m)
+	m.scale = Vector3(0.55, tall, 0.55)
+	m.position.y = tall * 0.5
+
+
+func _glints() -> void:
+	var w := get_parent() as World
+	if w == null:
+		return
+	for c in w.chests:
+		if is_instance_valid(c) and c.visible and not c.opened and randf() < 0.55:
+			puff(false, Vector3(c.pos.x, 0.4, c.pos.y) + _around(1.0, 0.0), Vector3(0, 3.2, 0), 0.24, 0.05, 1.1, DB.CHESTS[c.tier].color)
 
 
 func make_ring(size: float, col: Color, width: float, fill := 0.0) -> MeshInstance3D:
@@ -62,46 +155,27 @@ func tracer(a: Vector3, b: Vector3, col: Color, thick := 0.07) -> void:
 
 
 func burst(at: Vector3, col: Color, size := 1.0, sparks := 8) -> void:
-	if not enabled or live.size() > 260:
+	if not enabled:
 		return
-	var m := _mesh("ball", _ball)
-	m.position = at
-	m.scale = Vector3.ONE * size * 0.3
-	live.append({n = m, t = 0.0, life = 0.26, kind = "ball", col = col, size = size})
-	if sparks <= 0:
+	puff(false, at, Vector3.ZERO, size * 0.8, size * 1.75, 0.28, Color(col, 0.85))
+	puff(false, at, Vector3.ZERO, size * 0.6, size * 1.1, 0.2, Color(1, 0.95, 0.85))
+	for i in sparks:
+		puff(false, at, _around(4.5, randf_range(2, 7)) * sqrt(size), 0.13, 0.05, randf_range(0.4, 0.8), col.lightened(0.2), 14.0, 1.6)
+	if size < 1.4:
 		return
-	var pool: Array = _pool.get_or_add("sparks", [])
-	var p: CPUParticles3D
-	if pool.is_empty():
-		p = CPUParticles3D.new()
-		p.mesh = _spark
-		p.one_shot = true
-		p.explosiveness = 1.0
-		p.direction = Vector3.UP
-		p.spread = 80.0
-		p.gravity = Vector3(0, -14, 0)
-		p.lifetime = 0.6
-		p.scale_amount_min = 0.5
-		var c := Curve.new()
-		c.add_point(Vector2(0, 1))
-		c.add_point(Vector2(1, 0))
-		p.scale_amount_curve = c
-		var mat := StandardMaterial3D.new()
-		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		p.material_override = mat
-		p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		add_child(p)
-	else:
-		p = pool.pop_back()
-	p.position = at
-	p.amount = sparks
-	p.initial_velocity_min = 2.5 * sqrt(size)
-	p.initial_velocity_max = 6.5 * sqrt(size)
-	p.scale_amount_max = 1.0 + size * 0.4
-	p.material_override.albedo_color = col
-	p.restart()
-	p.emitting = true
-	live.append({n = p, t = 0.0, life = 0.7, kind = "sparks"})
+	var grey := col.lerp(Color("4a4244"), 0.72)
+	for i in 2 + int(size * 1.5):
+		puff(true, at + _around(size * 0.35, 0.0), _around(size * 1.6, size * 1.3), size * 0.3, size * randf_range(0.7, 1.05),
+			randf_range(0.7, 1.3), Color(grey, 0.8 if size > 2.8 else 0.45))
+	if size < 2.8:
+		return
+	# something big: chunks fly off and it keeps blowing up for a moment
+	for i in 10:
+		puff(true, at, _around(7.0, randf_range(5, 10)), 0.22, 0.16, 1.1, grey.darkened(0.25), 15.0, 0.5)
+	for i in 4:
+		var q := at + _around(size * 0.7, randf_range(-0.3, 0.5))
+		puff(false, q, Vector3.ZERO, size * 0.4, size * 1.3, 0.36, Color("ffb35a"), 0.0, 0.0, 0.08 + 0.1 * i)
+		puff(true, q, Vector3(0, 4, 0), size * 0.3, size * 0.8, 1.3, Color(grey, 0.8), 0.0, 0.0, 0.12 + 0.1 * i)
 
 
 func ring_burst(p: Vector2, r: float, col: Color, life := 0.45) -> void:
@@ -133,7 +207,8 @@ func beam(p: Vector2, col: Color) -> void:
 	if not enabled:
 		return
 	tracer(Vector3(p.x, 0, p.y), Vector3(p.x + 4, 34, p.y - 8), col, 0.7)
-	live[-1].life = 0.3
+	if not live.is_empty():
+		live[-1].life = 0.3
 	burst(Vector3(p.x, 0.5, p.y), col, 3.0, 16)
 	ring_burst(p, 3.0, col)
 
@@ -144,6 +219,14 @@ func text(at: Vector3, s: String, col: Color) -> void:
 
 
 func _process(delta: float) -> void:
+	if enabled:
+		_now += delta
+		_glow.material_override.set_shader_parameter(&"now", _now)
+		_smoke.material_override.set_shader_parameter(&"now", _now)
+		_glint_t -= delta
+		if _glint_t <= 0:
+			_glint_t = 0.3
+			_glints()
 	for i in range(live.size() - 1, -1, -1):
 		var e: Dictionary = live[i]
 		e.t += delta
@@ -153,16 +236,12 @@ func _process(delta: float) -> void:
 			if e.kind == "tele":
 				e.n.queue_free()
 			else:
-				if e.kind != "sparks":
-					e.n.visible = false
+				e.n.visible = false
 				_pool.get_or_add(e.kind, []).append(e.n)
 			continue
 		match e.kind:
 			"tracer":
 				e.n.material_override.albedo_color = Color(e.col, 1.0 - k)
-			"ball":
-				e.n.scale = Vector3.ONE * e.size * (0.4 + 0.9 * sqrt(k))
-				e.n.material_override.albedo_color = Color(e.col, (1.0 - k) * 0.9)
 			"ring":
 				var s: float = e.size * (0.25 + 0.75 * sqrt(k))
 				e.n.scale = Vector3(s, 1, s)

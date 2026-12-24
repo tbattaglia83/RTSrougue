@@ -22,6 +22,7 @@ func setup(w: World, tier_: String, at: Vector2) -> void:
 	add_child(model)
 	ring = w.fx.make_ring(3.6, DB.CHESTS[tier].color, 0.05)
 	ring.position.y = 0.05
+	w.fx.chest_beam(ring, DB.CHESTS[tier].color, {small = 4.0, large = 6.0, legend = 9.0}[tier])
 	add_child(ring)
 
 
