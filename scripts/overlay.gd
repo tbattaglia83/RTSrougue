@@ -51,23 +51,40 @@ func _draw() -> void:
 	for t in w.fx.texts:
 		var p := c.cam.unproject_position(t.p + Vector3(0, 1.0 + t.t * 1.6, 0))
 		_label(p, t.s, Color(t.col, 1.0 - t.t / 1.1), 20)
-	# rally points and queued orders
+	# rally points and queued orders. Units sent to the same place share one line from their middle.
+	var trips := {}
 	for e in c.sel:
 		if not Entity.ok(e) or e.team != DB.PLAYER:
 			continue
 		if e.is_building:
 			if e.rally != Vector2.INF:
 				_line(e.pos, e.rally, Color("7dffa0"))
-		elif c.sel.size() <= 24:
-			var from: Vector2 = e.pos
-			for o in e.orders:
-				var to: Variant = o.get("p", null)
-				if o.has("t") and Entity.ok(o.t): to = o.t.pos
-				if o.has("c") and is_instance_valid(o.c): to = o.c.pos
-				if to == null:
-					continue
-				_line(from, to, Color("ff5a5a") if o.k in ["attack", "amove"] else Color("7dffa0"))
-				from = to
+			continue
+		var stops: Array = []
+		var key := ""
+		for o in e.orders:
+			var to: Variant = o.get("p", null)
+			if o.has("t") and Entity.ok(o.t): to = o.t.pos
+			if o.has("c") and is_instance_valid(o.c): to = o.c.pos
+			if to == null:
+				continue
+			stops.append([to, Color("ff5a5a") if o.k in ["attack", "amove"] else Color("7dffa0")])
+			# places in a formation lie side by side, so a rough place is enough
+			key += "%s%d,%d " % [o.k, roundi(to.x / 9.0), roundi(to.y / 9.0)]
+		if key == "":
+			continue
+		if not trips.has(key):
+			trips[key] = {n = 0, from = Vector2.ZERO, stops = stops.map(func(x): return [Vector2.ZERO, x[1]])}
+		var trip: Dictionary = trips[key]
+		trip.n += 1
+		trip.from += e.pos
+		for i in stops.size():
+			trip.stops[i][0] += stops[i][0]
+	for trip in trips.values():
+		var from: Vector2 = trip.from / trip.n
+		for x in trip.stops:
+			_line(from, x[0] / trip.n, x[1])
+			from = x[0] / trip.n
 	if w.phase == World.Phase.PLAY:
 		if w.time - w.under_attack_t < 8.0:
 			_pointer(w.under_attack_pos, "Base")

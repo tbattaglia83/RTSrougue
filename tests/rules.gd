@@ -1297,6 +1297,13 @@ func _stages() -> void:
 		Run.stage = trial
 		await next_stage()
 		var x := ", stage %d" % Run.stage
+		var crew: Array = w.mine().filter(func(e): return not e.is_building)
+		var piled := 0
+		for i in crew.size():
+			for k in i:
+				piled += int(crew[i].air == crew[k].air and crew[i].pos.distance_to(crew[k].pos) < (crew[i].radius + crew[k].radius) * 0.9)
+		ok("Units come down side by side" + x, piled == 0, "%d pairs overlap" % piled)
+		ok("and clear of ore" + x, crew.all(func(u): return w.nodes.all(func(n): return n.pos.distance_to(u.pos) > u.radius + 1.0)))
 		ok("All buildings carried" + x, w.mine().filter(func(e): return e.is_building).size() == 8)
 		var hb := alive("barracks", DB.PLAYER).filter(func(e): return e.progress < 1)
 		ok("Half-built stays half-built" + x, hb.size() == 1 and is_equal_approx(hb[0].progress, 0.4))

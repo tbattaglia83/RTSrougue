@@ -1400,13 +1400,18 @@ func _land() -> void:
 			var b := place_building(DB.PLAYER, s.type, at, s.progress)
 			b.hp = b.max_hp * minf(1.0, s.hp + 0.35)
 		var i := 0
+		var parked: Array = []
 		# the Core always has a few spare Rigs, so a stage never starts without an economy
 		var crew := Run.saved_units.duplicate()
 		for n in 3 - crew.filter(func(s): return s.type == "worker").size():
 			crew.append({type = "worker", hp = 1.0})
 		for s in crew:
-			var a := i * 2.4
-			var u := spawn_unit(DB.PLAYER, s.type, nearest_free(START + Vector2.from_angle(a) * (4.5 + 0.55 * sqrt(i) * 1.6)))
+			var u := spawn_unit(DB.PLAYER, s.type, nearest_free(START + Vector2.from_angle(i * 2.4) * 4.5))
+			# Rigs stay at the Core, the army stands together on the side the hive comes from
+			var home := START if s.type == "worker" else START + (Vector2(SIZE, SIZE) / 2 - START).normalized() * 13.0
+			u.pos = _parking(u, home, parked)
+			u.prev = u.pos
+			parked.append(u)
 			u.hp = u.max_hp * minf(1.0, s.hp + 0.35)
 			i += 1
 	for e in ents:
@@ -1416,6 +1421,22 @@ func _land() -> void:
 			else:
 				e.position_lift = 45.0
 	Sfx.play("engines")
+
+
+## A place for a unit to come down near `home`, clear of buildings, ore and those already there.
+func _parking(u: Unit, home: Vector2, parked: Array) -> Vector2:
+	for i in 900:
+		var p := home + Vector2.from_angle(i * 2.4) * 0.45 * sqrt(i)
+		if solid(p) or nodes.any(func(n): return n.pos.distance_to(p) < 2.2 + u.radius):
+			continue
+		if parked.any(func(o): return o.air == u.air and o.pos.distance_to(p) < o.radius + u.radius + 0.35):
+			continue
+		var tight := false
+		for k in 8:
+			tight = tight or solid(p + Vector2.from_angle(TAU * k / 8) * (u.radius + 0.3))
+		if not tight:
+			return p
+	return u.pos
 
 
 ## Where a carried building comes down: its old place if that is free, on the map and

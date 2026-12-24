@@ -51,6 +51,23 @@ func _ready() -> void:
 		c.select(w.mine("worker").slice(0, 3))
 		await get_tree().create_timer(0.5).timeout
 		await snap("start")
+	elif what == "carried":
+		# the second landing, with a grown base and army
+		for t in ["barracks", "foundry", "habitat", "habitat", "turret", "workshop", "airfield"]:
+			w.place_building(0, t, w.find_spot(t, World.START + Vector2(9, -4)))
+		for t in {worker = 12, trooper = 13, mender = 6, crawler = 5, gunship = 2}:
+			for i in {worker = 12, trooper = 13, mender = 6, crawler = 5, gunship = 2}[t]:
+				w.spawn_unit(0, t, w.nearest_free(World.START + Vector2(14, 6)))
+		w.phase = World.Phase.CLEARED
+		w.lift_off()
+		Run.stage = 2
+		await main.load_stage()
+		main.controls.zoom = 50.0
+		main.controls.focus = World.START + Vector2(6, -3)
+		skip(4.2)
+		main.controls.zoom = 50.0
+		await get_tree().create_timer(0.8).timeout
+		await snap("carried")
 	elif what == "tech":
 		w.reveal_all()
 		var spots := {barracks = Vector2(-9, -3), workshop = Vector2(-6.5, 4.5), airfield = Vector2(-1, -6), uplink = Vector2(5.5, -3), mortar = Vector2(6, 2.5), turret = Vector2(8.5, 4.5)}
