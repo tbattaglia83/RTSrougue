@@ -18,6 +18,7 @@ var _fade_tw: Tween
 
 func _ready() -> void:
 	add_child(Portraits.new())
+	add_child(Coop.new(self))
 	var top := CanvasLayer.new()
 	top.layer = 50
 	add_child(top)
@@ -184,7 +185,14 @@ func _run_over(won: bool) -> void:
 
 
 # --------------------------------------------------------------------- menu
+func open_lobby(message := "") -> void:
+	var l := Lobby.new()
+	l.message = message
+	menu.add_child(l)
+
+
 func show_menu() -> void:
+	Net.leave()
 	_job += 1
 	_starting = false
 	clear_game()
@@ -231,7 +239,7 @@ func show_menu() -> void:
 		var f := UI.button("Play with friends", 24, UI.GOLD)
 		f.custom_minimum_size = Vector2(250, 58)
 		f.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-		f.pressed.connect(func(): r.add_child(Lobby.new()))
+		f.pressed.connect(open_lobby)
 		v.add_child(f)
 	v.add_child(_space(14))
 	var row2 := HBoxContainer.new()

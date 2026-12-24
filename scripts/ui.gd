@@ -11,6 +11,7 @@ const GOOD := Color("7dffa0")
 const BAD := Color("ff6a5a")
 const ORE := Color("6ff2ff")
 const FLUX := Color("7dffa0")
+const PLAYERS := [Color("ffc04d"), Color("6fb7ff"), Color("d29bff")]   # by seat in co-op, the host first
 
 static var bold: Font = preload("res://assets/fonts/ChakraPetch-Bold.ttf")
 

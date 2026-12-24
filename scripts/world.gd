@@ -138,8 +138,17 @@ func command(player: int, cmd: Variant) -> bool:
 	if events:
 		if not ok and player != Run.me:
 			events.refuse(player, why)
+		if ok:
+			events.ordered(player, cmd)
 		events.close()
 	return ok
+
+
+## Marks where another player sent something, with their name.
+func show_order(player: int, at: Vector2) -> void:
+	var col: Color = UI.PLAYERS[player % UI.PLAYERS.size()]
+	fx.ring_burst(at, 1.3, col, 0.8)
+	fx.text(Vector3(at.x, 0.5, at.y), Run.player_name(player), col)
 
 
 ## What is missing for this building, or "".
@@ -1234,7 +1243,7 @@ func _puppet_step(dt: float) -> void:
 		ai.wave_t -= dt
 	for e in ents:
 		if not e.is_building:
-			e.puppet_tick(dt, _gap)
+			e.puppet_tick(dt, _gap * 1.25)     # a little slow, so that nobody stops when a report is late
 			if e.type == "pod" and Entity.ok(boss) and boss.shell_t > 0:
 				e.model.scale = Vector3.ONE * e.d.scale * lerpf(1.7, 1.0, boss.shell_t / Boss.POD_TIME)
 			continue

@@ -37,7 +37,7 @@ extends RefCounted
 ## The guest builds the same map from stage and seed (scenery included), then the lists above settle
 ## every difference, such as rocks one PC rounded differently or things that died before it joined.
 
-const VERSION := 1
+const VERSION := 2
 
 # unit flags
 const ENEMY := 1

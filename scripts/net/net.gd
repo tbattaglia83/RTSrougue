@@ -1,16 +1,14 @@
 extends Node
-## Online co-op: hosting, joining, who is here, what to do when somebody's connection drops, and the four kinds
-## of message the game needs. The host's PC runs the real game. Guests send commands and are told what happened.
-## It knows nothing about the game itself.
+## Online co-op: hosting, joining, who is here, what to do when somebody's connection drops, and the three kinds
+## of message the game needs, all plain bytes. It knows nothing about the game: coop.gd joins the two.
 ##
-##   guest to host     send_command(Dictionary)      arrives as command_received(player id, command)
-##   host to guests    send_snapshot(bytes)          arrives as snapshot_received(bytes); some may go missing
-##                     send_event(anything)          arrives as events_received(list), all of them, in order
-##                     send_full_state(bytes)        arrives as full_state_received(bytes), any size
+##   guest to host     send_command(bytes)           arrives as command_received(player id, bytes)
+##   host to guests    send_snapshot(bytes)          arrives as snapshot_received(bytes)
+##                     send_full_state(bytes, id)    arrives as full_state_received(bytes), any size
 ##
-## The host fills in a snapshot when snapshot_due asks for one. Events wait for it and leave in the same message,
-## because the relay's daily limit counts messages: hours of play a day = 555 / messages per second.
-## Without a session send_command still arrives, from player 1, so single-player can use the same path.
+## Everything arrives, once and in order, also after a cut. The host answers snapshot_due with a snapshot. If its
+## line can't keep up, snapshot_due comes less often. The relay's daily limit counts messages, not bytes:
+## hours of play a day = 555 / messages per second.
 ##
 ## Switches for tests, after "--":  --relay=ws://127.0.0.1:8787  --name=Ana  --port=0 (host by code only)
 
@@ -18,20 +16,21 @@ extends Node
 signal roster_changed
 ## The host's code arrived, changed or was lost. See code() and code_failed().
 signal code_changed
-## The host pressed Start. Comes on every copy, with what choose() was last given.
+## The host pressed Start, or this copy was let into a game that is already running. Comes on every copy, with
+## what choose() was last given.
 signal started(settings: Dictionary)
 ## Joining failed, or the session is over. Not sent after leave(). The message is for the player to read.
 signal ended(message: String)
 ## Something the host should know that ends nothing.
 signal notice(message: String)
-## A player is gone for good. Only on the host.
+## Only on the host, while playing: someone new was let in, or is gone for good.
+signal player_joined(id: int)
 signal player_left(id: int, who: String)
 ## Someone was cut off, or is back. See waiting_for().
 signal waiting_changed
-signal command_received(from: int, command: Dictionary)
+signal command_received(from: int, data: PackedByteArray)
 signal snapshot_due
 signal snapshot_received(data: PackedByteArray)
-signal events_received(events: Array)
 signal full_state_received(data: PackedByteArray)
 
 enum State {OFF, JOINING, LOBBY, PLAYING}
@@ -43,11 +42,15 @@ const NAME_LENGTH := 14
 const NAME_FILE := "user://name.txt"
 const BUILD_FILE := "res://scripts/net/build_id.gd"
 ## Raise this when the messages change, so that older copies are told instead of misunderstanding them.
-const PROTOCOL := 1
-const SNAPSHOT_EVERY := 1.0 / 8
+const PROTOCOL := 2
+const SNAPSHOT_STEPS := 4       # physics steps between snapshots: 7.5 a second
 ## Commands given within this many seconds of each other travel together
 const COMMAND_EVERY := 0.1
 const MOST_COMMANDS := 64
+const BIGGEST_COMMAND := 16000
+## The host takes this many commands a second from each guest, and this many in one go. The rest is dropped.
+const COMMAND_RATE := 20.0
+const COMMAND_BURST := 60.0
 ## Seconds to wait for an answer, and then to be let in
 const ANSWER_WAIT := 12.0
 const HELLO_WAIT := 6.0
@@ -56,17 +59,22 @@ const STANDSTILL := 0.0001
 
 const OLD_VERSION := "Your versions of the game are different.\nEveryone needs the newest download."
 const NO_RELAY := "The join code service didn't answer.\nCheck your internet connection, then try again."
-const SHUT := "That game is full or has already started."
+const SHUT := "That game is full."
 
 var state := State.OFF
 ## Player id -> name, the same on every copy. The host is 1.
 var players := {}
+## Player id -> seat, 0 to 2, the same on every copy. The host has 0. Someone who comes back under the same name
+## gets the same seat, though their id is a new one.
+var seats := {}
 ## What the host picked in the lobby
 var settings := {}
 var my_name := "Player"
 ## For tests: a relay other than the usual one, another version, and not touching the clock
 var by_way_of := ""
 var version_is := ""
+## Set by the game: copies where this differs can't play together
+var game_version := ""
 var keep_clock := false
 
 var _port := PORT
@@ -77,11 +85,11 @@ var _others_away: Array = []    # guest: other guests who were cut off, as the h
 var _others_until := 0          # and when the wait for them ends
 var _was_waiting := false
 var _last := 0
-var _since_snapshot := 0.0
+var _steps := 0
 var _since_command := 0.0
 var _commands: Array = []
-var _events: Array = []
-var _snapshot := PackedByteArray()
+var _allowance := {}            # host: guest -> [commands left, when that was]
+var _seat_of := {}              # host: name -> the seat they had
 var _counts: Array = []         # [time, messages so far], for the last ten seconds
 
 
@@ -132,6 +140,7 @@ func host() -> bool:
 	multiplayer.multiplayer_peer = peer
 	state = State.LOBBY
 	players = {1: my_name}
+	seats = {1: 0}
 	roster_changed.emit()
 	return true
 
@@ -170,7 +179,7 @@ func join(typed: String) -> void:
 	var attempt := _attempt
 	await _patience(ANSWER_WAIT)
 	if attempt == _attempt and multiplayer.multiplayer_peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTING:
-		_end(NO_RELAY if _peer != null else "No answer from %s.\nCheck the address, and that your friend is hosting." % typed.left(40))
+		end(NO_RELAY if _peer != null else "No answer from %s.\nCheck the address, and that your friend is hosting." % typed.left(40))
 
 
 ## Host, in the lobby: things everyone should see before the start, such as the difficulty.
@@ -184,11 +193,9 @@ func can_start() -> bool:
 	return _host and state == State.LOBBY and players.size() > 1 and waiting_for().is_empty()
 
 
-## Nobody new can join after this.
+## Friends can still join later with the same code, if there is a seat.
 func start() -> void:
 	if can_start():
-		multiplayer.multiplayer_peer.refuse_new_connections = true
-		_peer.want_code = false
 		_net_start.rpc(settings)
 
 
@@ -205,11 +212,12 @@ func leave() -> void:
 	state = State.OFF
 	_host = false
 	players = {}
+	seats = {}
 	settings = {}
 	_others_away = []
 	_commands = []
-	_events = []
-	_snapshot = PackedByteArray()
+	_allowance = {}
+	_seat_of = {}
 	_counts = []
 	_on_waiting()
 	if was != State.OFF:
@@ -264,32 +272,21 @@ static func clean_name(s: String) -> String:
 
 
 # --------------------------------------------------------------------- what the game sends
-func send_command(command: Dictionary) -> void:
-	if in_charge():
-		command_received.emit(1, command)
-	elif state == State.PLAYING:
-		_commands.append(command)
+func send_command(data: PackedByteArray) -> void:
+	if is_guest() and state == State.PLAYING:
+		_commands.append(data)
 
 
-## Host, in answer to snapshot_due. Only the newest one counts.
+## Host, in answer to snapshot_due.
 func send_snapshot(data: PackedByteArray) -> void:
-	if _host:
-		_snapshot = data
+	if _host and state == State.PLAYING and not multiplayer.get_peers().is_empty():
+		_net_snapshot.rpc(data)
 
 
-## Host. Anything a Dictionary or Array can hold, but no objects.
-func send_event(event: Variant) -> void:
-	if _host and state == State.PLAYING:
-		_events.append(event)
-
-
-## Host. Everything about a stage. Earlier events still arrive before it, later ones after it.
-func send_full_state(data: PackedByteArray) -> void:
-	if not _host or state != State.PLAYING or multiplayer.get_peers().is_empty():
-		return
-	_send_events()
-	_snapshot = PackedByteArray()
-	_net_full.rpc(data)
+## Host. Everything about a stage, for one guest or (0) all of them.
+func send_full_state(data: PackedByteArray, to := 0) -> void:
+	if _host and state == State.PLAYING and not multiplayer.get_peers().is_empty():
+		_net_full.rpc_id(to, data)
 
 
 ## Host: messages through the relay per second, from everyone together, over the last ten seconds.
@@ -306,35 +303,33 @@ func _process(_delta: float) -> void:
 	_last = now
 	if state != State.PLAYING:
 		return
-	_since_snapshot += delta
 	_since_command += delta
 	if _peer != null and (_counts.is_empty() or now - _counts[-1][0] >= 1000):
 		_counts.append([now, _peer.tally.sent + _peer.tally.heard])
 		if _counts.size() > 11:
 			_counts.pop_front()
-	if not _host:
-		if not _commands.is_empty() and _since_command >= COMMAND_EVERY:
-			_since_command = 0.0
-			_net_commands.rpc_id(1, _commands.slice(0, MOST_COMMANDS))
-			_commands = _commands.slice(MOST_COMMANDS)
-		return
-	if multiplayer.get_peers().is_empty():
-		_events = []
-		return
-	if _since_snapshot < SNAPSHOT_EVERY or not waiting_for().is_empty():
-		return
-	_since_snapshot = fmod(_since_snapshot, SNAPSHOT_EVERY)
-	snapshot_due.emit()
-	_send_events()
-	if not _snapshot.is_empty():
-		_net_snapshot.rpc(_snapshot)
-		_snapshot = PackedByteArray()
+	if not _host and not _commands.is_empty() and _since_command >= COMMAND_EVERY:
+		_since_command = 0.0
+		_net_commands.rpc_id(1, _commands.slice(0, MOST_COMMANDS))
+		_commands = _commands.slice(MOST_COMMANDS)
 
 
-func _send_events() -> void:
-	if not _events.is_empty():
-		_net_events.rpc(_events)
-		_events = []
+## In step with the game's own clock, so that snapshots are evenly apart in game time. Runs while paused, too.
+func _physics_process(_delta: float) -> void:
+	if not _host or state != State.PLAYING or players.size() < 2 or not waiting_for().is_empty():
+		return
+	_steps += 1
+	if _steps >= SNAPSHOT_STEPS and not _peer.behind():
+		_steps = 0
+		snapshot_due.emit()
+
+
+func _allowed(from: int) -> bool:
+	var now := Time.get_ticks_msec()
+	var a: Array = _allowance.get(from, [COMMAND_BURST, now])
+	var left := minf(COMMAND_BURST, a[0] + (now - a[1]) / 1000.0 * COMMAND_RATE)
+	_allowance[from] = [left - 1.0 if left >= 1.0 else left, now]
+	return left >= 1.0
 
 
 @rpc("any_peer", "reliable")
@@ -343,20 +338,14 @@ func _net_commands(list: Array) -> void:
 	if not _host or state != State.PLAYING or not players.has(from) or list.size() > MOST_COMMANDS:
 		return
 	for c in list:
-		if c is Dictionary:
+		if c is PackedByteArray and c.size() <= BIGGEST_COMMAND and _allowed(from):
 			command_received.emit(from, c)
 
 
-@rpc("authority", "unreliable_ordered")
+@rpc("authority", "reliable")
 func _net_snapshot(data: PackedByteArray) -> void:
 	if state == State.PLAYING:
 		snapshot_received.emit(data)
-
-
-@rpc("authority", "reliable")
-func _net_events(list: Array) -> void:
-	if state == State.PLAYING:
-		events_received.emit(list)
 
 
 @rpc("authority", "reliable")
@@ -374,7 +363,7 @@ func version() -> String:
 	var build := ""
 	if ResourceLoader.exists(BUILD_FILE):
 		build = load(BUILD_FILE).ID
-	return "%d/%s" % [PROTOCOL, build]
+	return "%d.%s/%s" % [PROTOCOL, game_version, build]
 
 
 static func versions_fit(a: String, b: String) -> bool:
@@ -390,7 +379,7 @@ func _on_connected() -> void:
 	_hello.rpc_id(1, my_name, version())
 	await _patience(HELLO_WAIT)
 	if attempt == _attempt and state == State.JOINING:
-		_end(OLD_VERSION)
+		end(OLD_VERSION)
 
 
 ## An old and a new game must both understand this one and _net_refused, so never change their shape.
@@ -403,8 +392,13 @@ func _hello(who: String, their_version: String) -> void:
 	if not versions_fit(version(), their_version):
 		why = "version"
 		notice.emit("%s tried to join, but has a different version of the game. Everyone needs the newest download." % clean_name(who))
-	elif state != State.LOBBY or players.size() >= MAX_PLAYERS:
-		why = "shut"
+	else:
+		# Whoever was cut off and has started the game again: their old place is theirs
+		var old: Variant = players.find_key(clean_name(who))
+		if old != null and _peer.away.has(old):
+			multiplayer.multiplayer_peer.disconnect_peer(old)
+		if players.size() >= MAX_PLAYERS:
+			why = "shut"
 	if why != "":
 		_net_refused.rpc_id(id, why)
 		_show_out(id, 1.0)
@@ -415,7 +409,14 @@ func _hello(who: String, their_version: String) -> void:
 		fresh = "%s %d" % [clean_name(who).left(NAME_LENGTH - 2), n]
 		n += 1
 	players[id] = fresh
+	var free := range(1, MAX_PLAYERS).filter(func(s): return s not in seats.values())
+	var unclaimed := free.filter(func(s): return s not in _seat_of.values())
+	var had: int = _seat_of.get(fresh, 0)
+	seats[id] = had if had in free else (unclaimed if not unclaimed.is_empty() else free)[0]
+	_seat_of[fresh] = seats[id]
 	_tell_roster()
+	if state == State.PLAYING:
+		player_joined.emit(id)
 
 
 ## Frees the place of someone who wasn't let in.
@@ -428,32 +429,38 @@ func _show_out(id: int, after: float) -> void:
 
 @rpc("authority", "reliable")
 func _net_refused(why: String) -> void:
-	_end_soon(OLD_VERSION if why == "version" else SHUT)
+	end_soon(OLD_VERSION if why == "version" else SHUT)
 
 
 func _tell_roster() -> void:
-	_net_roster.rpc(players, settings)
+	_net_roster.rpc(players, seats, settings, state == State.PLAYING)
 	roster_changed.emit()
 
 
 @rpc("authority", "reliable")
-func _net_roster(list: Dictionary, chosen: Dictionary) -> void:
+func _net_roster(list: Dictionary, places: Dictionary, chosen: Dictionary, playing: bool) -> void:
 	if state == State.JOINING:
 		state = State.LOBBY
 	players = list
+	seats = places
 	settings = chosen
+	if playing and state == State.LOBBY:
+		_begin()
 	roster_changed.emit()
 
 
 @rpc("authority", "call_local", "reliable")
 func _net_start(chosen: Dictionary) -> void:
-	if state != State.LOBBY:
-		return
+	if state == State.LOBBY:
+		settings = chosen
+		_begin()
+
+
+func _begin() -> void:
 	state = State.PLAYING
-	settings = chosen
-	_since_snapshot = 0.0
+	_steps = 0
 	_on_waiting()
-	started.emit(chosen)
+	started.emit(settings)
 
 
 func _on_peer_connected(id: int) -> void:
@@ -466,41 +473,44 @@ func _on_peer_disconnected(id: int) -> void:
 		return
 	var who: String = players[id]
 	players.erase(id)
+	seats.erase(id)
+	_allowance.erase(id)
 	_tell_roster()
 	player_left.emit(id, who)
 
 
 func _on_failed() -> void:
 	match _peer.why if _peer != null else -1:
-		Link.NO_ROOM: _end_soon("No game has that code.\nCheck the letters, and that your friend is still hosting.")
-		Link.FULL: _end_soon("That game is full.")
-		Link.KICKED: _end_soon(SHUT)
-		-1: _end_soon("No answer.\nCheck the address, and that your friend is hosting.")
-		_: _end_soon(NO_RELAY)
+		Link.NO_ROOM: end_soon("No game has that code.\nCheck the letters, and that your friend is still hosting.")
+		Link.FULL: end_soon("That game is full.")
+		Link.KICKED: end_soon(SHUT)
+		-1: end_soon("No answer.\nCheck the address, and that your friend is hosting.")
+		_: end_soon(NO_RELAY)
 
 
 func _on_host_gone() -> void:
 	if state == State.JOINING:
-		_end_soon(SHUT)
+		end_soon(SHUT)
 	elif _peer == null or _peer.why == Link.HOST_LEFT:
-		_end_soon("The host has left, so the game is over.")
+		end_soon("The host has left, so the game is over.")
 	elif _peer.why == Link.KICKED:
-		_end_soon("The game went on without you.")
+		end_soon("The game went on without you.")
 	elif _peer.why == Link.NO_ROOM:
-		_end_soon("You were cut off too long to get back into the game.")
+		end_soon("You were cut off too long to get back into the game.")
 	else:
-		_end_soon("The connection was lost and didn't come back.")
+		end_soon("The connection was lost and didn't come back.")
 
 
 ## Not straight away: Godot is still busy with the connection that this throws out.
-func _end_soon(message: String) -> void:
+func end_soon(message: String) -> void:
 	var attempt := _attempt
 	(func():
 		if attempt == _attempt:
-			_end(message)).call_deferred()
+			end(message)).call_deferred()
 
 
-func _end(message: String) -> void:
+## Ends the session on this copy, and tells the player why.
+func end(message: String) -> void:
 	leave()
 	ended.emit(message)
 

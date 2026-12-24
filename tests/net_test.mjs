@@ -1,17 +1,20 @@
 // Tests online play on this PC: a relay, a bad connection, and up to three headless copies of the game.
 //
-//   node tests/net_test.mjs [three] [cases] [cut]      all of them if none is named
+//   node tests/net_test.mjs [play] [cases] [cut]      all of them if none is named
 //
+// play: three copies of the real game. With SHOTS=C:/some/folder they run in windows (off the screen) and leave
+// pictures of the same moment there.   cases: joining and leaving.   cut: nothing is lost on a bad line.
 // GODOT is the path to Godot 4.8. WRANGLER is the path to wrangler/bin/wrangler.js, if npm's cache has none.
 // It uses ports 8787 and 8800 to 8803, and stops only what it started.
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const godot = process.env.GODOT ?? "godot";
+const shots = process.env.SHOTS;
 const dir = mkdtempSync(path.join(tmpdir(), "nettest-")).replaceAll("\\", "/");
 const wait = (secs) => new Promise((done) => setTimeout(done, secs * 1000));
 const started = [];
@@ -67,43 +70,61 @@ async function alone(scene, ...args) {
 	for (const l of complaints(p).slice(0, 10)) console.log("     ", l);
 }
 
-async function three() {
+// Three copies play stage 1, lift off, land on stage 2 and lose. On the way: slow and uneven lines for both guests,
+// a pause, a cut, a guest who leaves and comes back, and a guest whose game crashes and is started again.
+async function play() {
 	await bother("cut?line=all&down=0");
-	const copies = ["Tim", "Ana", "Ben"].map((who, i) =>
-		game("net_test", `--relay=ws://127.0.0.1:${8801 + i}`, `--name=${who}`, `--out=${who}`, `--dir=${dir}`, `--role=${i ? "guest" : "host"}`),
-	);
-	while (!existsSync(`${dir}/code.txt`)) await wait(0.1);
-	await wait(2);
-	// The 150 KB stages leave at 1, 19 and 45 seconds, so some cuts fall right into one
-	const plan = [
-		[8, "cut?line=1&down=5"], [18.9, "cut?line=0&down=4"], [31, "stall?line=2&down=2"],
-		[44.95, "cut?line=2&down=1"], [45.4, "cut?line=1&down=0.5"], [55, "cut?line=all&down=3"], [62, "cut?line=0&down=0"],
-	];
-	const from = Date.now();
-	for (const [at, how] of plan) {
-		await wait(at - (Date.now() - from) / 1000);
-		await bother(how);
+	const copy = (who, i, ...more) =>
+		run(godot, [...(shots ? ["--position", `${9000 + i * 100},9000`, "--audio-driver", "Dummy"] : ["--headless"]), "--path", ".", "res://tests/coop_test.tscn", "--",
+			"--port=0", `--relay=ws://127.0.0.1:${8801 + i}`, `--name=${who}`, `--out=${who}`, `--dir=${dir}`, `--role=${i ? "guest" : "host"}`,
+			...(shots ? ["--shots"] : []), ...more]);
+	const heard = async (p, what, secs = 60) => {
+		for (let i = 0; !p.text.includes(what); i++) {
+			if (i > secs * 10 || p.exitCode !== null) throw new Error(`never came: ${what}\n${p.text.slice(-1500)}`);
+			await wait(0.1);
+		}
+	};
+	const host = copy("Tim", 0);
+	const ana = copy("Ana", 1);
+	let ben = copy("Ben", 2);
+	await heard(host, "host at 12");
+	await bother("lag?line=1&ms=50&jitter=100");
+	await bother("lag?line=2&ms=25&jitter=50");
+	await heard(host, "host at 40");
+	await bother("cut?line=1&down=4");
+	await heard(host, "host at 78", 90);
+	say(ben.text.includes("Ben knocks"), "Ben left and knocked again");
+	ben.kill();
+	await wait(3);
+	ben = copy("Ben", 2, "--again");
+	await heard(host, "the core falls", 120);
+	await Promise.all([host, ana, ben].map((p) => p.over));
+	for (const p of [host, ana, ben]) for (const l of complaints(p).slice(0, 10)) console.log("     ", l);
+	const [h, ...guests] = ["Tim", "Ana", "Ben"].map((who) => JSON.parse(readFileSync(`${dir}/${who}.json`, "utf8")));
+	say(!h.wrong.length, `no script errors at the host ${h.wrong}`);
+	for (const [i, g] of guests.entries()) {
+		const who = ["Ana", "Ben, the second time"][i];
+		say(!g.wrong.length, `no script errors for ${who} ${g.wrong}`);
+		const times = Object.keys(g.seen);
+		const both = times.filter((t) => h.seen[t]);
+		const off = both.filter((t) => g.seen[t].some((v, i) => (i < 11 ? v !== h.seen[t][i] : Math.abs(v - h.seen[t][i]) > 0.3)));
+		say(both.length > 100 && both.length > times.length * 0.95 && !off.length, `${both.length} of ${times.length} moments compared with the host, ${off.length} differ`);
+		if (off.length) console.log("     ", off[0], JSON.stringify(g.seen[off[0]]), JSON.stringify(h.seen[off[0]]));
+		say(["1 ", "2 "].every((s) => both.some((t) => t.startsWith(s))), "on both stages");
+		say(g.said.includes("RUN OVER false"), "saw the end of the run");
+		say(g.ended.at(-1) === "The host has left, so the game is over.", `was told: ${g.ended.at(-1)}`);
+		const mid = (l) => l.sort((a, b) => a - b)[l.length >> 1];
+		console.log(`      order to its effect on screen: middle ${mid(g.trips)} ms, slowest ${g.trips.at(-1)} (${g.trips.length} orders). Waits ${Math.round(mid(g.wait) * 1000)} ms against jitter`);
+		say(g.moves.slow < g.moves.steps * 0.03, `units walk evenly: ${(100 * g.moves.slow / g.moves.steps).toFixed(1)}% halting steps and ${(100 * g.moves.jumps / g.moves.steps).toFixed(2)}% jumps (${g.moves.steps} steps)`);
+		console.log(`      largest update ${g.sizes[0]} bytes, full ${g.sizes[1]}. Waited: ${[...new Set(g.waited)].join("; ")}. Refused: ${g.refused.length}`);
 	}
-	await Promise.all(copies.map((p) => p.over));
-	for (const p of copies) for (const l of complaints(p).slice(0, 10)) say(false, l);
-	const [host, ...guests] = ["Tim", "Ana", "Ben"].map((who) => JSON.parse(readFileSync(`${dir}/${who}.json`, "utf8")));
-	const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-	say(host.wrong.length === 0, `host noticed nothing wrong ${host.wrong}`);
-	say(same(guests[0].events, guests[1].events), `both guests got the same ${guests[0].events.length} events and stages in the same order`);
-	for (const g of guests) {
-		const hits = g.events.filter((e) => e.startsWith("hit"));
-		say(g.wrong.length === 0, `${g.name} noticed nothing wrong ${g.wrong}`);
-		say(same(hits, host.sent), `${g.name} got all ${host.sent.length} of the host's events, once and in order (${hits.length})`);
-		say(same(g.stages, host.stages) && g.stages.length === 3, `${g.name} got ${g.stages.length} stages of 150 KB`);
-		say(same(host.commands[g.name], g.sent), `the host got all ${g.sent.length} of ${g.name}'s commands, once and in order`);
-		say(g.snapshots > host.snapped * 0.5, `${g.name} got ${g.snapshots} of ${host.snapped} snapshots, the rest fell into cuts`);
-		say(same(g.players, host.players) && g.still && host.still, `${g.name} stood still while waiting, and ends with the same players`);
-		console.log(`     command to answer: middle ${g.trips[g.trips.length >> 1]} ms. Saw: ${[...new Set(g.waited.map((w) => w.replace(/, .*/, "")))].join("; ")}`);
+	console.log(`      host's own walking units: ${(100 * h.moves.slow / h.moves.steps).toFixed(1)}% halting, ${(100 * h.moves.jumps / h.moves.steps).toFixed(2)}% jumps`);
+	const rates = h.rates.sort((a, b) => a - b);
+	console.log(`      messages a second, everyone together: middle ${rates[rates.length >> 1].toFixed(1)}, most ${rates.at(-1).toFixed(1)}`);
+	for (const s of ["Ana is here", "Ben left the game", "Ben is here", "Ana paused the game", "Ben resumed the game", "wants to lift off"]) {
+		if (s !== "Ana is here") say(h.said.some((t) => t.includes(s)), `on screen: ${s}`);
 	}
-	const secs = 85;
-	const all = host.relay.sent + host.relay.heard;
-	console.log(`     messages: ${all} at the host in about ${secs} s, ${(all / secs).toFixed(1)} a second; ten-second averages up to ${Math.max(...host.rates).toFixed(1)}`);
-	console.log(`     sent by each: ${[host, ...guests].map((c) => c.relay.sent).join(", ")}   still kept: ${[host, ...guests].map((c) => c.kept).join(", ")}`);
+	if (shots) for (const f of readdirSync(dir).filter((f) => f.endsWith(".png"))) copyFileSync(`${dir}/${f}`, path.join(shots, f));
 }
 
 try {
@@ -120,7 +141,7 @@ try {
 	run(process.execPath, ["relay/test/cutter.mjs", "8787", "8801"]);
 	await wait(0.5);
 	const want = (t) => !tests.length || tests.includes(t);
-	if (want("three")) await three();
+	if (want("play")) await play();
 	if (want("cases")) await alone("net_cases");
 	if (want("cut")) for (const seed of [7, 8]) await alone("cut_test", `--seed=${seed}`);
 	const cry = relay.text.split("\n").filter((l) => /error/i.test(l));

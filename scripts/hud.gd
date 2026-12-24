@@ -147,6 +147,7 @@ func _build_top() -> void:
 	_obj.add_theme_constant_override("separation", 2)
 	p.add_child(_obj)
 	left.add_child(p)
+	left.add_child(Roster.new())
 	_enemy_box = UI.panel(Color(0.12, 0.035, 0.09, 0.88), Color("8a3568"))
 	var ev := VBoxContainer.new()
 	ev.add_child(UI.label("Hive items", 15, DB.ENEMY_COLOR, true))

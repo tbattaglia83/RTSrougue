@@ -140,8 +140,14 @@ export class Room extends DurableObject {
 	async join(server, saved) {
 		const host = this.host();
 		if (!host || !saved) return this.refuse(server, NO_ROOM);
-		// Someone who was cut off still has their place. Ids are never used twice in a room, so a late
-		// message can't reach the wrong player.
+		// Someone who was cut off still has their place, but not if a friend is at the door: it is most likely
+		// the same person, who had to start the game again.
+		const empty = Object.keys(saved.guests).map(Number).find((g) => !this.guest(g));
+		if (Object.keys(saved.guests).length >= MAX_GUESTS && empty !== undefined) {
+			delete saved.guests[empty];
+			this.tell(host, { t: "left", id: empty });
+		}
+		// Ids are never used twice in a room, so a late message can't reach the wrong player.
 		if (Object.keys(saved.guests).length >= MAX_GUESTS || saved.next >= LAST_ID) return this.refuse(server, FULL);
 		const id = saved.next;
 		const key = crypto.randomUUID();

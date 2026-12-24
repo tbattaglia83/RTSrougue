@@ -277,7 +277,7 @@ func _fill_room() -> void:
 	if hint == "" and Net.state == Net.State.PLAYING:
 		hint = "Starting..."
 	if hint == "" and Net.in_charge():
-		hint = "Waiting for friends to join." if ids.size() < 2 else "Nobody can join after you press Start."
+		hint = "Waiting for friends to join." if ids.size() < 2 else "Friends can still join with the code after you start."
 	elif hint == "":
 		hint = "Difficulty: %s. Waiting for %s to start." % [DB.DIFFICULTY[diff].name, Net.name_of(1)]
 	_hint.text = hint

@@ -154,6 +154,11 @@ func host(port: int, guests: int) -> Error:
 	return OK
 
 
+## The line can't keep up with what is sent. Better wait than add more.
+func behind() -> bool:
+	return _link != null and _link.unsent() > BEHIND
+
+
 func _has_relay() -> bool:
 	return by_way_of != "" or available()
 

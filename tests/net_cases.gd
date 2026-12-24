@@ -17,9 +17,9 @@ class Copy:
 	var gone: Array = []
 	var starts: Array = []
 	var commands: Array = []
-	var events: Array = []
 	var full := PackedByteArray()
 	var snaps := 0
+	var joined: Array = []
 
 
 func copy(who: String, line := 0) -> Copy:
@@ -39,9 +39,9 @@ func copy(who: String, line := 0) -> Copy:
 	c.net.ended.connect(func(m): c.said = m)
 	c.net.notice.connect(func(m): c.noted = m)
 	c.net.player_left.connect(func(_id, w): c.gone.append(w))
+	c.net.player_joined.connect(func(id): c.joined.append(id))
 	c.net.started.connect(func(s): c.starts.append(s))
 	c.net.command_received.connect(func(from, cmd): c.commands.append([from, cmd]))
-	c.net.events_received.connect(func(l): c.events.append_array(l))
 	c.net.full_state_received.connect(func(d): c.full = d)
 	c.net.snapshot_received.connect(func(_d): c.snaps += 1)
 	c.net.snapshot_due.connect(func(): c.net.send_snapshot(PackedByteArray([1, 2, 3])))
@@ -134,25 +134,36 @@ func _ready() -> void:
 	fourth.net.version_is = "1/mine"
 	fourth.said = ""
 	fourth.net.join(r[0].net.code())
-	check("too late to join", await until(func(): return fourth.said == fourth.net.SHUT), fourth.said)
+	check("someone can join a running game", await until(func(): return fourth.starts == [{diff = 2}]), fourth.said)
+	check("and gets the free seat", r[0].net.seats.values() == [0, 1, 2] and fourth.net.seats == r[0].net.seats, r[0].net.seats)
+	check("which the host hears", r[0].joined.size() == 1)
 
 	# what the game sends
-	r[1].net.send_command({k = "stop", ids = [1, 2]})
-	check("a command arrives with who sent it", await until(func(): return r[0].commands == [[2, {k = "stop", ids = [1, 2]}]]), r[0].commands)
-	r[1].net._net_commands.rpc_id(1, [7, "x", null, {k = "good"}])
-	check("nonsense is left out", await until(func(): return r[0].commands.size() == 2), r[0].commands)
-	r[0].net.send_command({k = "mine"})
-	check("the host's own command is number 1's", r[0].commands[-1][0] == 1)
+	r[1].net.send_command(var_to_bytes({k = "stop"}))
+	check("a command arrives with who sent it", await until(func(): return r[0].commands == [[2, var_to_bytes({k = "stop"})]]), r[0].commands)
+	var huge := PackedByteArray()
+	huge.resize(17000)
+	r[1].net._net_commands.rpc_id(1, [7, "x", null, huge, PackedByteArray([1])])
+	check("nonsense is left out", await until(func(): return r[0].commands.size() == 2), r[0].commands.size())
+	for i in 200:
+		r[1].net.send_command(PackedByteArray([i]))
+	await wait(1.5)
+	check("a flood of orders is cut short", r[0].commands.size() in range(55, 100), r[0].commands.size())
+	fourth.net.send_command(PackedByteArray([5]))
+	check("without harm to the others", await until(func(): return r[0].commands[-1][0] == fourth.net.my_id()))
 	var big := PackedByteArray()
 	for i in 200000:
 		big.append(i * 7 % 256)
-	r[0].net.send_event({a = 1})
 	r[0].net.send_full_state(big)
-	check("200 KB arrives whole", await until(func(): return r[1].full == big), r[1].full.size())
-	check("after the event before it", r[1].events == [{a = 1}])
+	check("200 KB arrives whole", await until(func(): return r[1].full == big and fourth.full == big), r[1].full.size())
 	check("snapshots flow", await until(func(): return r[1].snaps > 10))
+	fourth.full = PackedByteArray()
+	r[0].net.send_full_state(PackedByteArray([1]), 2)
+	check("a stage for one goes to that one", await until(func(): return r[1].full.size() == 1) and fourth.full.is_empty())
+	fourth.net.leave()
+	await until(func(): return r[0].net.players.size() == 2)
 	r[1].net.leave()
-	check("the host hears who left", await until(func(): return r[0].gone == ["Ana 2", "Ana"], 2.0), r[0].gone)
+	check("the host hears who left", await until(func(): return r[0].gone == ["Ana 2", "Dan", "Ana"], 2.0), r[0].gone)
 	await clear()
 
 	r = await room(["Tim", "Ana", "Ben"])
@@ -170,6 +181,7 @@ func _ready() -> void:
 	g = copy("Ana", 1)
 	g.net.join("127.0.0.1:8803")
 	check("joining by address", await until(func(): return g.net.state == g.net.State.LOBBY), g.said)
+	await until(func(): return h.net.code() != "")
 	var b := copy("Ben", 2)
 	b.net.join(h.net.code())
 	check("and by code at the same time", await until(func(): return h.net.players.size() == 3), b.said)
@@ -177,9 +189,25 @@ func _ready() -> void:
 	await until(func(): return g.starts.size() == 1 and b.starts.size() == 1)
 	h.net.send_full_state(big)
 	check("both get 200 KB", await until(func(): return g.full == big and b.full == big))
-	g.net.send_command({k = "a"})
-	b.net.send_command({k = "b"})
+	g.net.send_command(PackedByteArray([1]))
+	b.net.send_command(PackedByteArray([2]))
 	check("both can command", await until(func(): return h.commands.size() == 2))
+	await clear()
+
+	# a crash, and the game started again: the old place is still there
+	r = await room(["Tim", "Ana", "Ben"])
+	r[0].net.start()
+	await until(func(): return r[2].starts.size() == 1)
+	r[1].net._peer._link.cut()
+	r[1].net._peer._link = null
+	r[1].net._peer._retry_in = 999.0
+	r[1].net._peer.lost = true
+	check("the others wait for a crashed game", await until(func(): return r[0].net.waiting_for() == [2]))
+	var back := copy("Ana", 1)
+	back.net.join(r[0].net.code())
+	check("started again, it gets back in", await until(func(): return back.starts.size() == 1), back.said)
+	check("to the same seat and name", back.net.seats[back.net.my_id()] == 1 and back.net.players[back.net.my_id()] == "Ana", back.net.seats)
+	check("and nobody waits any more", await until(func(): return r[0].net.waiting_for().is_empty() and r[2].net.waiting_for().is_empty()))
 	await clear()
 
 	# gone for more than a minute
@@ -197,7 +225,7 @@ func _ready() -> void:
 	check("until a minute is over", await until(func(): return r[0].gone == ["Ana"] and r[1].said != "", 45.0), [r[0].gone, r[1].said])
 	print("        ", r[1].said)
 	check("then the rest play on", await until(func(): return r[2].net.waiting_for().is_empty()) and r[2].said == "")
-	r[2].net.send_command({k = "on"})
+	r[2].net.send_command(PackedByteArray([3]))
 	check("and commands work", await until(func(): return r[0].commands.size() == 1))
 	await clear()
 	print("[Cases] %d passed, %d failed" % [passes, fails])
