@@ -3,13 +3,14 @@ extends RefCounted
 ## The hive: mines, grows an army, attacks in waves, and sends Couriers to buy chests.
 
 const MONEY_PER_ORE := 0.22
-const COURIER_GAP := 45.0
+const COURIER_GAP := 70.0
 
 var w: World
 var growth := 0.0         # saved up unit cost
 var money := 0.0          # credits for chests
 var wave_t := 100.0
 var wave_no := 0
+var wave_sizes := []       # unit cost of each wave so far, for the tests
 var courier_t := 60.0
 var worker_t := 0.0
 var courier: Variant = null
@@ -53,8 +54,19 @@ func army() -> Array:
 	return w.ents.filter(func(e): return e.team == DB.ENEMY and not e.is_building and e.d.cost > 0)
 
 
+## Size of the standing army. Some stages let it swell with time.
+func cap() -> float:
+	return w.stage.cap + w.stage.get("swell", 0.0) * w.time / 60.0
+
+
 func pick_type() -> String:
 	var mix: Dictionary = w.stage.mix
+	var late: Dictionary = w.stage.get("late", {})     # units that join after some seconds
+	if not late.is_empty():
+		mix = mix.duplicate()
+		for k in late:
+			if w.time < late[k]:
+				mix.erase(k)
 	var total := 0
 	for k in mix:
 		total += mix[k]
@@ -75,7 +87,7 @@ func _grow() -> void:
 	var size := 0
 	for u in army():
 		size += u.d.cost
-	while growth >= 1.0 and size < w.stage.cap:
+	while growth >= 1.0 and size < cap():
 		var t := pick_type()
 		var cost: int = DB.UNITS[t].cost
 		if cost > growth:
@@ -158,14 +170,16 @@ func _attack_wave() -> void:
 	wave_no += 1
 	var list := army().filter(func(u): return u.orders.is_empty())
 	list.shuffle()
-	var frac := minf(0.85, 0.45 + 0.08 * wave_no) * (1.0 + 0.12 * Run.en("swarm"))
+	var frac := minf(0.85, 0.2 + 0.12 * wave_no) * (1.0 + 0.12 * Run.en("swarm"))
 	var n := clampi(int(ceil(list.size() * frac)), 0, list.size())
 	if n == 0:
 		return
 	var goal := pick_goal()
+	wave_sizes.append(0)
 	for i in n:
 		list[i].give({k = "amove", p = goal + Vector2(randf_range(-3, 3), randf_range(-3, 3))})
 		list[i].home = goal
+		wave_sizes[-1] += list[i].d.cost
 	w.message.emit("The hive is attacking", Color("ff6a5a"))
 	Sfx.play("roar")
 
