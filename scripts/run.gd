@@ -7,7 +7,7 @@ const ORE_PRICE := 0.5
 const FLUX_PRICE := 0.7
 # Enemy strength per stage. Stage 6 is lower because the boss has its own numbers.
 const HP_BY_STAGE := [1.0, 2.1, 3.8, 6.0, 8.6, 1.8]
-const DMG_BY_STAGE := [1.0, 1.5, 2.0, 2.7, 3.3, 1.8]
+const DMG_BY_STAGE := [1.0, 1.5, 2.0, 2.8, 3.5, 2.0]
 
 var stage := 1
 var difficulty := 1

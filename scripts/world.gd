@@ -57,6 +57,7 @@ var enemy_seen := {}                   # enemy buildings scouted so far
 var _cells := [[], []]                 # per team: 32 x 32 lists of entities, 4 units a side
 var _used := [[], []]
 var _bursts: Array = []
+var _chained := false                  # a Volatile Ichor burst is landing: its victims don't burst
 var _path_budget := 0
 var _strike_t := [0.0, 0.0]             # Orbital Contract, per side
 var _scale_t := 10.0
@@ -1118,9 +1119,9 @@ func _kill_items(e: Entity, killer: Variant, foe: int) -> void:
 		Run.credits += Run.count(foe, "lucky_coin")
 	else:
 		ai.money += Run.count(foe, "lucky_coin")
-	if Run.count(foe, "volatile") > 0 and _bursts.size() < MAX_EXTRA:
+	if Run.count(foe, "volatile") > 0 and not _chained and _bursts.size() < MAX_EXTRA:
 		fx.burst(e.center(), Color("ff7a3c") if foe == DB.PLAYER else GLOW[foe], 1.35, 6)
-		_bursts.append({t = 0.12, p = e.pos, r = 2.6, dmg = grown(12.0 * Run.count(foe, "volatile")), team = foe})
+		_bursts.append({t = 0.12, p = e.pos, r = 2.6, dmg = grown(12.0 * Run.count(foe, "volatile")), team = foe, ichor = true})
 	if Run.count(foe, "flash_fuel") > 0:
 		fx.burst(e.center(), Color("ff8a3c"), 1.2, 5)
 		for x in near(e.pos, e.radius + 2.5, e.team):
@@ -1670,7 +1671,9 @@ func _step(dt: float) -> void:
 				fx.beam(b.p, Color("ff6a5a") if b.team == DB.PLAYER else GLOW[b.team])
 				Sfx.at("boom", b.p)
 			var from: Variant = b.get("src")
+			_chained = b.has("ichor")
 			splash_hit(b.p, b.r, b.dmg, from if is_instance_valid(from) else null, true, b.team, true)
+			_chained = false
 	_update_vision(dt)
 
 
