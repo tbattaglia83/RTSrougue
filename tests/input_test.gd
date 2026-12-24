@@ -836,8 +836,9 @@ func t_steps() -> void:
 	var u := w.spawn_unit(1, "courier", World.START + Vector2(12, -6))
 	u.carried_credits = 40
 	var cr := Run.credits
+	Run.items.lucky_coin = 1   # pays for every kill, on top of what the Courier carries
 	w.kill(u, null)
-	check("killing a Courier pays and ticks its step", Run.credits == cr + 40 and hud._steps_done.has("courier"))
+	check("killing a Courier pays and ticks its step", Run.credits == cr + 40 + Run.n("lucky_coin") and hud._steps_done.has("courier"))
 	await frames(2)
 	await snap("steps_done")
 	check("the list won't come back once it is done", Hud.tips_off())
