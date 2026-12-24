@@ -436,6 +436,235 @@ def turret():
     return [b, t]
 
 
+# ------------------------------------------------- newer buildings of both sides
+def feet(b, x, y, h=.42):
+    """Landing legs with a hydraulic ram and an engine bell beside each."""
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            b.box((sx * x, sy * y, h * .55), (.4, .4, h * 1.1), STEEL, bevel=.08, taper=.8)
+            b.cyl((sx * x, sy * y, .07), .36, .28, .14, DARK, segs=10, bevel=.03)
+            b.cyl((sx * x * .68, sy * y * .68, h * .62), .3, .2, h * .7, DARK, segs=10)
+            b.cyl((sx * x * .68, sy * y * .68, .09), .22, .22, .05, AMBER, segs=10, glow=True)
+
+
+def airfield():
+    """A flat lit deck with a slim control tower: the only wide and low building."""
+    b = Part("Body")
+    feet(b, 1.55, 1.55)
+    b.box((0, 0, .62), (3.9, 3.9, .4), HULL_D, bevel=.12)
+    b.box((0, 0, .5), (3.98, 3.98, .1), TEAM_D, bevel=.03)
+    # landing pad: dark plates, a bright ring and guide lines
+    b.cyl((.35, .35, .86), 1.52, 1.46, .12, STEEL, segs=24, bevel=.03)
+    b.cyl((.35, .35, .935), 1.3, 1.3, .03, TEAM, segs=24)
+    b.cyl((.35, .35, .95), 1.14, 1.14, .035, DARK, segs=24)
+    for a in (0, 90):
+        b.box((.35, .35, .975), (1.5, .16, .03), HULL, rot=(0, 0, a + 45), bevel=0)
+    for i in range(12):
+        a = 2 * math.pi * i / 12
+        b.cyl((.35 + math.cos(a) * 1.4, .35 + math.sin(a) * 1.4, .95), .06, .05, .08, CYAN if i % 3 else AMBER, segs=6, glow=True)
+    for k in range(3):    # approach arrows on the front edge
+        b.box((-1.45, 1.55 - k * .36, .84), (.5, .1, .05), AMBER, bevel=0, glow=True)
+    # tower at the back left corner
+    b.box((-1.3, -1.3, 1.05), (1.15, 1.15, .7), HULL, bevel=.1, taper=.9)
+    b.box((-1.3, -1.3, 1.75), (.62, .62, .9), HULL_D, bevel=.06, taper=.85)
+    b.box((-1.3, -1.3, 1.55), (.7, .7, .08), TEAM, bevel=.02)
+    b.cyl((-1.3, -1.3, 2.38), .46, .68, .4, DARK, segs=8, rot=(0, 0, 22.5), bevel=.04)
+    b.cyl((-1.3, -1.3, 2.4), .53, .68, .2, CYAN, segs=8, rot=(0, 0, 22.5), glow=True)
+    b.cyl((-1.3, -1.3, 2.64), .74, .56, .14, TEAM, segs=8, rot=(0, 0, 22.5), bevel=.04)
+    # low hangar along the back with a lit shutter
+    b.box((.55, -1.55, 1.12), (2.2, .72, .6), HULL, bevel=.14, taper=.88)
+    b.box((.55, -1.2, 1.05), (1.7, .06, .38), DARK, bevel=.02)
+    for i in range(3):
+        b.box((.55, -1.16, .94 + i * .12), (1.5, .03, .045), AMBER, bevel=0, glow=True)
+    for x in (.0, .55, 1.1):
+        b.cyl((x, -1.6, 1.46), .13, .13, .12, STEEL, segs=8, bevel=.02)
+    # fuel tanks and hose
+    for y in (-.1, .42):
+        b.cyl((-1.6, y, 1.02), .2, .2, .62, HULL, segs=12, bevel=.06)
+        b.cyl((-1.6, y, 1.05), .215, .215, .1, TEAM, segs=12)
+    b.tube([(-1.5, .7, .95), (-1.2, .95, 1.0), (-.95, .8, .92)], [.05, .05, .04], DARK, segs=6)
+    d = Part("Spin", (-1.3, -1.3, 2.72))
+    d.cyl((-1.3, -1.3, 2.8), .06, .05, .24, STEEL, segs=8)
+    d.box((-1.3, -1.3, 2.98), (.95, .1, .22), HULL, rot=(12, 0, 0), bevel=.03)
+    d.box((-1.3, -1.22, 2.98), (.8, .02, .1), CYAN, rot=(12, 0, 0), bevel=0, glow=True)
+    return [b, d]
+
+
+def workshop():
+    """A saw-tooth roof with glowing skylights, and a big cog turning on a tower."""
+    b = Part("Body")
+    feet(b, 1.12, 1.12, .34)
+    b.box((0, 0, .72), (2.8, 2.8, .7), HULL_D, bevel=.12)
+    b.box((0, 0, .5), (2.88, 2.88, .12), TEAM, bevel=.03)
+    b.box((-.35, 0, 1.2), (1.9, 2.55, .5), HULL, bevel=.08)
+    for y in (-.86, 0, .86):    # saw teeth: a sloping back and a lit front
+        b.box((-.35, y - .06, 1.6), (1.84, .8, .12), TEAM, rot=(33, 0, 0), bevel=.03)
+        b.box((-.35, y + .3, 1.58), (1.7, .05, .32), AMBER, bevel=0, glow=True)
+        b.box((-.35, y + .27, 1.6), (1.86, .06, .46), STEEL, bevel=.02)
+        b.box((-.35, y + .31, 1.58), (.07, .06, .36), DARK, bevel=0)
+    # gate with a work light
+    b.box((-.35, 1.36, .82), (1.25, .16, .78), DARK, bevel=.04)
+    b.box((-.35, 1.45, .7), (.95, .04, .5), CYAN, bevel=0, glow=True)
+    for x in (-.65, -.35, -.05):
+        b.box((x, 1.47, .7), (.05, .04, .54), DARK, bevel=0)
+    # tower that carries the cog
+    b.cyl((.98, .35, 1.35), .42, .36, 1.3, STEEL, segs=10, bevel=.05)
+    b.cyl((.98, .35, 1.2), .45, .45, .12, TEAM, segs=10)
+    b.cyl((.98, .35, 1.62), .4, .4, .07, CYAN, segs=10, glow=True)
+    # chimney, crates and pipes
+    b.cyl((1.05, -.95, 1.6), .22, .17, 1.5, HULL, segs=10, bevel=.04)
+    b.cyl((1.05, -.95, 2.24), .22, .22, .14, TEAM, segs=10)
+    b.cyl((1.05, -.95, 2.37), .12, .12, .05, AMBER, segs=10, glow=True)
+    b.tube([(1.05, -.5, 1.05), (1.35, -.3, 1.0), (1.3, .05, 1.25)], [.08, .08, .07], DARK, segs=7)
+    b.box((1.0, 1.15, 1.16), (.42, .42, .32), TEAM_D, rot=(0, 0, 14), bevel=.04)
+    b.box((1.0, 1.15, 1.17), (.46, .1, .34), STEEL, rot=(0, 0, 14), bevel=.02)
+    g = Part("Spin", (.98, .35, 2.02))
+    g.cyl((.98, .35, 2.12), .56, .56, .2, HULL, segs=16, bevel=.04)
+    g.cyl((.98, .35, 2.13), .36, .36, .24, DARK, segs=12)
+    g.cyl((.98, .35, 2.24), .15, .13, .14, AMBER, segs=8, glow=True)
+    for i in range(8):
+        a = 2 * math.pi * i / 8
+        g.box((.98 + math.cos(a) * .64, .35 + math.sin(a) * .64, 2.12), (.24, .2, .18), HULL_D, rot=(0, 0, math.degrees(a)), bevel=.03)
+    return [b, g]
+
+
+def uplink():
+    """A big tilted dish on a lattice mast."""
+    b = Part("Body")
+    b.cyl((0, 0, .2), 1.4, 1.3, .32, STEEL, segs=8, rot=(0, 0, 22.5), bevel=.08)
+    b.cyl((0, 0, .4), 1.22, 1.06, .2, HULL, segs=8, rot=(0, 0, 22.5), bevel=.05)
+    b.cyl((0, 0, .34), 1.36, 1.36, .07, TEAM, segs=8, rot=(0, 0, 22.5))
+    for i in range(3):
+        a = 2 * math.pi * i / 3 + math.pi / 6
+        c, s = math.cos(a), math.sin(a)
+        b.tube([(c * 1.02, s * 1.02, .4), (c * .58, s * .58, 1.2), (c * .24, s * .24, 2.0)], [.13, .1, .08], HULL, segs=6)
+        b.box((c * 1.02, s * 1.02, .52), (.36, .3, .24), TEAM, rot=(0, 0, math.degrees(a)), bevel=.05)
+        d = 2 * math.pi * (i + 1) / 3 + math.pi / 6
+        for r0, z0, r1, z1 in ((.82, .8, .58, 1.2), (.58, 1.2, .38, 1.62)):
+            b.tube([(c * r0, s * r0, z0), (math.cos(d) * r1, math.sin(d) * r1, z1)], [.035, .035], STEEL, segs=5)
+        k = a + math.pi / 3
+        b.box((math.cos(k) * .78, math.sin(k) * .78, .66), (.42, .34, .36), DARK, rot=(0, 0, math.degrees(k)), bevel=.05)
+        b.box((math.cos(k) * .98, math.sin(k) * .98, .68), (.03, .22, .16), CYAN, rot=(0, 0, math.degrees(k)), bevel=0, glow=True)
+    b.cyl((0, 0, 1.3), .12, .1, 1.7, STEEL, segs=8)
+    b.cyl((0, 0, 1.55), .17, .17, .08, AMBER, segs=8, glow=True)
+    b.cyl((0, 0, 2.06), .34, .28, .2, HULL_D, segs=10, bevel=.04)
+    d = Part("Spin", (0, 0, 2.16))
+    d.box((0, 0, 2.3), (.34, .3, .36), STEEL, bevel=.05)
+    d.box((0, -.42, 2.42), (.4, .4, .3), TEAM, bevel=.06)
+    tilt = Euler((math.radians(-52), 0, 0)).to_matrix()
+
+    def on(z, r=0.0, a=0.0):
+        return Vector((0, .12, 2.62)) + tilt @ Vector((math.cos(a) * r, math.sin(a) * r, z))
+    rot = (-52, 0, 0)
+    d.cyl(on(.0), .22, .5, .16, STEEL, rot=rot, segs=20)
+    d.cyl(on(.15), .5, .98, .16, HULL_D, rot=rot, segs=20)
+    d.cyl(on(.32), .98, 1.24, .2, HULL, rot=rot, segs=20)
+    d.cyl(on(.43), 1.27, 1.27, .06, TEAM, rot=rot, segs=20)
+    d.cyl(on(.45), 1.1, 1.16, .05, "#dfe6f0", rot=rot, segs=20)
+    d.cyl(on(.465), .72, .72, .05, HULL_D, rot=rot, segs=20)
+    d.cyl(on(.48), .3, .3, .05, CYAN, rot=rot, segs=14, glow=True)
+    for i in range(3):
+        a = 2 * math.pi * i / 3 + .5
+        d.tube([on(.45, 1.0, a), on(1.15, .08, a)], [.035, .03], STEEL, segs=5)
+    d.cyl(on(1.17), .15, .1, .2, DARK, rot=rot, segs=8)
+    d.ball(on(1.32), .1, AMBER, sub=1, glow=True)
+    return [b, d]
+
+
+def mortar():
+    """A short fat barrel that points at the sky, in a ring of blast plates."""
+    b = Part("Body")
+    b.cyl((0, 0, .14), .98, .9, .26, STEEL, segs=8, rot=(0, 0, 22.5), bevel=.06)
+    b.cyl((0, 0, .3), .74, .7, .12, DARK, segs=16)
+    b.cyl((0, 0, .36), .71, .71, .03, AMBER, segs=16, glow=True)
+    for i in range(6):
+        if i == 4:
+            continue    # the way in for the shells
+        a = 60 * i + 30
+        r = math.radians(a)
+        b.box((math.cos(r) * .82, math.sin(r) * .82, .48), (.16, .74, .52), HULL, rot=(0, -14, a), bevel=.05)
+        b.box((math.cos(r) * .9, math.sin(r) * .9, .5), (.08, .5, .14), TEAM, rot=(0, -14, a), bevel=.02)
+    for x in (-.24, 0, .24):    # shells standing ready
+        b.cyl((x, -.84, .46), .1, .1, .34, HULL_D, segs=8)
+        b.cyl((x, -.84, .7), .1, .02, .16, TEAM, segs=8)
+    t = Part("Turret", (0, 0, .36))
+    t.cyl((0, 0, .46), .56, .48, .18, HULL_D, segs=12, bevel=.04)
+    for sx in (-1, 1):
+        t.box((sx * .42, -.05, .82), (.16, .6, .7), HULL, bevel=.06, taper=.7)
+        t.cyl((sx * .5, .0, .95), .17, .17, .08, TEAM, rot=(0, 90, 0), segs=12)
+        t.tube([(sx * .3, .42, .55), (sx * .3, .55, 1.05)], [.06, .05], STEEL, segs=6)
+    m = Euler((math.radians(-28), 0, 0)).to_matrix()
+
+    def up(z):
+        return Vector((0, 0, .8)) + m @ Vector((0, 0, z))
+    rot = (-28, 0, 0)
+    t.ball(up(-.1), (.36, .36, .34), DARK, sub=2)
+    t.cyl(up(.42), .33, .3, 1.0, STEEL, rot=rot, segs=14, bevel=.03)
+    t.cyl(up(.3), .37, .37, .16, TEAM, rot=rot, segs=14, bevel=.03)
+    t.cyl(up(.96), .4, .4, .22, HULL, rot=rot, segs=14, bevel=.05)
+    t.cyl(up(1.075), .27, .27, .02, "#ffb05a", rot=rot, segs=14, glow=True)
+    t.box((-.34, .3, 1.28), (.13, .22, .13), DARK, bevel=.03)
+    t.box((-.34, .42, 1.29), (.08, .03, .07), CYAN, bevel=0, glow=True)
+    return [b, t]
+
+
+def hoard():
+    """Stolen treasure under a cage of ribs."""
+    b = Part("Body")
+    b.ball((0, 0, .08), (1.6, 1.6, .42), UNDER, sub=3, noise=.06, seed=40, top=UNDER_L, smooth=True)
+    for i in range(4):    # ribs from both sides, meeting over the pile
+        y = -.96 + i * .62
+        k = 1 - abs(y) * .22
+        for sx in (-1, 1):
+            b.tube([(sx * 1.3 * k, y, .1), (sx * 1.52 * k, y, .85), (sx * 1.12 * k, y + .06, 1.65), (sx * .3 * k, y + .14, 2.08), (0, y + .18, 1.98)],
+                   [.17, .15, .12, .08, .03], BONE, segs=6, smooth=True)
+            b.ball((sx * 1.36 * k, y, .16), (.26, .26, .2), PURPLE, sub=2, top=PURPLE_L, smooth=True)
+    b.tube([(0, -1.35, .3), (0, -1.3, 1.3), (0, -.7, 2.1), (0, .4, 2.22), (0, 1.25, 1.95), (0, 1.7, 1.62)], [.24, .2, .17, .15, .1, .02], PURPLE, segs=7, smooth=True, top=PURPLE_L)
+    for y in (-.95, -.4, .2, .75):
+        b.cyl((0, y, 2.32 - abs(y) * .12), .1, 0, .36, BONE, rot=(-14, 0, 0), segs=5)
+    # chests from earlier raids, half swallowed
+    for x, y, a, c, g in ((-.72, .78, 24, "#7d8794", CYAN), (.78, .52, -32, "#3f8f5a", GREEN), (.1, 1.08, 6, "#8d2430", "#ff6a5a")):
+        b.box((x, y, .5), (.66, .44, .36), c, rot=(10, 8, a), bevel=.05)
+        b.box((x, y, .72), (.68, .46, .12), "#3a4250", rot=(10, 8, a), bevel=.04)
+        b.box((x, y + .02, .63), (.7, .47, .05), g, rot=(10, 8, a), bevel=0, glow=True)
+    p = Part("Pulse", (0, 0, .4))
+    p.ball((0, -.15, .55), (.86, .82, .62), "#a8741c", sub=3, noise=.05, seed=41, top="#ffd76a", smooth=True)
+    rnd = random.Random(42)
+    for i in range(26):
+        a, r = rnd.uniform(0, 2 * math.pi), rnd.uniform(.1, .8)
+        z = .55 + .62 * math.sqrt(max(0, 1 - (r / .86) ** 2))
+        p.cyl((math.cos(a) * r, -.15 + math.sin(a) * r, z), .13, .13, .04, AMBER, rot=(rnd.uniform(-45, 45), rnd.uniform(-45, 45), 0), segs=8, glow=i % 2 == 0)
+    return [b, p]
+
+
+def shroud():
+    """A tall stalk under a drooping bell, with glowing threads hanging down."""
+    b = Part("Body")
+    b.ball((0, 0, .06), (.98, .98, .34), UNDER, sub=2, noise=.08, seed=44, top=UNDER_L, smooth=True)
+    for i in range(5):
+        a = 2 * math.pi * i / 5
+        c, s = math.cos(a), math.sin(a)
+        b.tube([(c * 1.0, s * 1.0, .05), (c * .55, s * .55, .3), (c * .2, s * .2, .85)], [.06, .13, .1], PURPLE, segs=6, smooth=True, top=PURPLE_L)
+    b.tube([(0, 0, .2), (.1, .04, .9), (-.06, -.04, 1.7), (0, 0, 2.55)], [.3, .2, .16, .2], PURPLE, segs=9, smooth=True, top=PURPLE_L)
+    for z in (.85, 1.35, 1.85):
+        b.cyl((.02, 0, z), .215, .215, .06, "#c07aff", segs=9, glow=True)
+    p = Part("Pulse", (0, 0, 2.4))
+    p.cyl((0, 0, 2.42), 1.02, .92, .1, UNDER, segs=18)
+    p.ball((0, 0, 2.42), (1.0, 1.0, .78), PURPLE, sub=3, noise=.02, seed=45, top="#e0b0ff", smooth=True)
+    for i in range(9):
+        a = 2 * math.pi * i / 9
+        c, s = math.cos(a), math.sin(a)
+        l = .55 + .4 * (i % 3) / 2
+        p.tube([(c * .9, s * .9, 2.32), (c * 1.02, s * 1.02, 2.1 - l * .3), (c * .9, s * .9, 2.2 - l)], [.09, .06, .02], VIOLET_L, segs=5, smooth=True)
+        p.ball((c * .9, s * .9, 2.2 - l), .075, "#d59aff", sub=1, glow=True)
+        p.ball((c * .7, s * .7, 2.92), (.14, .14, .08), "#d59aff", sub=1, glow=True)
+    p.ball((0, 0, 3.14), (.3, .3, .2), "#d59aff", sub=2, glow=True)
+    for i in range(4):
+        a = 2 * math.pi * i / 4 + .4
+        p.tube([(math.cos(a) * .25, math.sin(a) * .25, 3.1), (math.cos(a) * .4, math.sin(a) * .4, 3.36), (math.cos(a) * .3, math.sin(a) * .3, 3.6)], [.07, .05, .01], BONE, segs=5)
+    return [b, p]
+
+
 # ---------------------------------------------------------------------- enemy
 def bug_leg(name, x, y, out, z=.5, r=.07, col=UNDER_L, fwd=0.0, top=None):
     sx = 1 if x > 0 else -1
@@ -1009,6 +1238,7 @@ def money():
 MODELS = {
     "worker": worker, "trooper": trooper, "mender": mender, "crawler": crawler, "gunship": gunship,
     "core": core, "barracks": barracks, "foundry": foundry, "habitat": habitat, "turret": turret,
+    "airfield": airfield, "workshop": workshop, "uplink": uplink, "mortar": mortar, "hoard": hoard, "shroud": shroud,
     "skitter": skitter, "spitter": spitter, "brute": brute, "wasp": wasp, "gatherer": gatherer,
     "courier": courier, "heart": heart, "spawner": spawner, "spine": spine, "boss": boss,
     "chest_small": lambda: chest("#7d8794", "#3a4250", CYAN, 1.0),
