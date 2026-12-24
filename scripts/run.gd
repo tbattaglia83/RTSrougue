@@ -83,9 +83,14 @@ func diff() -> Dictionary:
 	return DB.DIFFICULTY[difficulty]
 
 
+## The hive answers to how many people play: one base, but more hands on it.
+func crowd() -> float:
+	return 1.0 + DB.PER_FRIEND * (players.size() - 1)
+
+
 ## Enemies get tougher every stage and, slowly, every minute.
 func enemy_hp_mult() -> float:
-	return (HP_BY_STAGE[stage - 1] + time / 60.0 * 0.008) * diff().hp
+	return (HP_BY_STAGE[stage - 1] + time / 60.0 * 0.008) * diff().hp * crowd()
 
 
 func enemy_dmg_mult() -> float:

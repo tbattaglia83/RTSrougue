@@ -168,10 +168,13 @@ const CHESTS := {
 # hearts/pits/spines: enemy buildings. wave: seconds between attacks. first: first attack.
 # rate: hive growth per second. cap: size of the standing army, in unit cost. swell: added to cap every minute.
 # late: units that only hatch after this many seconds.
+# probe: seconds until a few Skitters test the base. opening, commit: share of the army in the first wave, and in the biggest.
+# stand: unit cost that hatches around a Heart below 85% health.
 # extras: special hive buildings, "?" = one of them at random.
 const STAGES := [
-	{name = "Rustfall", extras = ["hoard"], hearts = 1, pits = 2, spines = 4, gatherers = 3, first = 115.0, wave = 65.0, rate = 0.25, cap = 11, start = 7, swell = 6.5,
-		mix = {skitter = 6, spitter = 2, brute = 1}, late = {brute = 200.0},
+	{name = "Rustfall", extras = ["hoard"], hearts = 1, pits = 2, spines = 6, gatherers = 3, first = 120.0, wave = 65.0, rate = 0.42, cap = 16, start = 8, swell = 6.0,
+		probe = 72.0, opening = 0.2, commit = 0.52, stand = 36,
+		mix = {skitter = 5, spitter = 3, brute = 2}, late = {brute = 200.0},
 		ground = [Color("6c4f41"), Color("7e5f4c"), Color("967859")], rock = Color("b8917a"),
 		surface = {accent = 0.34, ripples = 1.0, crack = 0.28},
 		rocks = ["mesa_a", "mesa_b", "rock_b"], props = ["scrub", "cactus", "stones"],
@@ -182,7 +185,7 @@ const STAGES := [
 		surface = {accent = 0.36, accent_soft = 0.1, crack = 0.4, accent_shine = 0.3},
 		rocks = ["ice_a", "rock_b", "ice_b"], props = ["snowdrift", "frost_grass", "ice_chip"],
 		sun = Color("eaf2ff"), sky = Color("5f7690"), chests = [8, 3, 1]},
-	{name = "Mirelight", extras = ["hoard", "shroud", "?"], hearts = 2, pits = 5, spines = 10, gatherers = 5, first = 100.0, wave = 72.0, rate = 0.52, cap = 176, start = 140,
+	{name = "Mirelight", extras = ["hoard", "shroud", "?"], hearts = 2, pits = 5, spines = 10, gatherers = 5, first = 100.0, wave = 72.0, rate = 0.48, cap = 162, start = 128,
 		mix = {skitter = 5, spitter = 3, brute = 2},
 		ground = [Color("454f3f"), Color("525d48"), Color("35494a")], rock = Color("c2ccb4"),
 		surface = {accent = 0.27, accent_soft = 0.03, accent_shine = 1.0, crack = 0.12, grain = 0.32},
@@ -208,11 +211,15 @@ const STAGES := [
 		sun = Color("ffe2dc"), sky = Color("74505a"), chests = [6, 3, 1]},
 ]
 
+# lull: stretches the time before and between attacks
 const DIFFICULTY := [
-	{name = "Calm", hp = 0.75, dmg = 0.65, growth = 0.75},
-	{name = "Standard", hp = 1.0, dmg = 1.0, growth = 1.0},
-	{name = "Brutal", hp = 1.15, dmg = 1.12, growth = 1.2},
+	{name = "Calm", hp = 0.75, dmg = 0.65, growth = 0.75, lull = 1.25},
+	{name = "Standard", hp = 1.0, dmg = 1.0, growth = 1.0, lull = 1.0},
+	{name = "Brutal", hp = 1.15, dmg = 1.12, growth = 1.2, lull = 1.0},
 ]
+
+## Each friend beyond the first adds this much to the hive's health and growth.
+const PER_FRIEND := 0.12
 
 static func info(type: String) -> Dictionary:
 	if UNITS.has(type):

@@ -13,12 +13,14 @@ var wave_no := 0
 var wave_sizes := []       # unit cost of each wave so far, for the tests
 var courier_t := 60.0
 var worker_t := 0.0
+var probed := false
+var stood := {}            # Hearts that have called for help already
 var courier: Variant = null
 var _t := 0.0
 
 
 func start() -> void:
-	wave_t = w.stage.first
+	wave_t = w.stage.first * Run.diff().lull
 
 
 func deposit(amount: int) -> void:
@@ -52,10 +54,13 @@ func tick(dt: float) -> void:
 		if wave_t <= 0 and w.boss == null:
 			wake_boss()
 		return
-	growth += w.stage.rate * Run.diff().growth * 0.5 / pow(0.88, Run.count(DB.ENEMY, "turbine")) * (1.0 + w.time / 60.0 * 0.05)
+	growth += w.stage.rate * Run.diff().growth * Run.crowd() * 0.5 / pow(0.88, Run.count(DB.ENEMY, "turbine")) * (1.0 + w.time / 60.0 * 0.05)
 	_grow()
 	_mine()
 	_shop()
+	if not probed and w.time > w.stage.get("probe", INF) * Run.diff().lull:
+		probed = true
+		_probe()
 	if wave_t <= 0:
 		_attack_wave()
 
@@ -179,11 +184,11 @@ func _shop() -> void:
 
 
 func _attack_wave() -> void:
-	wave_t = w.stage.wave
+	wave_t = w.stage.wave * Run.diff().lull
 	wave_no += 1
 	var list := army().filter(func(u): return u.orders.is_empty())
 	list.shuffle()
-	var frac := minf(0.85, 0.2 + 0.12 * wave_no)
+	var frac := minf(w.stage.get("commit", 0.85), w.stage.get("opening", 0.32) + 0.12 * (wave_no - 1))
 	var n := clampi(int(ceil(list.size() * frac)), 0, list.size())
 	if n == 0:
 		return
@@ -204,8 +209,37 @@ func pick_goal() -> Vector2:
 	return mine.pick_random().pos if randf() < 0.4 else w.main_core().pos
 
 
+## A few Skitters go for the Rigs long before the first wave: 1 on Calm, 2 on Standard, 3 on Brutal.
+func _probe() -> void:
+	var list := army().filter(func(u): return u.type == "skitter" and u.orders.is_empty())
+	list.sort_custom(func(a, b): return a.pos.distance_to(World.START) < b.pos.distance_to(World.START))
+	for u in list.slice(0, 1 + Run.difficulty):
+		u.give({k = "amove", p = World.START})
+		u.home = World.START
+	w.message.emit("Skitters are sniffing out your base", Color("ff6a5a"))
+
+
+## A Heart below 85% health hatches a last guard, once.
+func _last_stand(h: Entity) -> void:
+	stood[h.get_instance_id()] = true
+	var left: float = w.stage.get("stand", 0) * Run.diff().growth
+	var first := "brute"
+	while left >= 1.0:
+		var t := first if first != "" and left >= DB.UNITS[first].cost else pick_type()
+		first = ""
+		if DB.UNITS[t].cost > left:
+			t = "skitter"
+		left -= DB.UNITS[t].cost
+		var u := w.spawn_unit(DB.ENEMY, t, w.nearest_free(h.pos + Vector2.from_angle(randf() * TAU) * (h.radius + 1.5)))
+		u.home = h.pos
+	w.message.emit("The Heart cries out: a last guard hatches", Color("ff6a5a"))
+	Sfx.play("roar")
+
+
 ## Defenders help each other when something near them is hit.
 func on_hit(t: Entity, src: Entity) -> void:
+	if t.type == "heart" and t.hp < t.max_hp * 0.85 and w.stage.has("stand") and not stood.has(t.get_instance_id()):
+		_last_stand(t)
 	if src.is_building:
 		return
 	for e in w.near(t.pos, 12.0):

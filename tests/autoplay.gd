@@ -4,12 +4,15 @@ extends Node
 ## godot --headless --fixed-fps 30 res://tests/autoplay.tscn -- seed=1 diff=1 runs=1
 ## Options: greed=0.3 (share of mined ore sold for chests), hunt=0/1 (chase Couriers),
 ## mix=4 (army: 0 fixed, 1 Troopers, 2 Crawlers, 3 Gunships, 4 whatever the items favour),
+## passive=1 (economy only: no army and no defences, to see what ignoring the hive costs),
+## think=15 (physics steps between decisions: 90 is a slow beginner, 5 about three players),
+## brave=1 (below 1 it attacks with a smaller army than it thinks it needs),
+## players=1 (how many the hive thinks are playing), no=workshop,uplink (buildings the bot leaves out),
 ## stop=6 (last stage to play), v=1 (log every event), look=1 (also run the visuals).
 
-const THINK := 15             # physics steps between decisions
 const STALL := 1500.0         # a stage longer than this counts as a stall
 
-var opt := {seed = 1, diff = 1, runs = 1, greed = 0.3, hunt = 1, stop = 6, v = 0, look = 0, mix = 4}
+var opt := {seed = 1, diff = 1, runs = 1, greed = 0.3, hunt = 1, stop = 6, v = 0, look = 0, mix = 4, passive = 0, think = 15, brave = 1.0, players = 1}
 var w: World
 var result := ""              # "", "next", "won", "lost"
 var mode := "home"
@@ -35,6 +38,7 @@ var hive_shut := 0.0          # credits recovered from Couriers
 
 
 var gifts := {}
+var skip := []
 
 
 func _ready() -> void:
@@ -42,8 +46,12 @@ func _ready() -> void:
 		var kv := a.split("=")
 		if kv.size() == 2 and kv[0] in ["mine", "hive"]:
 			gifts[kv[0]] = kv[1].split(",")        # item ids that a side starts the run with
+		elif kv.size() == 2 and kv[0] == "no":
+			skip = kv[1].split(",")
 		elif kv.size() == 2 and opt.has(kv[0]):
 			opt[kv[0]] = float(kv[1])
+	for i in range(1, int(opt.players)):
+		Run.players[i] = "Friend %d" % i
 	var wins := 0
 	for i in int(opt.runs):
 		if await _play(int(opt.seed) + i):
@@ -117,7 +125,7 @@ func _stage(s: int) -> void:
 	while result == "":
 		await get_tree().physics_frame
 		n += 1
-		if n % THINK == 0 and result == "":
+		if n % int(opt.think) == 0 and result == "":
 			_count_losses()
 			if w.phase == World.Phase.PLAY:
 				_think()
@@ -216,7 +224,7 @@ func _power(list: Array) -> float:
 
 ## What this bot thinks it takes to beat the hive of this stage.
 func _need() -> float:
-	return (w.ai.cap() * 0.95 + w.stage.spines * 2.5) * 0.8 * pow(Run.enemy_hp_mult() * Run.enemy_dmg_mult(), 0.4)
+	return (w.ai.cap() * 0.95 + w.stage.spines * 2.5) * 0.8 * opt.brave * pow(Run.enemy_hp_mult() * Run.enemy_dmg_mult(), 0.4)
 
 
 func _foe_power(p: Vector2, r: float) -> float:
@@ -321,6 +329,8 @@ func _spot(type: String, around: Vector2) -> Vector2:
 
 
 func _build() -> void:
+	if opt.passive and w.supply_used() + 3 < w.supply_cap():
+		return
 	var have := {}
 	var pending := 0
 	for b in w.mine():
@@ -384,7 +394,7 @@ func _extra_building(have: Dictionary, t: float) -> String:
 	if not w.has_ready("barracks"):
 		return ""
 	for x in [["uplink", 1, 140], ["workshop", 1, 200], ["airfield", 2 if opt.mix > 0 and Run.stage > 1 and _shares().gunship > 0.3 else 1, 280], ["mortar", int(Run.stage / 2.0), 300]]:
-		if have.get(x[0], 0) < x[1] and t > x[2]:
+		if not x[0] in skip and have.get(x[0], 0) < x[1] and t > x[2]:
 			return x[0]
 	return ""
 
@@ -415,6 +425,8 @@ func _train() -> void:
 			continue
 		if b.type == "workshop":
 			_research(b)
+			continue
+		if opt.passive:
 			continue
 		if b.rally == Vector2.INF:
 			b.rally = _home()

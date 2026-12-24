@@ -167,7 +167,9 @@ func _gatherer(h: Building) -> void:
 
 ## Like EnemyAI.pick_type, with this map's own random numbers.
 func _pick_type() -> String:
-	var mix: Dictionary = w.stage.mix
+	var mix: Dictionary = w.stage.mix.duplicate()
+	for k in w.stage.get("late", {}):
+		mix.erase(k)
 	var r := _dice.randi() % int(mix.values().reduce(func(a, b): return a + b, 0))
 	for k in mix:
 		r -= mix[k]
