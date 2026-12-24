@@ -14,6 +14,10 @@ if [ -z "$GODOT" ]; then
 fi
 [ -n "$GODOT" ] || { echo "Godot not found. Set GODOT to its path." >&2; exit 1; }
 
+# On Windows "python3" can be a stub that only opens the Store, so try it before trusting it
+PY=python3
+"$PY" -c "" 2>/dev/null || PY=python
+
 mkdir -p build
 touch build/.gdignore   # stops Godot importing the build's own files
 LOG=build/build.log
@@ -45,7 +49,7 @@ export_preset() {   # preset name, folder, file
 
 zip_folder() {   # folder, zip name; keeps the Linux "executable" bit
 	cp assets/fonts/ChakraPetch-OFL.txt "build/$1/"
-	python3 - "build/$1" "build/$2" <<'PY'
+	"$PY" - "build/$1" "build/$2" <<'PY'
 import os, sys, zipfile
 src, out = sys.argv[1:]
 with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
@@ -58,6 +62,13 @@ PY
 for t in "$@"; do
 	case "$t" in windows|linux) ;; *) echo "Unknown target: $t (use windows or linux)" >&2; exit 1 ;; esac
 done
+
+# Tells downloads apart, so that friends with different ones hear about it (scripts/net/net.gd)
+ID_FILE=scripts/net/build_id.gd
+trap 'rm -f "$ID_FILE" "$ID_FILE.uid"' EXIT
+ID="$(git rev-parse --short=10 HEAD 2>/dev/null || date +%s)"
+[ -z "$(git status --porcelain 2>/dev/null)" ] || ID="$ID-$({ git status --porcelain; git diff HEAD; } | git hash-object --stdin | cut -c1-8)"
+printf 'const ID := "%s"\n' "$ID" > "$ID_FILE"
 
 echo "Importing assets"
 # The first import of a clean checkout can complain about classes it has not indexed yet, so only its exit code counts.

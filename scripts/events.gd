@@ -21,8 +21,9 @@ extends RefCounted
 ##   HOMING at u8 id u8 u8             a missile or dagger from an item: target, 1 = missile + 2 x team, delay in 1/50 s
 ##   BUBBLE id u8        Panic Shutters, closed for so many tenths of a second
 ##   FLAG at u8          a Rally Flag of this team
+##   ORDER u8 at         where a player sent something; everyone else sees their name there
 
-enum { NONE, SHOT, ROCKET, HEAL, DIED, TRACER, BURST, RING, CIRCLE, BEAM, TEXT, SOUND, SOUND_ALL, MESSAGE, ITEM, REFUSED, OVER, LEFT, HOMING, BUBBLE, FLAG }
+enum { NONE, SHOT, ROCKET, HEAL, DIED, TRACER, BURST, RING, CIRCLE, BEAM, TEXT, SOUND, SOUND_ALL, MESSAGE, ITEM, REFUSED, OVER, LEFT, HOMING, BUBBLE, FLAG, ORDER }
 
 const SOUNDS := ["shot", "bite", "turret", "spit", "boom", "die", "cannon", "ready", "ability", "place", "roar", "alert", "deny", "cash",
 	"chest", "enemy_chest", "win", "lose", "thud", "engines", "order", "click"]
@@ -34,6 +35,7 @@ var buf := StreamPeerBuffer.new()
 var count := 0
 var quiet := 0                 # above 0: the guest already draws this by itself
 var _open := 0
+var _marked := {}              # player -> when their last order was shown
 
 
 ## An Fx that also writes down what the rules ask of it.
@@ -170,6 +172,21 @@ func refuse(player: int, text: String) -> void:
 		buf.put_utf8_string(text)
 
 
+## Shows the others where a player is sending things, but not every click.
+func ordered(player: int, cmd: Dictionary) -> void:
+	var p: Variant = Commands.point(cmd) if cmd.k in ["smart", "attack", "build"] else null
+	if p == null or Run.players.size() < 2 or absf(w.time - _marked.get(player, -9.0)) < 0.7:
+		return
+	_marked[player] = w.time
+	if start(ORDER):
+		buf.put_u8(player)
+		at(p)
+	if player != Run.me:
+		quiet += 1
+		w.show_order(player, p)
+		quiet -= 1
+
+
 func byte(v: float) -> void:
 	buf.put_u8(clampi(roundi(v), 0, 255))
 
@@ -301,6 +318,11 @@ static func play(w: World, b: StreamPeerBuffer, n: int) -> bool:
 			FLAG:
 				var p := _at(b)
 				w._plant_flag(b.get_u8() & 1, p)
+			ORDER:
+				var who := b.get_u8()
+				var p := _at(b)
+				if who != Run.me:
+					w.show_order(who, p)
 			_:
 				return false
 	return true

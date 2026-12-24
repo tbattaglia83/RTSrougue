@@ -18,6 +18,7 @@ var _fade_tw: Tween
 
 func _ready() -> void:
 	add_child(Portraits.new())
+	add_child(Coop.new(self))
 	var top := CanvasLayer.new()
 	top.layer = 50
 	add_child(top)
@@ -184,7 +185,14 @@ func _run_over(won: bool) -> void:
 
 
 # --------------------------------------------------------------------- menu
+func open_lobby(message := "") -> void:
+	var l := Lobby.new()
+	l.message = message
+	menu.add_child(l)
+
+
 func show_menu() -> void:
+	Net.leave()
 	_job += 1
 	_starting = false
 	clear_game()
@@ -227,6 +235,12 @@ func show_menu() -> void:
 		b.pressed.connect(start_run.bind(i))
 		row.add_child(b)
 		row.add_child(UI.label(["A weaker hive that grows slowly", "The way it's meant to be played", "A tougher hive that grows fast"][i], 17, UI.DIM))
+	if Net.available():
+		var f := UI.button("Play with friends", 24, UI.GOLD)
+		f.custom_minimum_size = Vector2(250, 58)
+		f.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		f.pressed.connect(open_lobby)
+		v.add_child(f)
 	v.add_child(_space(14))
 	var row2 := HBoxContainer.new()
 	row2.add_theme_constant_override("separation", 10)
@@ -317,6 +331,9 @@ func _menu_scene() -> void:
 		if m[0] in ["rock_a", "spire", "arch", "rock_b"]:
 			n.scale = Vector3.ONE * 2.4
 			Models.set_param(Models.meshes(n), &"tint", DB.STAGES[0].rock)
+			for mesh in Models.meshes(n):     # rocks have no armour plates
+				mesh.material_override = mesh.material_override.duplicate()
+				mesh.material_override.set_shader_parameter(&"seams", 0.0)
 		menu_3d.add_child(n)
 		var st := n.find_child("Struts", true, false)
 		if st:

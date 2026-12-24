@@ -154,6 +154,7 @@ func _build_top() -> void:
 	_obj.add_theme_constant_override("separation", 2)
 	p.add_child(_obj)
 	left.add_child(p)
+	left.add_child(Roster.new())
 	_build_hive_list(left)
 	_place(left, Control.PRESET_TOP_LEFT, Vector2(14, 12))
 

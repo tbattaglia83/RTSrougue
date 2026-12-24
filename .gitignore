@@ -2,3 +2,5 @@
 build/
 *.blend1
 __pycache__/
+shots/
+scripts/net/build_id.gd*

@@ -53,7 +53,7 @@ void fragment() {
 	float tone = hash(vec2(floor(cell.x), row) + 7.0) - 0.5;
 	float dirt = noise(q * vec2(5.0, 1.8) + 11.0) * 0.6 + noise(q * 9.0) * 0.4;
 	float low_down = 1.0 - smoothstep(0.0, 1.3, lp.y);
-	c *= 1.0 + painted * tone * 0.16;
+	c *= 1.0 + painted * tone * seams * 0.64;
 	c *= 1.0 - painted * wear * smoothstep(0.42, 0.78, dirt + low_down * 0.22);
 	c *= 1.0 - painted * seams * line;
 	ALBEDO = c * lit;
