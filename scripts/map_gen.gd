@@ -230,20 +230,35 @@ func _scatter() -> void:
 			_prop(kind if _rng.randf() < 0.75 else _pick(w.stage.props), p, _rng.randf_range(0.7, 1.35), 1.0, 0.03)
 
 
+## Feelers and egg pods that grow around the buildings of the hive.
+func _hive_growth() -> void:
+	for e: Entity in w.ents:
+		if e.team != DB.ENEMY or not e.is_building:
+			continue
+		for i in {heart = 16, spawner = 8}.get(e.type, 3):
+			var p := e.pos + Vector2.from_angle(_rng.randf() * TAU) * (e.radius + _rng.randf_range(0.7, 1.2 + e.radius * 1.6))
+			if w.solid(p) or w.nodes.any(func(n): return n.pos.distance_to(p) < 1.8):
+				continue
+			_prop("pods" if _rng.randf() < 0.45 else "tendrils", p, _rng.randf_range(0.6, 1.15), 1.0, 0.03)
+
+
 ## Turns everything collected by _prop into MultiMeshes. Call once, at the end.
 func _flush_props() -> void:
 	if not w.fx.enabled:
 		return
 	_scatter()
+	_hive_growth()
 	var mats := []
 	for tint in [w.stage.rock, Color.WHITE]:
 		var mat := ShaderMaterial.new()
 		mat.shader = preload("res://shaders/scenery.gdshader")
 		mat.set_shader_parameter(&"tint", tint)
+		mat.set_shader_parameter(&"detail_tex", preload("res://assets/models/ground.png"))
+		mat.set_shader_parameter(&"detail", 0.0 if tint == Color.WHITE else 0.7)
 		mats.append(mat)
 	for key in _props:
 		var list: Array = _props[key]
-		var small: bool = key[0] in w.stage.props
+		var small: bool = key[0] != "rubble" and key[0] not in w.stage.rocks
 		var node := Models.scene(key[0]).instantiate()
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
