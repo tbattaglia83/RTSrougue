@@ -152,9 +152,9 @@ const STAGES := [
 ]
 
 const DIFFICULTY := [
-	{name = "Calm", hp = 0.8, dmg = 0.75, growth = 0.75},
+	{name = "Calm", hp = 0.75, dmg = 0.65, growth = 0.75},
 	{name = "Standard", hp = 1.0, dmg = 1.0, growth = 1.0},
-	{name = "Brutal", hp = 1.2, dmg = 1.25, growth = 1.3},
+	{name = "Brutal", hp = 1.15, dmg = 1.12, growth = 1.2},
 ]
 
 static func info(type: String) -> Dictionary:
