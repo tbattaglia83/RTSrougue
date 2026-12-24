@@ -1247,7 +1247,7 @@ func _give_advice() -> void:
 		_idle_since = -1.0
 	elif _idle_since < 0:
 		_idle_since = w.time
-	if w.time < _advice_t:
+	if w.time < _advice_t or show.talking():
 		return
 	var used := w.supply_used()
 	var cap := w.supply_cap()

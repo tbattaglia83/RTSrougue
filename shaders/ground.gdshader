@@ -14,7 +14,7 @@ uniform float ripples = 0.0;
 uniform float crack = 0.25;              // darkness of the cracks
 uniform vec3 crack_glow : source_color = vec3(0.0);
 uniform float grain = 0.22;
-uniform float bump = 0.6;                // how much light picks out dunes, stones and crack edges
+uniform float bump = 0.3;                // how much light picks out dunes, stones and crack edges
 uniform vec4 creep[14]; // xy = centre, z = radius
 uniform int creep_count = 0;
 varying vec2 wp;
