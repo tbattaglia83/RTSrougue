@@ -170,6 +170,7 @@ func show_menu() -> void:
 	# a dark edge on the left keeps the text readable over the scene
 	var shade := TextureRect.new()
 	var gt := GradientTexture2D.new()
+	gt.width = 512
 	gt.gradient = Gradient.new()
 	gt.gradient.set_color(0, Color(0.02, 0.015, 0.04, 0.85))
 	gt.gradient.set_color(1, Color(0.02, 0.015, 0.04, 0.0))
@@ -279,7 +280,7 @@ func _menu_scene() -> void:
 	g.material_override = Models.ground_material(DB.STAGES[0])
 	menu_3d.add_child(g)
 	for m in [["core", 7, -3, 200], ["barracks", 14, -7, 190], ["turret", 3, 0.5, 170], ["trooper", 3.4, 3.6, 215], ["trooper", 5.2, 4.2, 200], ["trooper", 7, 4.4, 190],
-			["mender", 6, 2.6, 200], ["crawler", 9.6, 3.6, 215], ["gunship", 11, 0, 210, 6.5], ["worker", 11.6, 6.2, 235], ["chest_legend", 9.2, 6.6, 200],
+			["mender", 6, 2.6, 200], ["crawler", 9.6, 3.6, 215], ["gunship", 11, 0, 210, 6.5], ["worker", 7.6, 7.0, 235], ["chest_legend", 1.3, 6.2, 195],
 			["rock_a", -9, -14, 0], ["spire", 20, -16, 60], ["spire", -2, -18, 10], ["arch", 24, -8, 40], ["rock_b", 0, -9, 0]]:
 		var n := Models.make(m[0])
 		n.position = Vector3(m[1], m[4] if m.size() > 4 else 0.0, m[2])

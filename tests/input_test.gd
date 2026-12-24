@@ -496,6 +496,9 @@ func t_groups_keys() -> void:
 	check("Shift+1 adds to the group", c.sel.size() == 5)
 	await key(KEY_F2)
 	check("F2 selects the army", c.sel.size() == 4)
+	await frames(3)
+	await click(mid(hud._sel_box.get_child(0).get_child(1)))
+	check("click on a picture in the selection panel picks that unit", c.sel.size() == 1 and c.sel[0].type == "trooper")
 	var ws := w.mine("worker")
 	for u in ws:
 		u.give({k = "hold"})
@@ -634,13 +637,14 @@ func t_panels() -> void:
 	# nothing in the middle column may overlap, with every item and a toast up
 	hud._on_item("orbital", false)
 	hud._on_item("contagion", false)
+	hud.set_process(false)   # it would hide the boss bar and LIFT OFF again
 	hud._boss_box.visible = true
 	hud._lift.visible = true
-	await frames(1)
-	hud._lift.visible = true
-	await frames(1)
+	hud._idle.visible = true
+	hud.alert("A warning")
+	await wait(0.4)
 	var parts := {items = hud._items_row, boss = hud._boss_box, lift = hud._lift, toast = hud._toast_box, goals = hud._obj.get_parent(), hive = hud._enemy_box,
-		resources = hud._res.ore.get_parent().get_parent(), selection = hud._sel_panel, card = hud._card.get_parent(), map = hud.minimap.get_parent(), idle = hud._idle, log = hud._log}
+		resources = hud._res.ore.get_parent().get_parent(), selection = hud._sel_panel, card = hud._card.get_parent(), map = hud.minimap.get_parent(), idle = hud._idle, log = hud._log, alert = hud._alert}
 	if "_hints" in hud and hud._hints != null:
 		parts.hints = hud._hints
 	for i in 6:
@@ -655,7 +659,9 @@ func t_panels() -> void:
 			if a.intersects(b) and parts[ks[i]].is_visible_in_tree() and parts[ks[j]].is_visible_in_tree():
 				bad.append("%s/%s" % [ks[i], ks[j]])
 	check("nothing overlaps with 22 + 9 items", bad.is_empty(), ", ".join(bad))
+	check("the bars, LIFT OFF and a toast were really showing", hud._boss_box.is_visible_in_tree() and hud._lift.is_visible_in_tree() and hud._toast_box.size.y > 50)
 	await snap("full")
+	hud.set_process(true)
 	hud._boss_box.visible = false
 	hud._lift.visible = false
 	Run.items = {}
@@ -770,6 +776,11 @@ func t_end_screens() -> void:
 	await wait(4.0)
 	grab()
 	check("a new run right after losing gets no stale end screen", find_button(hud, "New run") == null)
+	Hud.set_tips_off(false)
+	await start_stage(1)
+	await click(mid(find_button(hud, "Hide")))
+	await frames(3)
+	check("Hide removes the first steps for good", hud._hints == null and Hud.tips_off())
 	await start_stage(6)
 	w.ai.wake_boss()
 	await frames(12)
