@@ -14,6 +14,7 @@ boot_splash/show_image=false
 
 Run="*res://scripts/run.gd"
 Sfx="*res://scripts/sfx.gd"
+Net="*res://scripts/net/net.gd"
 
 [display]
 
