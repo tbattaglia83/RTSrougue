@@ -36,17 +36,14 @@ You need Python 3, and Godot 4.8 with its export templates (Editor > Manage Expo
 
 ```
 tools/build.sh                  # everything, into build/
-tools/build.sh web              # only one or some of: web windows linux
+tools/build.sh windows          # only one of: windows linux
 GODOT=/path/to/godot tools/build.sh
 ```
 
 | File | What it is |
 | --- | --- |
-| `build/RTSRougue.html` | The whole game in one page. Open it in a browser that has WebGL 2; it needs no server or internet |
 | `build/RTSRougue-windows.zip` | Windows, 64-bit. Unzip and run `RTSRougue.exe`. It isn't signed, so Windows may warn about it |
 | `build/RTSRougue-linux.zip` | Linux, 64-bit. Unzip and run `RTSRougue.x86_64` |
-
-`build/web/` holds the normal web export, which has to be served by a web server. To check the one-page build in a real browser, install Playwright and run `node tools/web/test_single_html.js build/RTSRougue.html /tmp/shots`.
 
 ## Rebuild the art and sound
 

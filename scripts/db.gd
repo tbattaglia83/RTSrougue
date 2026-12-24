@@ -98,7 +98,7 @@ const ENEMY_ITEMS := {
 	"hide": {name = "Thick Hide", tier = 0, desc = "Brutes gain +1 armour."},
 	"swarm": {name = "Swarm Instinct", tier = 0, desc = "Attack waves are 12% bigger."},
 	"glands": {name = "Acid Glands", tier = 1, desc = "Spitter and Spine acid splashes."},
-	"regrowth": {name = "Regrowth", tier = 1, desc = "Hive units and buildings regenerate 1% health per second."},
+	"regrowth": {name = "Regrowth", tier = 1, desc = "Hive units and buildings regenerate 1% health per second, the Worldhive 0.01%."},
 	"fury": {name = "Hive Fury", tier = 1, desc = "Hive units move 10% faster and deal +8% damage."},
 	"broodcore": {name = "Broodcore", tier = 2, desc = "Brutes and Spitters burst into Skitters when they die."},
 }

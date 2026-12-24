@@ -72,6 +72,7 @@ func setup(world: World, controls: Controls) -> void:
 	w.run_over.connect(_on_run_over)
 	w.item_found.connect(_on_item)
 	w.cleared.connect(func(): _lift.visible = true)
+	c.mining_ordered.connect(step_done.bind("mine"))
 	w.boss_spawned.connect(func(_b): _boss_box.visible = true)
 	_boss_box.visible = Entity.ok(w.boss)
 	Run.items_changed.connect(_refresh_items)
@@ -154,7 +155,7 @@ func _build_top() -> void:
 # --------------------------------------------------------------- first steps
 ## [id, text]. Shown on stage 1 until every step is done once, or the player hides them.
 const STEPS := [
-	["mine", "Mine ore with your Rigs"],
+	["mine", "Send a Rig to mine (right-click ore)"],
 	["habitat", "Build a Habitat (Rig, then Q)"],
 	["barracks", "Build a Barracks (Rig, then W)"],
 	["trooper", "Train 4 Troopers (Barracks, then Q)"],
@@ -222,8 +223,6 @@ func step_done(id: String) -> void:
 func _check_steps() -> void:
 	if _hints == null:
 		return
-	if w.phase == World.Phase.PLAY and w.mine("worker").any(func(u): return u.cargo > 0):
-		step_done("mine")
 	for t in ["habitat", "barracks"]:
 		if w.has_ready(t):
 			step_done(t)
