@@ -331,6 +331,9 @@ func _menu_scene() -> void:
 		if m[0] in ["rock_a", "spire", "arch", "rock_b"]:
 			n.scale = Vector3.ONE * 2.4
 			Models.set_param(Models.meshes(n), &"tint", DB.STAGES[0].rock)
+			for mesh in Models.meshes(n):     # rocks have no armour plates
+				mesh.material_override = mesh.material_override.duplicate()
+				mesh.material_override.set_shader_parameter(&"seams", 0.0)
 		menu_3d.add_child(n)
 		var st := n.find_child("Struts", true, false)
 		if st:

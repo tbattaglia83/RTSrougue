@@ -35,12 +35,18 @@ lines.forEach((line, i) => {
 		// Late, but never out of order, as on a real line
 		const pass = (to) => {
 			let last = 0;
+			const queue = [];   // two timers can go off in the wrong order, so each one sends whatever is next
 			return (d) => {
 				if (pair.stalled) return;
 				const now = performance.now();
 				last = Math.max(last, now + line.ms + Math.random() * line.jitter);
-				if (last <= now) to.write(d);
-				else setTimeout(() => pair.stalled || to.destroyed || to.write(d), last - now);
+				queue.push(d);
+				const next = () => {
+					const first = queue.shift();
+					if (!pair.stalled && !to.destroyed) to.write(first);
+				};
+				if (last <= now && queue.length === 1) next();
+				else setTimeout(next, Math.max(0, last - now));
 			};
 		};
 		game.on("data", pass(relay));
