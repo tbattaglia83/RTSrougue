@@ -27,7 +27,9 @@ var _double := false
 var _last_type := ""
 var _idle_i := 0
 var _group_tap := {}
-static var _mouse_in := true    # false once the pointer has left the window
+static var focus_for_tests := false     # act as if the window had the focus
+var _pointer := Vector2.INF     # where the mouse last was in the window
+var _push := Vector2.ZERO       # how fast the edge moves the camera now, -1..1 each way
 
 
 func setup(world: World) -> void:
@@ -58,20 +60,21 @@ func _apply_camera() -> void:
 func _process(delta: float) -> void:
 	shake = maxf(0.0, shake - delta * 1.6)
 	var v := Vector2.ZERO
-	if get_window().has_focus():
+	var here := get_window().has_focus() or focus_for_tests
+	_hold_mouse(here and Settings.value("edge"))
+	if here:
 		if Input.is_key_pressed(KEY_LEFT): v.x -= 1
 		if Input.is_key_pressed(KEY_RIGHT): v.x += 1
 		if Input.is_key_pressed(KEY_UP): v.y -= 1
 		if Input.is_key_pressed(KEY_DOWN): v.y += 1
-		var m := get_viewport().get_mouse_position()
-		var s := get_viewport().get_visible_rect().size
-		if _mouse_in and not dragging and Settings.value("edge") and Rect2(Vector2.ZERO, s).has_point(m):
-			if m.x < 6: v.x -= 1
-			if m.x > s.x - 6: v.x += 1
-			if m.y < 6: v.y -= 1
-			if m.y > s.y - 6: v.y += 1
-	focus += v.normalized() * delta * zoom * 1.1
+	var edge := _edge_push() if here and Settings.value("edge") and pan_from == Vector2.INF else Vector2.ZERO
+	_push = _push.move_toward(edge, delta * 7.0) if edge != Vector2.ZERO else Vector2.ZERO
+	# a selection box stays on the ground where it was begun while the camera moves
+	var corner := ground_at(drag_from) if dragging else Vector2.ZERO
+	focus += (v.normalized() + _push).limit_length(1.0) * delta * zoom * 1.1
 	_apply_camera()
+	if dragging:
+		drag_from = cam.unproject_position(Vector3(corner.x, 0, corner.y))
 	var n := sel.size()
 	sel = sel.filter(func(e): return Entity.ok(e))
 	if sel.size() != n:
@@ -82,6 +85,32 @@ func _process(delta: float) -> void:
 	if hover != null and not is_instance_valid(hover):
 		hover = null
 	_update_ghost()
+
+
+## Which way the pointer at the edge of the screen pushes the camera: gently where the strip begins, at
+## full speed on the last pixels.
+func _edge_push() -> Vector2:
+	var s := get_viewport().get_visible_rect().size
+	if _pointer == Vector2.INF:
+		return Vector2.ZERO
+	var m := _pointer.clamp(Vector2.ZERO, s)
+	var strip := maxf(14.0, s.y * 0.02)
+	var full := strip * 0.6
+	return Vector2(
+		clampf((m.x - (s.x - strip)) / full, 0, 1) - clampf((strip - m.x) / full, 0, 1),
+		clampf((m.y - (s.y - strip)) / full, 0, 1) - clampf((strip - m.y) / full, 0, 1)).limit_length(1.0)
+
+
+## While playing the pointer can't leave the window: it would slip onto a second screen, or past the edge
+## of the window, instead of moving the camera. Pausing or switching to another program lets it go.
+func _hold_mouse(on: bool) -> void:
+	var want := Input.MOUSE_MODE_CONFINED if on and Settings.owns_screen() else Input.MOUSE_MODE_VISIBLE
+	if Input.mouse_mode != want:
+		Input.mouse_mode = want
+
+
+func _exit_tree() -> void:
+	_hold_mouse(false)
 
 
 # ------------------------------------------------------------------- picking
@@ -164,7 +193,7 @@ func can_command() -> bool:
 ## A drag that has started belongs to the map, even when the pointer is over a panel.
 func _input(ev: InputEvent) -> void:
 	if ev is InputEventMouseMotion:
-		_mouse_in = true
+		_pointer = ev.position
 	if drag_from == Vector2.INF and pan_from == Vector2.INF:
 		return
 	if ev is InputEventMouseMotion or (ev is InputEventMouseButton and not ev.pressed and ev.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_MIDDLE]):
@@ -173,10 +202,10 @@ func _input(ev: InputEvent) -> void:
 
 
 func _notification(what: int) -> void:
+	if what == NOTIFICATION_PAUSED or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		_hold_mouse(false)
 	if what == NOTIFICATION_WM_MOUSE_EXIT:
-		_mouse_in = false
-	elif what == NOTIFICATION_WM_MOUSE_ENTER:
-		_mouse_in = true
+		_pointer = Vector2.INF
 	if what == NOTIFICATION_PAUSED or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
 		drag_from = Vector2.INF
 		pan_from = Vector2.INF

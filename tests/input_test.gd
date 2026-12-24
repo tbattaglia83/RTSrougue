@@ -641,30 +641,53 @@ func t_minimap_camera() -> void:
 	await move(Vector2(700, 450), MOUSE_BUTTON_MASK_MIDDLE)
 	await button(Vector2(700, 450), MOUSE_BUTTON_MIDDLE, false)
 	check("middle-drag pans the camera", c.focus.x > 65.0 and c.pan_from == Vector2.INF)
-	if get_window().has_focus():
-		var f := c.focus
-		await raw_key(KEY_RIGHT, true)
-		await wait(0.3)
-		await raw_key(KEY_RIGHT, false)
-		check("arrow keys move the camera", c.focus.x > f.x)
-		f = c.focus
-		await move(Vector2(2, 450))
-		await wait(0.3)
+	Controls.focus_for_tests = true
+	var f := c.focus
+	await raw_key(KEY_RIGHT, true)
+	await wait(0.3)
+	await raw_key(KEY_RIGHT, false)
+	check("arrow keys move the camera", c.focus.x > f.x)
+	var full := get_viewport().get_visible_rect().size
+	for e in [["left", Vector2(0, 450), Vector2(-1, 0)], ["right", Vector2(full.x - 1, 450), Vector2(1, 0)],
+			["top", Vector2(800, 0), Vector2(0, -1)], ["bottom", Vector2(800, full.y - 1), Vector2(0, 1)],
+			["bottom right corner", full - Vector2.ONE, Vector2(1, 1)]]:
+		c.focus = Vector2(64, 64)
 		await move(Vector2(800, 450))
-		check("the screen edge moves the camera", c.focus.x < f.x)
-		# leaving the window: the last position stays, here at the edge
-		await move(Vector2(2, 450))
-		await wait(0.2)
-		get_window().propagate_notification(NOTIFICATION_WM_MOUSE_EXIT)
+		await frames(2)
 		f = c.focus
-		await wait(0.3)
-		check("the camera stops when the pointer leaves the window", c.focus == f, str(c.focus - f))
-		get_window().propagate_notification(NOTIFICATION_WM_MOUSE_ENTER)
-		await wait(0.2)
-		check("and goes on when it comes back", c.focus.x < f.x)
-		await move(Vector2(800, 450))
-	else:
-		print("SKIP  arrow keys and screen edge: the window has no focus here")
+		await move(e[1])
+		await wait(0.4)
+		var went := (c.focus - f).normalized()
+		check("the %s of the screen moves the camera that way" % e[0], c.focus.distance_to(f) > 5.0 and went.dot(e[2].normalized()) > 0.99, str(c.focus - f))
+	await move(Vector2(800, 450))
+	f = c.focus
+	await wait(0.3)
+	check("away from the edge it stands still", c.focus == f)
+	# a box begun in the middle and dragged past the edge keeps its corner on the ground
+	c.focus = Vector2(64, 64)
+	await button(Vector2(800, 450), MOUSE_BUTTON_LEFT, true)
+	var ground := c.ground_at(c.drag_from)
+	await move(Vector2(0, 450), MOUSE_BUTTON_MASK_LEFT)
+	await wait(0.4)
+	check("a selection box can be pulled past the edge", c.focus.x < 60.0 and c.ground_at(c.drag_from).distance_to(ground) < 0.5, str([c.focus, ground, c.ground_at(c.drag_from)]))
+	await button(Vector2(0, 450), MOUSE_BUTTON_LEFT, false)
+	await wait(0.1)
+	get_window().propagate_notification(NOTIFICATION_WM_MOUSE_EXIT)
+	f = c.focus
+	await wait(0.3)
+	check("the camera stops when the pointer leaves the window", c.focus == f, str(c.focus - f))
+	await move(Vector2(2, 450))
+	await wait(0.2)
+	check("and goes on when it comes back", c.focus.x < f.x)
+	await move(Vector2(800, 450))
+	Settings.change("edge", false)
+	await move(Vector2(0, 450))
+	f = c.focus
+	await wait(0.3)
+	check("switched off, the edge does nothing", c.focus == f)
+	Settings.change("edge", true)
+	await move(Vector2(800, 450))
+	Controls.focus_for_tests = false
 
 
 func t_panels() -> void:

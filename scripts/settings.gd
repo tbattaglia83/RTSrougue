@@ -5,7 +5,7 @@ extends PanelContainer
 
 signal closed
 
-const DEFAULTS := {quality = 2, master = 0.8, effects = 0.9, music = 0.7, fullscreen = false, edge = true, hints = true}
+const DEFAULTS := {quality = 2, master = 0.8, effects = 0.9, music = 0.7, fullscreen = true, edge = true, hints = true}
 const QUALITY := ["Low", "Medium", "High"]
 
 static var values := DEFAULTS.duplicate()
@@ -33,13 +33,19 @@ static func change(key: String, v: Variant) -> void:
 	apply(key)
 
 
+## Is this someone playing? Tests, and a game started with "-- windowed", must not take over the screen or the mouse.
+static func owns_screen() -> bool:
+	var scene := (Engine.get_main_loop() as SceneTree).current_scene
+	return DisplayServer.get_name() != "headless" and scene != null and scene.scene_file_path == "res://scenes/main.tscn" and not "windowed" in OS.get_cmdline_user_args()
+
+
 ## Puts one setting to work, or all of them.
 static func apply(key := "") -> void:
 	if key in ["", "master", "effects", "music"]:
 		for bus in [["Master", "master"], ["Effects", "effects"], ["Music", "music"]]:
 			AudioServer.set_bus_volume_linear(AudioServer.get_bus_index(bus[0]), value(bus[1]))
 	if key == "fullscreen" or (key == "" and value("fullscreen")):
-		if DisplayServer.get_name() != "headless":
+		if owns_screen():
 			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if value("fullscreen") else DisplayServer.WINDOW_MODE_MAXIMIZED)
 	if key in ["", "quality"]:
 		var tree := Engine.get_main_loop() as SceneTree
