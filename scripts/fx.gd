@@ -366,6 +366,8 @@ func trail(look: String, at: Vector3, col: Color, size: float) -> void:
 
 ## A shot lands. Acid splashes and leaves a puddle; what explodes throws up dust and scorches the ground.
 func impact(look: String, at: Vector3, splash: float, col: Color) -> void:
+	if not enabled:
+		return            # and no dice rolled: tests with a seed count on that
 	var ground := Vector2(at.x, at.z)
 	if look == "acid":
 		burst(at, col, 0.55 + splash * 0.5, 2)
@@ -385,6 +387,8 @@ func impact(look: String, at: Vector3, splash: float, col: Color) -> void:
 
 ## Teeth and tusks: three quick streaks where they bite.
 func slash(at: Vector3, col: Color, size: float) -> void:
+	if not enabled:
+		return
 	for i in 3:
 		puff(false, at, _around(5.0, 3.0), 0.1 + size * 0.09, 0.03, 0.16, col, 0.0, 2.2)
 

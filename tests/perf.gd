@@ -34,7 +34,8 @@ func _ready() -> void:
 		for scene in ["fight", "boss"] if what == "all" else [what]:
 			await _setup(scene)
 			get_window().size = Vector2i(int(s.get_slice("x", 0)), int(s.get_slice("x", 1)))
-			get_window().position = DisplayServer.screen_get_position()
+			# PERF_AWAY=1 keeps the window off the screen, out of the way of whoever is using the PC
+			get_window().position = Vector2i(9000, 9000) if OS.has_environment("PERF_AWAY") else DisplayServer.screen_get_position()
 			await get_tree().create_timer(WARM).timeout
 			await _measure(scene)
 	get_tree().quit()
