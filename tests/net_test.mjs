@@ -65,6 +65,7 @@ function complaints(p) {
 
 async function alone(scene, ...args) {
 	await bother("cut?line=all&down=0"); // the test before may have left a line down
+	await bother("lag?line=all&ms=0&jitter=0");
 	const p = game(scene, ...args);
 	const code = await p.over;
 	console.log(p.text.split("\n").filter((l) => /^\[C|^   /.test(l)).join("\n"));

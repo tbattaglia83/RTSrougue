@@ -25,33 +25,30 @@ lines.forEach((line, i) => {
 		relay.setNoDelay(true);
 		const pair = { game, relay, stalled: false };
 		line.open.add(pair);
-		const end = () => {
-			// A stalled line doesn't say that it ended either
-			if (pair.stalled) return;
-			game.destroy();
-			relay.destroy();
-			line.open.delete(pair);
-		};
-		// Late, but never out of order, as on a real line
-		const pass = (to) => {
+		// Late, but never out of order, as on a real line. The end of the connection comes last, after all that was sent.
+		const pass = (from, to) => {
 			let last = 0;
-			const queue = [];   // two timers can go off in the wrong order, so each one sends whatever is next
-			return (d) => {
-				if (pair.stalled) return;
+			const queue = [];   // two timers can go off in the wrong order, so each one does whatever is next
+			const later = (what) => {
 				const now = performance.now();
 				last = Math.max(last, now + line.ms + Math.random() * line.jitter);
-				queue.push(d);
+				queue.push(what);
 				const next = () => {
 					const first = queue.shift();
-					if (!pair.stalled && !to.destroyed) to.write(first);
+					// A stalled line doesn't say that it ended either
+					if (!pair.stalled && !to.destroyed) first();
 				};
 				if (last <= now && queue.length === 1) next();
 				else setTimeout(next, Math.max(0, last - now));
 			};
+			from.on("data", (d) => pair.stalled || later(() => to.write(d)));
+			from.on("close", () => later(() => {
+				to.end();
+				line.open.delete(pair);
+			})).on("error", () => {});
 		};
-		game.on("data", pass(relay));
-		relay.on("data", pass(game));
-		for (const s of [game, relay]) s.on("close", end).on("error", end);
+		pass(game, relay);
+		pass(relay, game);
 	}).listen(first + i, "127.0.0.1");
 });
 
