@@ -22,6 +22,8 @@ var _next := [0, 0]
 var _glint_t := 0.0
 var _beam_mat := ShaderMaterial.new()
 var _quad_up := QuadMesh.new()
+var _splat_mat := ShaderMaterial.new()
+var _corpses := 0
 
 
 func _init() -> void:
@@ -30,6 +32,7 @@ func _init() -> void:
 	_ball.rings = 5
 	_quad.orientation = PlaneMesh.FACE_Y
 	_beam_mat.shader = preload("res://shaders/beam.gdshader")
+	_splat_mat.shader = preload("res://shaders/splat.gdshader")
 	if enabled:
 		_glow = _swarm(MAX_GLOW, preload("res://shaders/puff.gdshader"))
 		_smoke = _swarm(MAX_SMOKE, preload("res://shaders/puff_smoke.gdshader"))
@@ -105,10 +108,92 @@ func chest_beam(parent: Node3D, col: Color, tall: float) -> void:
 	m.position.y = tall * 0.5
 
 
+## Light and sparks shooting out of a chest that has just been opened.
+func fountain(chest: Node3D, col: Color, power: float) -> void:
+	if not enabled:
+		return
+	chest_beam(chest, col, 5.0 * power)
+	var ray: Node3D = chest.get_child(-1)
+	ray.scale.x = 0.1
+	var tw := ray.create_tween()
+	tw.tween_property(ray, "scale:x", 2.0 + power, 0.25).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_property(ray, "scale:x", 0.01, 1.3).set_ease(Tween.EASE_IN)
+	tw.tween_callback(ray.queue_free)
+	var at := chest.position + Vector3(0, 1.1, 0)
+	for i in int(16 * power):
+		var c := col.lightened(0.35) if i % 3 else Color("ffd84a")
+		puff(false, at, _around(2.6, randf_range(7, 10) * sqrt(power)), 0.17, 0.07, randf_range(0.8, 1.3), c, 15.0, 0.8, 0.12 + i * 0.05 / sqrt(power))
+	if power > 2.0:
+		ring_burst(Vector2(at.x, at.z), 7.0, col, 0.7)
+
+
+## A dead hive creature doesn't vanish: it drops, rolls onto its back and sinks into the
+## ground, on a stain of its own blood. Buildings cave in.
+func corpse(e: Entity) -> void:
+	if not enabled or not e.seen or _corpses >= 48:
+		return
+	_corpses += 1
+	var m: Node3D = e.model
+	m.reparent(self)
+	var skins: Array = e.mesh_list
+	Models.set_param(skins, &"flash", 0.0)
+	for part in ["Spin", "Cargo"]:
+		var p := m.find_child(part, true, false)
+		if p:
+			p.visible = false
+	var tw := m.create_tween()
+	var wide := e.radius
+	if e.is_building or e.type in ["boss", "pod"]:
+		tw.tween_property(m, "scale", m.scale * Vector3(1.12, 0.3, 1.12), 0.9).set_trans(Tween.TRANS_BOUNCE).set_ease(Tween.EASE_OUT)
+		wide *= 1.5
+		for i in 5:
+			burst(m.position + _around(e.radius * 0.8, e.height * 0.5), Color("d64a9a"), 1.6, 5)
+	else:
+		var flat := e.type == "brute"       # too heavy to roll right over
+		var roll := (1.45 if flat else PI * 0.94) * (1.0 if randf() < 0.5 else -1.0)
+		var rest := e.radius * (0.75 if flat else 1.9) * m.scale.x
+		var fall := 0.55 if e.air else 0.34
+		if not e.air:
+			tw.tween_property(m, "position:y", rest * 1.5, 0.14).set_ease(Tween.EASE_OUT)
+			tw.parallel().tween_property(m, "rotation:z", roll * 0.5, 0.14)
+		tw.tween_property(m, "position:y", rest, fall).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+		tw.parallel().tween_property(m, "rotation:z", roll, fall)
+		tw.parallel().tween_property(m, "rotation:x", randf_range(-0.2, 0.2), fall)
+		wide *= 1.7
+	tw.parallel().tween_method(func(k: float): Models.set_param(skins, &"tint", Color.WHITE.lerp(Color(0.64, 0.55, 0.6), k)), 0.0, 1.0, 0.4)
+	_splat(e.pos, wide)
+	tw.tween_interval(1.1 if e.is_building else randf_range(1.6, 2.6))
+	tw.tween_property(m, "position:y", -maxf(1.6, e.height), 1.4).set_ease(Tween.EASE_IN)
+	tw.tween_callback(func():
+		_corpses -= 1
+		m.queue_free())
+
+
+func _splat(p: Vector2, r: float) -> void:
+	var pool: Array = _pool.get_or_add("splat", [])
+	var m: MeshInstance3D
+	if pool.is_empty():
+		m = MeshInstance3D.new()
+		m.mesh = _quad
+		m.material_override = _splat_mat
+		m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(m)
+	else:
+		m = pool.pop_back()
+		m.visible = true
+	m.position = Vector3(p.x, 0.03 + 0.03 * randf(), p.y)
+	m.rotation.y = randf() * TAU
+	m.set_instance_shader_parameter(&"kind", randf() * 9.0)
+	live.append({n = m, t = 0.0, life = 9.0, kind = "splat", col = Color("3d1030").lerp(Color("541529"), randf()), size = r * 2.6})
+
+
 func _glints() -> void:
 	var w := get_parent() as World
 	if w == null:
 		return
+	for n: ResourceNode in w.nodes:     # flux vents smoke
+		if n.kind == "flux" and randf() < 0.5:
+			puff(true, Vector3(n.pos.x, 1.0, n.pos.y) + _around(0.2, 0.0), Vector3(randf_range(-0.3, 0.3), 1.6, -0.3), 0.25, 0.75, 1.9, Color(0.5, 0.85, 0.6, 0.3))
 	for c in w.chests:
 		if is_instance_valid(c) and c.visible and not c.opened and randf() < 0.55:
 			puff(false, Vector3(c.pos.x, 0.4, c.pos.y) + _around(1.0, 0.0), Vector3(0, 3.2, 0), 0.24, 0.05, 1.1, DB.CHESTS[c.tier].color)
@@ -246,6 +331,12 @@ func _process(delta: float) -> void:
 				var s: float = e.size * (0.25 + 0.75 * sqrt(k))
 				e.n.scale = Vector3(s, 1, s)
 				e.n.set_instance_shader_parameter(&"color", Color(e.col, 1.0 - k))
+			"splat":
+				var s: float = e.size * minf(1.0, 0.4 + e.t * 2.5)
+				if e.t < 0.5:
+					e.n.scale = Vector3(s, 1, s)
+				if e.t < 0.5 or k > 0.6:
+					e.n.set_instance_shader_parameter(&"color", Color(e.col, 0.75 * minf(1.0, (1.0 - k) * 2.5)))
 			"tele":
 				e.n.set_instance_shader_parameter(&"fill", 0.12 + 0.4 * k)
 	for i in range(texts.size() - 1, -1, -1):

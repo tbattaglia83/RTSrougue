@@ -878,6 +878,8 @@ func kill(e: Entity, _src: Variant) -> void:
 		_enemy_died(e)
 	else:
 		_friend_died(e)
+	if e.team == DB.ENEMY:
+		fx.corpse(e)
 	e.queue_free()
 
 
