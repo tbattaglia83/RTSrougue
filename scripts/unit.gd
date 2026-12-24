@@ -1,7 +1,7 @@
 class_name Unit
 extends Entity
 
-const SLOW := 0.65
+const SLOW := 0.6
 
 var orders: Array = []       # current order first; empty = idle
 var target: Variant = null   # Entity being attacked, healed or chased
@@ -28,7 +28,9 @@ var ability_cd := 0.0
 var drive_t := 0.0           # Overdrive time left
 var sieged := false
 var slow_t := 0.0            # moves at SLOW of its speed until this runs out
-var _was_slow := false
+var _tinted := Color.WHITE
+var aid_t := 0.0             # until the next shield from Overcharged Emitter
+var still_t := 0.0           # has been standing for this long
 
 # mining
 var cargo := 0
@@ -92,7 +94,7 @@ func _begin() -> void:
 	mine_t = 0.0
 	if orders.is_empty():
 		home = pos
-	elif sieged and orders[0].k in ["move", "buy"] and Run.n("gyro_treads") == 0:
+	elif sieged and orders[0].k in ["move", "buy"] and Run.count(team, "gyro_treads") == 0:
 		toggle_siege()
 
 
@@ -110,15 +112,27 @@ func speed() -> float:
 		s *= 1.35
 	if slow_t > 0:
 		s *= SLOW
+	if w.time < flag_until:
+		s *= 1.2
 	if sieged:
-		s *= 0.5 if Run.n("gyro_treads") > 0 else 0.0
+		s *= 0.5 if Run.count(team, "gyro_treads") > 0 else 0.0
 	return s
 
 
 func tick(dt: float) -> void:
 	prev = pos
+	still_t = 0.0 if moving else still_t + dt
 	moving = false
+	if still_t > 2.0 and hp < max_hp:
+		hp = minf(max_hp, hp + max_hp * 0.015 * Run.count(team, "dig_in") * dt)
+	if summon:
+		life -= dt
+		if life <= 0:
+			w.fade(self)
+			return
 	base_tick(dt)
+	if dead:
+		return
 	cd -= dt
 	think -= dt
 	repath_t -= dt
@@ -129,6 +143,11 @@ func tick(dt: float) -> void:
 	if wait > 0 and cd > 0 and Entity.ok(target):
 		_separate()
 		return
+	var role: String = d.get("role", "")
+	if role == "support" and Run.count(team, "emitter") > 0:
+		_aid(dt)
+	elif role == "heavy" and Run.count(team, "gyro_treads") > 0:
+		_drive_by(dt)
 	match order_kind():
 		"idle": _tick_idle(dt)
 		"move":
@@ -184,12 +203,43 @@ func engage(t: Entity, dt: float) -> void:
 				w.heal(self, t)
 				cd = maxf(cd, -dt) + st.rate
 			elif can_hit(t):
-				cd = maxf(cd, -dt) + st.rate / (1.6 if drive_t > 0 else 1.0)
+				cd = maxf(cd, -dt) + st.rate / ((1.6 if drive_t > 0 else 1.0) * haste())
 				recoil = 1.0
 				w.attack(self, t)
 		wait = minf(cd, 0.2)
 	else:
 		step_to(t.pos, attack_range() + radius + t.radius - 0.1, dt)
+
+
+## Overcharged Emitter: a small shield for the nearest friend in a fight.
+func _aid(dt: float) -> void:
+	aid_t -= dt
+	if aid_t > 0:
+		return
+	aid_t = 0.5
+	var best: Variant = null
+	for e in w.near(pos, 6.0, team):
+		if e != self and not e.is_building and e.shield <= e.st.shield and w.time - e.last_hit < 3.0 and (best == null or e.pos.distance_to(pos) < best.pos.distance_to(pos)):
+			best = e
+	if best != null:
+		best.shield = best.st.shield + 15.0 * Run.count(team, "emitter")
+		best.shield_t = 7.0
+		aid_t = 6.0
+		w.fx.tracer(center(), best.center(), World.GLOW[team], 0.12)
+
+
+## Gyro Treads: shoot or gore whatever is in reach without stopping for it.
+func _drive_by(_dt: float) -> void:
+	if cd > 0 or not order_kind() in ["move", "amove", "attack"] or w.step % 3 != 0:
+		return
+	if Entity.ok(target) and dist_to(target) <= attack_range():
+		return
+	var t: Variant = w.find_target(self, attack_range())
+	if t != null and dist_to(t) <= attack_range():
+		cd = st.rate / haste()
+		aim = atan2(pos.x - t.pos.x, pos.y - t.pos.y)
+		recoil = 1.0
+		w.attack(self, t)
 
 
 func _tick_idle(dt: float) -> void:
@@ -252,7 +302,7 @@ func _tick_gather(dt: float) -> void:
 	if mine_t >= 2.0:
 		mine_t = 0.0
 		cargo_kind = node.kind
-		cargo = node.take(5 + (Run.n("titan_picks") if team == DB.PLAYER else 0))
+		cargo = node.take(5 + Run.count(team, "titan_picks"))
 		path_goal = Vector2.INF
 
 
@@ -281,12 +331,10 @@ func _tick_build(dt: float) -> void:
 		return
 	face(b.pos)
 	recoil = 0.5 + 0.5 * sin(w.time * 14.0)
-	var tools := Run.n("toolkit")
-	dt *= 1.0 + 0.35 * tools
 	if b.is_building and b.progress < 1.0:
 		b.work(dt)
 	else:
-		bank += dt * 14.0 / 12.0 if tools == 0 else 0.0   # repairs cost 1 ore per 12 health
+		bank += dt * 14.0 / 12.0   # repairs cost 1 ore per 12 health
 		if bank >= 1.0:
 			if Run.ore < 1:
 				done()
@@ -321,21 +369,16 @@ func use_ability() -> bool:
 		return false
 	match ability:
 		"overdrive":
-			var cost := maxi(0, 10 - 3 * Run.n("caffeine"))
+			var cost := 10
 			if hp <= cost + 1:
 				return false
 			hp -= cost
-			var dur := 6.0 + 2.0 * Run.n("caffeine")
-			drive_t = dur
-			if Run.n("contagion") > 0:
-				for e in w.near(pos, 5.0):
-					if e.team == team and not e.is_building:
-						e.drive_t = maxf(e.drive_t, dur)
+			drive_t = maxf(drive_t, 6.0)
 			w.fx.ring_burst(pos, 1.6, Color("ff8a2b"))
 		"pulse":
 			for e in w.near(pos, 6.0):
 				if e.team == team and not e.is_building:
-					e.shield = maxf(e.shield, 35.0 + 15.0 * Run.n("emitter"))
+					e.shield = maxf(e.shield, 35.0)
 					e.shield_t = 7.0
 			w.fx.ring_burst(pos, 6.0, Color("7dffa0"))
 		"siege":
@@ -344,10 +387,10 @@ func use_ability() -> bool:
 			var foes: Array = w.foes_in(pos, 11.0, team)
 			if foes.is_empty():
 				return false
-			for i in 6 + 3 * Run.n("afterburner"):
+			for i in 6:
 				var t: Entity = foes[i % foes.size()]
 				w.rocket(self, t, 0.08 * i)
-	ability_cd = DB.ABILITIES[ability].cd * pow(0.86, Run.n("capacitor"))
+	ability_cd = DB.ABILITIES[ability].cd * pow(0.86, Run.count(team, "capacitor"))
 	Sfx.at("ability", pos)
 	return true
 
@@ -456,9 +499,16 @@ func update_visual(delta: float) -> void:
 	model.rotation.y = lerp_angle(model.rotation.y, facing, minf(1.0, delta * 12.0))
 	if turret:
 		turret.rotation.y = lerp_angle(turret.rotation.y, aim - model.rotation.y, minf(1.0, delta * 10.0))
-	if _was_slow != (slow_t > 0):
-		_was_slow = slow_t > 0
-		Models.set_param(mesh_list, &"tint", Color(0.62, 0.85, 1.35) if _was_slow else Color.WHITE)
+	var tint_ := Color.WHITE
+	if summon:
+		tint_ = Color(0.55, 1.0, 1.7) if team == DB.PLAYER else Color(1.7, 0.6, 1.3)
+	elif burn_t > 0:
+		tint_ = Color(1.7, 0.95, 0.6)
+	elif slow_t > 0:
+		tint_ = Color(0.62, 0.85, 1.35)
+	if tint_ != _tinted:
+		_tinted = tint_
+		Models.set_param(mesh_list, &"tint", tint_)
 	recoil = maxf(0.0, recoil - delta * 6.0)
 	if moving:
 		walk += delta * st.speed * (3.2 if radius < 0.9 else 1.6)

@@ -14,6 +14,10 @@ const START := Vector2(28.5, 99.5)   # centre of the first Core on every map
 const FOG := 64
 const LEAVE_TIME := 90.0
 
+const GLOW := [Color("8fd8ff"), Color("ff5fb8")]   # item effects, per side
+const MAX_EXTRA := 260       # bombs, daggers, missiles and blasts in the air at once
+const MAX_GHOSTS := 16       # per side
+
 enum Phase { LANDING, PLAY, CLEARED, LIFTOFF, OVER }
 
 var phase := Phase.LANDING
@@ -40,9 +44,12 @@ var _cells := [[], []]                 # per team: 32 x 32 lists of entities, 4 
 var _used := [[], []]
 var _bursts: Array = []
 var _path_budget := 0
-var _strike_t := 0.0
+var _strike_t := [0.0, 0.0]             # Orbital Contract, per side
 var _scale_t := 10.0
-var _bond_t := 20.0
+var _stats_dirty := false
+var _kill_times := [[], []]            # Blood Rush, per side
+var _flags: Array = []
+var _flag_t := 0.0
 var _vis_t := 0.0
 var _vision := PackedByteArray()       # 1 where the player sees now
 var _fog := PackedByteArray()          # smoothed brightness, 0..255
@@ -81,85 +88,85 @@ func _ready() -> void:
 
 # ------------------------------------------------------------------- stats
 func recalc_stats() -> void:
-	for t in DB.UNITS:
-		var u: Dictionary = DB.UNITS[t]
-		var base := {hp = float(u.hp), armor = u.armor, dmg = float(u.dmg), range = u.range, rate = u.rate, speed = u.speed,
-			regen = 0.0, crit = 0.0, splash = u.get("splash", 0.0), leech = 0.0}
-		stats[DB.PLAYER][t] = _player_mods(t, u, base.duplicate())
-		stats[DB.ENEMY][t] = _enemy_mods(t, u, base)
-	for t in DB.BUILDINGS:
-		var b: Dictionary = DB.BUILDINGS[t]
-		var base := {hp = float(b.hp), armor = b.armor, dmg = float(b.get("dmg", 0)), range = b.get("range", 0.0), rate = b.get("rate", 1.0),
-			speed = 0.0, regen = 0.0, crit = 0.0, splash = b.get("splash", 0.0), leech = 0.0}
-		var pb := base.duplicate()
-		match t:
-			"turret":
-				pb.rate /= 1.0 + 0.2 * Run.n("gyro_mount")
-				pb.hp *= 1.0 + 0.1 * Run.n("gyro_mount")
-			"habitat":
-				if Run.n("porch_guns") > 0:
-					pb.merge({dmg = 8.0 * Run.n("porch_guns"), range = 7.0, rate = 0.8}, true)
-			"mortar":
-				pb.splash *= 1.0 + 0.25 * Run.n("airburst")
-				pb.hits_air = Run.n("airburst") > 0
-		if t in ["turret", "mortar"]:
-			pb.dmg *= 1.0 + 0.15 * Run.level("defence_arms")
-			pb.range += 0.5 * Run.level("defence_arms")
-		stats[DB.PLAYER][t] = pb
-		base.hp *= Run.enemy_hp_mult()
-		base.dmg *= Run.enemy_dmg_mult()
-		base.regen = base.hp * 0.01 * Run.en("regrowth")
-		if t == "spine" and Run.en("glands") > 0:
-			base.splash = 1.0 + 0.4 * Run.en("glands")
-		stats[DB.ENEMY][t] = base
+	_stats_dirty = false
+	var tough := [1.0, Run.enemy_hp_mult()]
+	var fierce := [1.0, Run.enemy_dmg_mult()]
+	for team in 2:
+		for t in DB.UNITS:
+			var u: Dictionary = DB.UNITS[t]
+			stats[team][t] = _unit_mods(team, t, u, {hp = u.hp * tough[team], armor = u.armor, dmg = u.dmg * fierce[team], range = u.range, rate = u.rate,
+				speed = u.speed, regen = 0.0, crit = 0.0, splash = u.get("splash", 0.0), leech = 0.0, shield = 0.0})
+		for t in DB.BUILDINGS:
+			var b: Dictionary = DB.BUILDINGS[t]
+			stats[team][t] = _building_mods(team, t, {hp = b.hp * tough[team], armor = b.armor, dmg = b.get("dmg", 0) * fierce[team], range = b.get("range", 0.0),
+				rate = b.get("rate", 1.0), speed = 0.0, regen = 0.0, crit = 0.0, splash = b.get("splash", 0.0), leech = 0.0, shield = 0.0})
 	for e in ents:
 		e.refresh_stats()
 
 
-func _player_mods(t: String, u: Dictionary, s: Dictionary) -> Dictionary:
-	s.regen = 1.0 * Run.n("dressing")
-	s.crit = 0.08 * Run.n("scope")
-	s.leech = 0.06 * Run.n("leech")
+## What a side's items, and for the player its research, do to one unit type.
+func _unit_mods(team: int, t: String, u: Dictionary, s: Dictionary) -> Dictionary:
+	s.crit = 0.08 * Run.count(team, "scope")
+	s.leech = 0.06 * Run.count(team, "leech")
+	s.regen = 1.0 * Run.count(team, "dressing")     # flat, so it means nothing to the boss
+	if not u.has("ability"):
+		s.rate /= 1.0 + 0.05 * Run.count(team, "capacitor")
 	if not u.get("air", false):
-		s.speed *= 1.0 + 0.08 * Run.n("servo_boots")
-	s.dmg *= pow(1.4, Run.n("glass"))
-	s.hp *= pow(0.8, Run.n("glass"))
-	if t in ["trooper", "crawler", "gunship"]:
-		s.dmg *= 1.0 + 0.15 * Run.level(t + "_arms")
-	var shell := 0
-	if t in ["trooper", "mender"]:
-		shell = Run.level("infantry_armour")
-	elif t in ["crawler", "gunship"]:
-		shell = Run.level("vehicle_armour")
-	s.armor += shell
-	s.hp *= 1.0 + 0.08 * shell
-	match t:
-		"trooper":
-			s.dmg *= 1.0 + 0.15 * Run.n("hollow_rounds")
-		"crawler":
-			s.hp *= 1.0 + 0.18 * Run.n("plating")
-			s.armor += Run.n("plating")
-		"gunship":
-			s.speed *= 1.0 + 0.15 * Run.n("afterburner")
+		s.speed *= 1.0 + 0.08 * Run.count(team, "servo_boots")
+	match DB.role(t):
+		"light":
+			s.dmg *= 1.0 + 0.15 * Run.count(team, "hollow_rounds")
+		"heavy":
+			s.hp *= 1.0 + 0.18 * Run.count(team, "plating")
+			s.armor += Run.count(team, "plating")
+			s.speed *= 1.0 + 0.2 * Run.count(team, "gyro_treads")
+		"support":
+			if Run.count(team, "glands") > 0:
+				s.splash = 1.0 + 0.4 * Run.count(team, "glands")
+	if team == DB.PLAYER:
+		if t in ["trooper", "crawler", "gunship"]:
+			s.dmg *= 1.0 + 0.15 * Run.level(t + "_arms")
+		var shell := 0
+		if t in ["trooper", "mender"]:
+			shell = Run.level("infantry_armour")
+		elif t in ["crawler", "gunship"]:
+			shell = Run.level("vehicle_armour")
+		s.armor += shell
+		s.hp *= 1.0 + 0.08 * shell
+	s.hp *= 1.0 + 0.01 * mini(int(Run.veterans[team].get(t, 0) / 10.0), 30 * Run.count(team, "veteran"))
+	if t != "boss":
+		s.shield = s.hp * 0.08 * Run.count(team, "ablative")
 	return s
 
 
-func _enemy_mods(t: String, _u: Dictionary, s: Dictionary) -> Dictionary:
-	s.hp *= Run.enemy_hp_mult() * (1.0 + 0.1 * Run.en("chitin"))
-	s.dmg *= Run.enemy_dmg_mult() * (1.0 + 0.08 * Run.en("fury"))
-	s.speed *= 1.0 + 0.1 * minf(Run.en("fury"), 6)
-	s.rate /= 1.0 + 0.08 * Run.en("adrenal")
-	# the boss has so much health that even 0.1% a second would beat a good army
-	s.regen = s.hp * 0.01 * Run.en("regrowth") * (0.01 if t == "boss" else 1.0)
-	match t:
-		"skitter":
-			s.dmg *= 1.0 + 0.2 * Run.en("mandibles")
-		"brute":
-			s.armor += Run.en("hide")
-		"spitter":
-			if Run.en("glands") > 0:
-				s.splash = 1.0 + 0.4 * Run.en("glands")
+func _building_mods(team: int, t: String, s: Dictionary) -> Dictionary:
+	if DB.role(t) == "defence":
+		s.rate /= 1.0 + 0.2 * Run.count(team, "gyro_mount")
+		s.hp *= 1.0 + 0.1 * Run.count(team, "gyro_mount")
+		if team == DB.PLAYER:
+			s.dmg *= 1.0 + 0.15 * Run.level("defence_arms")
+			s.range += 0.5 * Run.level("defence_arms")
 	return s
+
+
+## Every chance an item gives goes through here, so that Loaded Dice helps all of them.
+func chance(team: int, p: float) -> bool:
+	if p <= 0:
+		return false
+	for i in 1 + Run.count(team, "dice"):
+		if randf() < p:
+			return true
+	return false
+
+
+## Flat item damage keeps up with the stages.
+func grown(dmg: float) -> float:
+	return dmg * DB.GROWTH[Run.stage - 1]
+
+
+## Two for One: does this new unit come out as a pair?
+func comes_as_pair(team: int, type: String) -> bool:
+	return DB.role(type) == "light" and chance(team, 0.08 * Run.count(team, "two_for_one"))
 
 
 # -------------------------------------------------------------------- spawning
@@ -282,6 +289,8 @@ func research_done(id: String, b: Building) -> void:
 
 
 func building_finished(b: Building) -> void:
+	if Run.count(b.team, "rally_flag") > 0:
+		_plant_flag(b.team, b.pos)
 	_count_uplinks()
 	message.emit("%s ready" % b.d.name, Color("7dffa0"))
 	Sfx.at("ready", b.pos)
@@ -326,7 +335,7 @@ func supply_used() -> int:
 			if e.is_building:
 				for q in e.queue:
 					s += DB.info(q).supply
-			else:
+			elif not e.summon:
 				s += e.d.supply
 	return s
 
@@ -586,28 +595,56 @@ func find_path(from: Vector2, to: Vector2) -> PackedVector2Array:
 
 # --------------------------------------------------------------------- combat
 func attack(a: Entity, t: Entity) -> void:
+	_fire(a, t)
+	match a.d.get("role", ""):
+		"light":
+			_second_target(a, t)
+			if chance(a.team, 0.15 * Run.count(a.team, "arc_coil")):
+				_lightning(a, t)
+			if chance(a.team, 0.05 * Run.count(a.team, "sticky")) and _bursts.size() < MAX_EXTRA:
+				_bursts.append({t = 1.0, p = t.pos, r = 1.4, dmg = 2.4 * a.st.dmg, team = a.team, on = t, src = a})
+				fx.puff(false, t.center(), Vector3.ZERO, 0.3, 0.7, 1.0, GLOW[a.team])
+		"defence":
+			_second_target(a, t)
+		"heavy":
+			if a.d.proj == "melee":
+				_bomblets(t.pos, a.st.dmg, a, a.team)
+		"flyer":
+			if chance(a.team, 0.1 * Run.count(a.team, "rocket_pods")) and projectiles.size() < MAX_EXTRA:
+				_launch(a, t, 3.0 * a.st.dmg, 0.0, 13.0, 0.25, GLOW[a.team], 0.34, "missile")
+
+
+## Twin Barrels.
+func _second_target(a: Entity, t: Entity) -> void:
+	for i in Run.count(a.team, "twin_barrels"):
+		var others := foes_in(a.pos, a.st.range + a.radius, a.team).filter(func(e): return e != t and not e.dead and a.can_hit(e) and a.dist_to(e) >= a.d.get("min_range", 0.0))
+		if not others.is_empty():
+			_fire(a, others.pick_random())
+
+
+func _fire(a: Entity, t: Entity) -> void:
 	var dmg: float = a.st.dmg
 	var splash: float = a.st.splash
 	match a.d.proj:
 		"hit":
-			_shoot(a, t, dmg)
-			if a.team == DB.PLAYER and a.type in ["trooper", "turret"]:
-				for i in Run.n("twin_barrels"):
-					var others := foes_in(a.pos, a.st.range + a.radius, a.team).filter(func(e): return e != t and a.can_hit(e))
-					if not others.is_empty():
-						_shoot(a, others.pick_random(), dmg)
+			var from := a.center()
+			var fwd := Vector3(t.pos.x - a.pos.x, 0, t.pos.y - a.pos.y).normalized()
+			fx.tracer(from + fwd * (a.radius + 0.4), t.center(), Color("ffd08a"), 0.07 if a.type == "trooper" else 0.12)
+			hit(t, dmg, a)
+			_explode(t.pos, dmg, a, a.team)
 			Sfx.at("shot" if a.type != "turret" else "turret", a.pos)
 		"melee":
 			if splash > 0:
 				splash_hit(t.pos, splash, dmg, a, false)
 			else:
 				hit(t, dmg, a)
+			_explode(t.pos, dmg, a, a.team)
 			Sfx.at("bite", a.pos)
 		"shell":
 			var sieged: bool = a.sieged
 			var r := splash
 			if sieged:
-				dmg *= 2.3 * (1.0 + 0.2 * Run.n("gyro_treads"))
+				dmg *= 2.3
 				r = 2.4
 			_launch(a, t, dmg, r, 24.0, 0.25 if sieged else 0.08, Color("ffd27a"), 0.32, "cluster")
 			fx.burst(a.center() + Vector3(-sin(a.aim), 0.3, -cos(a.aim)) * 2.0, Color("ffb347"), 0.9, 0)
@@ -621,17 +658,28 @@ func attack(a: Entity, t: Entity) -> void:
 			Sfx.at("cannon", a.pos)
 
 
-func _shoot(a: Entity, t: Entity, dmg: float) -> void:
-	var from := a.center()
-	var fwd := Vector3(t.pos.x - a.pos.x, 0, t.pos.y - a.pos.y).normalized()
-	fx.tracer(from + fwd * (a.radius + 0.4), t.center(), Color("ffd08a"), 0.07 if a.type == "trooper" else 0.12)
-	hit(t, dmg, a)
-	if a.team == DB.PLAYER and a.type == "trooper" and randf() < 0.15 * Run.n("arc_coil"):
-		var last := t
-		for e in foes_in(t.pos, 5.0, a.team).filter(func(x): return x != t).slice(0, 3):
-			fx.tracer(last.center(), e.center(), Color("8fd8ff"), 0.14)
-			last = e
-			hit(e, dmg * 0.8, a)
+func _lightning(a: Entity, t: Entity) -> void:
+	var last := t
+	for e in foes_in(t.pos, 5.0, a.team).filter(func(x): return x != t and not x.dead).slice(0, 3):
+		fx.tracer(last.center(), e.center(), GLOW[a.team], 0.14)
+		last = e
+		hit(e, a.st.dmg * 0.8, a, true)
+
+
+## Cluster Shells: small blasts around the place an attack landed.
+func _bomblets(at: Vector2, dmg: float, src: Variant, team: int) -> void:
+	for i in 2 * Run.count(team, "cluster"):
+		var q := at + Vector2.from_angle(randf() * TAU) * randf_range(1.0, 2.6)
+		fx.burst(Vector3(q.x, 0.3, q.y), Color("ffb347") if team == DB.PLAYER else GLOW[team], 1.1, 3)
+		splash_hit(q, 1.4, dmg * 0.35, src, true, team, true)
+
+
+## Everything Explodes.
+func _explode(at: Vector2, dmg: float, src: Variant, team: int) -> void:
+	var n := Run.count(team, "explodes")
+	if n > 0:
+		fx.burst(Vector3(at.x, 0.6, at.y), GLOW[team], 1.0, 2)
+		splash_hit(at, 1.5, dmg * 0.6 * n, src, true, team, true)
 
 
 func _launch(a: Entity, t: Entity, dmg: float, splash: float, spd: float, arc: float, col: Color, size: float, tag := "", delay := 0.0) -> void:
@@ -676,38 +724,43 @@ func _land_projectile(p: Dictionary) -> void:
 	if p.splash > 0:
 		fx.burst(p.to, p.col, 0.8 + p.splash * 0.7, 6)
 		splash_hit(at, p.splash, p.dmg, src, true, p.team)
-		if p.tag == "cluster" and p.team == DB.PLAYER:
-			for i in 2 * Run.n("cluster"):
-				var q := at + Vector2.from_angle(randf() * TAU) * randf_range(1.0, 2.6)
-				fx.burst(Vector3(q.x, 0.3, q.y), Color("ffb347"), 1.1, 3)
-				splash_hit(q, 1.4, p.dmg * 0.35, src, true, p.team)
+		if p.tag != "rocket":
+			_explode(at, p.dmg, src, p.team)
+		if p.tag == "cluster":
+			_bomblets(at, p.dmg, src, p.team)
 		if p.tag != "":
 			Sfx.at("boom", at)
 	elif Entity.ok(p.target):
 		fx.burst(p.to, p.col, 0.6, 3)
-		hit(p.target, p.dmg, src)
+		hit(p.target, p.dmg, src, p.tag in ["missile", "dagger"])
+		if p.tag == "":
+			_explode(at, p.dmg, src, p.team)
 
 
-func splash_hit(at: Vector2, r: float, dmg: float, src: Variant, air := true, team := -1) -> void:
+func splash_hit(at: Vector2, r: float, dmg: float, src: Variant, air := true, team := -1, extra := false) -> void:
 	var tm: int = team if team >= 0 else src.team
 	for e in near(at, r, 1 - tm):
 		if (air or not e.air):
-			hit(e, dmg * (1.0 if e.pos.distance_to(at) - e.radius < r * 0.5 else 0.6), src)
+			hit(e, dmg * (1.0 if e.pos.distance_to(at) - e.radius < r * 0.5 else 0.6), src, extra)
 
 
-func hit(t: Entity, dmg: float, src: Variant) -> void:
-	if t.dead or phase == Phase.LIFTOFF or phase == Phase.LANDING:
+## extra: bombs, daggers, lightning, fire and other damage made by items. It doesn't set off
+## items itself, so nothing can feed on its own effects.
+func hit(t: Entity, dmg: float, src: Variant, extra := false) -> void:
+	if t.dead or phase == Phase.LIFTOFF or phase == Phase.LANDING or time < t.shut_until:
 		return
 	var crit := false
-	if src != null and src.st.crit > 0 and randf() < src.st.crit:
+	if src != null and not extra:
+		dmg = _hit_items(t, dmg, src)
+	if src != null and time < t.marked_until and Run.count(src.team, "marked") > 0:
+		dmg *= 1.0 + 0.4 * Run.count(src.team, "marked")
+	if src != null and not extra and src.st.crit > 0 and chance(src.team, src.st.crit):
 		dmg *= 2.0
 		crit = true
 	if time < t.veil_until:
 		dmg *= 0.65
 		if t.seen:
 			fx.puff(false, t.center(), Vector3(0, 3, 0), 0.9, 0.3, 0.35, Color("c07aff"))
-	if src != null and src.team == DB.PLAYER and src.type in ["crawler", "mortar"] and t is Unit and t.type != "boss" and Run.n("cryo") > 0:
-		t.slow_t = maxf(t.slow_t, 2.0 * Run.n("cryo"))
 	dmg = maxf(dmg * 0.2, dmg - t.st.armor)   # armour never stops everything
 	if t.shield > 0:
 		var s := minf(t.shield, dmg)
@@ -715,12 +768,17 @@ func hit(t: Entity, dmg: float, src: Variant) -> void:
 		dmg -= s
 	var dealt := minf(dmg, t.hp)
 	t.hp -= dmg
+	if t.is_building and t.hp < t.max_hp * 0.25 and Run.count(t.team, "shutters") > 0 and time >= t.shut_ready and t.progress >= 1.0:
+		t.hp = maxf(1.0, t.hp)
+		t.shut_until = time + 5.0 * Run.count(t.team, "shutters")
+		t.shut_ready = time + 60.0
+		_bubble(t, t.shut_until - time)
 	t.last_hit = time
 	t.hit_flash()
 	if crit and t.seen:
 		fx.text(t.center(), str(roundi(dmg)), Color("ffd23c"))
 	if src != null and not src.dead:
-		if src.st.leech > 0 and not src.is_building:
+		if src.st.leech > 0 and not extra and not src.is_building:
 			src.hp = minf(src.max_hp, src.hp + dealt * src.st.leech)
 		if not t.is_building:
 			t.alert(src)
@@ -736,13 +794,55 @@ func hit(t: Entity, dmg: float, src: Variant) -> void:
 		kill(t, src)
 
 
+## Items that act on a normal hit. Returns the new damage.
+func _hit_items(t: Entity, dmg: float, src: Entity) -> float:
+	if t.hp > t.max_hp * 0.9:
+		dmg *= 1.0 + 0.4 * Run.count(src.team, "salvo")
+	if src.is_building and t is Unit and t.type != "boss" and Run.count(src.team, "stasis") > 0:
+		t.slow_t = maxf(t.slow_t, 2.0 * Run.count(src.team, "stasis"))
+	if Run.count(src.team, "marked") > 0:
+		t.marks[src.type] = time
+		if t.marks.size() >= 3 and t.marks.values().filter(func(x): return time - x <= 5.0).size() >= 3:
+			if time >= t.marked_until and t.seen:
+				fx.ring_burst(t.pos, t.radius + 1.2, GLOW[src.team], 0.7)
+				fx.text(t.center(), "Marked", GLOW[src.team])
+			t.marked_until = time + 5.0
+	if (t.is_building or t.d.get("role", "") == "heavy") and time >= t.barb_ready and Run.count(t.team, "barbed") > 0:
+		t.barb_ready = time + 2.0
+		for e in foes_in(t.pos, t.radius + 6.0, t.team).slice(0, 5):
+			fx.tracer(t.center(), e.center(), GLOW[t.team], 0.12)
+			hit(e, grown(8.0 * Run.count(t.team, "barbed")), t, true)
+	return dmg
+
+
+## Panic Shutters: a bright ring for as long as they are closed.
+func _bubble(t: Entity, sec: float) -> void:
+	message.emit("Panic Shutters: %s is closed for %d s" % [t.d.name, sec], Color("7dffa0") if t.team == DB.PLAYER else GLOW[t.team])
+	if fx.enabled:
+		var m := fx.make_ring(t.radius * 3.4, GLOW[t.team], 0.2, 0.35)
+		m.position = Vector3(t.pos.x, 0.14, t.pos.y)
+		add_child(m)
+		get_tree().create_timer(sec, false, true).timeout.connect(m.queue_free)
+
+
+## Flash Fuel. Called every step while something burns; the damage comes in half-second bites.
+func burn(e: Entity, dt: float) -> void:
+	if int(e.burn_t * 2.0) != int((e.burn_t + dt) * 2.0):
+		if e.seen:
+			fx.puff(false, e.center(), Vector3(0, 3, 0), 0.8 * e.radius + 0.3, 0.2, 0.5, Color("ff8a3c"))
+		hit(e, e.burn * 0.5 + e.st.armor, null, true)   # fire ignores armour
+
+
 func heal(src: Unit, t: Entity) -> void:
-	var amount: float = src.d.heal * (1.0 + 0.35 * Run.n("emitter"))
-	t.hp = minf(t.max_hp, t.hp + amount)
+	t.hp = minf(t.max_hp, t.hp + src.d.heal)
+	if src.st.splash > 0:
+		for e in near(t.pos, src.st.splash, src.team):
+			if e != t and not e.is_building:
+				e.hp = minf(e.max_hp, e.hp + src.d.heal)
 	fx.tracer(src.center(), t.center(), Color("7dffa0"), 0.1)
 
 
-func kill(e: Entity, _src: Variant) -> void:
+func kill(e: Entity, src: Variant) -> void:
 	if e.dead:
 		return
 	_forget(e)
@@ -754,11 +854,133 @@ func kill(e: Entity, _src: Variant) -> void:
 		set_cells(e.cell, e.size, false)
 		fx.ring_burst(e.pos, e.size * 1.4, Color("ffb347"))
 		_count_uplinks()
+	if phase == Phase.PLAY and not e.summon:
+		_death_items(e, src)
 	if e.team == DB.ENEMY:
 		_enemy_died(e)
 	else:
 		_friend_died(e)
 	e.queue_free()
+
+
+## Items that act when something dies, for the side that killed it and the side that lost it.
+## Blasts are delayed, so that chains ripple outwards instead of recursing.
+func _death_items(e: Entity, src: Variant) -> void:
+	var foe := 1 - e.team
+	var killer: Variant = src if src != null and is_instance_valid(src) and src.team == foe else null
+	if killer == null or not killer.summon:
+		_kill_items(e, killer, foe)
+	if e.is_building:
+		return
+	var n := Run.count(e.team, "dead_switch")
+	if n > 0 and e.type != "boss":
+		var goals := foes_in(e.pos, 10.0, e.team)
+		if killer != null and not killer.dead and not killer in goals:
+			goals.append(killer)
+		goals.sort_custom(func(a, b): return a == killer or (b != killer and a.pos.distance_to(e.pos) < b.pos.distance_to(e.pos)))
+		if not goals.is_empty() and projectiles.size() < MAX_EXTRA:
+			fx.ring_burst(e.pos, 1.8, GLOW[e.team])
+			for i in 3 * n:
+				_launch(e, goals[i % mini(3, goals.size())], grown(14.0), 0.0, 11.0, 0.5, GLOW[e.team], 0.24, "dagger", 0.07 * i)
+	if e.d.get("role", "") == "heavy" and Run.count(e.team, "broodcore") > 0:
+		fx.burst(e.center(), GLOW[e.team], 2.0, 10)
+		for i in 2 * Run.count(e.team, "broodcore"):
+			spawn_light(e.team, e.pos, 1.0).give({k = "amove", p = e.pos + Vector2(0, 1)})
+	if e.type not in ["boss", "pod", "courier"] and chance(e.team, 1.0 - pow(0.8, Run.count(e.team, "second_wind"))):
+		var at := home_of(e.team, e.pos)
+		if at != Vector2.INF:
+			var u := spawn_unit(e.team, e.type, nearest_free(at + Vector2(4, 4)))
+			u.hp = u.max_hp * 0.5
+			if u.is_worker():
+				_send_mining(u)
+			fx.beam(e.pos, GLOW[e.team])
+			fx.ring_burst(u.pos, 2.0, GLOW[e.team])
+			if e.team == DB.PLAYER:
+				message.emit("Second Wind: %s is back" % u.d.name, Color("7dffa0"))
+
+
+func _kill_items(e: Entity, killer: Variant, foe: int) -> void:
+	if foe == DB.PLAYER:
+		Run.credits += Run.count(foe, "lucky_coin")
+	else:
+		ai.money += Run.count(foe, "lucky_coin")
+	if Run.count(foe, "volatile") > 0 and _bursts.size() < MAX_EXTRA:
+		fx.burst(e.center(), Color("ff7a3c") if foe == DB.PLAYER else GLOW[foe], 2.0, 4)
+		_bursts.append({t = 0.12, p = e.pos, r = 2.6, dmg = grown(18.0 * Run.count(foe, "volatile")), team = foe})
+	if Run.count(foe, "flash_fuel") > 0:
+		fx.burst(e.center(), Color("ff8a3c"), 1.6, 5)
+		for x in near(e.pos, e.radius + 2.5, e.team):
+			x.burn_t = 3.0
+			x.burn = grown(5.0 * Run.count(foe, "flash_fuel"))
+	if e.is_building and Run.count(foe, "rally_flag") > 0:
+		_plant_flag(foe, e.pos)
+	if Run.count(foe, "blood_rush") > 0:
+		_kill_times[foe].append(time)
+		_kill_times[foe] = _kill_times[foe].filter(func(x): return time - x <= 2.0)
+		if _kill_times[foe].size() >= 4:
+			_kill_times[foe] = []
+			fx.ring_burst(e.pos, 8.0, GLOW[foe], 0.7)
+			for f in near(e.pos, 8.0, foe):
+				f.rush_until = time + 5.0 * Run.count(foe, "blood_rush")
+	if killer != null and killer is Unit:
+		var ranks: Dictionary = Run.veterans[foe]
+		ranks[killer.type] = ranks.get(killer.type, 0) + 1
+		if ranks[killer.type] % 10 == 0 and Run.count(foe, "veteran") > 0:
+			_stats_dirty = true
+		if killer.d.get("role", "") == "light" and Run.count(foe, "contagion") > 0:
+			fx.ring_burst(killer.pos, 5.0, GLOW[foe])
+			for f in near(killer.pos, 5.0, foe):
+				if not f.is_building:
+					f.drive_t = maxf(f.drive_t, 3.0 * Run.count(foe, "contagion"))
+	if e is Unit and not e.is_worker() and e.type not in ["boss", "pod", "courier"] and chance(foe, 0.07 * Run.count(foe, "ghosts")):
+		if ents.filter(func(x): return x.team == foe and x.summon and not x.is_building).size() < MAX_GHOSTS:
+			var g := spawn_unit(foe, e.type, e.pos)
+			g.summon = true
+			g.life = 30.0
+			g.give({k = "amove", p = e.pos + Vector2(0, 0.5)})
+			fx.beam(e.pos, GLOW[foe])
+
+
+## Rally Flag: 20 seconds of haste for friends around it.
+func _plant_flag(team: int, at: Vector2) -> void:
+	_flags.append({p = at, team = team, until = time + 20.0, node = fx.flag(at, 8.0, GLOW[team])})
+
+
+func _tick_flags() -> void:
+	for i in range(_flags.size() - 1, -1, -1):
+		var f: Dictionary = _flags[i]
+		if time > f.until:
+			if f.node:
+				f.node.queue_free()
+			_flags.remove_at(i)
+			continue
+		for e in near(f.p, 8.0, f.team):
+			e.flag_until = time + 0.6
+
+
+## A ghost or a Guard Dog whose time is up.
+func fade(e: Entity) -> void:
+	fx.ring_burst(e.pos, e.radius + 0.8, GLOW[e.team])
+	_forget(e)
+	if e.is_building:
+		set_cells(e.cell, e.size, false)
+	e.queue_free()
+
+
+func spawn_light(team: int, around: Vector2, r: float) -> Unit:
+	return spawn_unit(team, DB.LIGHT[team], nearest_free(around + Vector2.from_angle(randf() * TAU) * r))
+
+
+## Where a side's units come back to: the Core, or the closest Heart or Pit.
+func home_of(team: int, from: Vector2) -> Vector2:
+	if team == DB.PLAYER:
+		var c := main_core()
+		return c.pos if c else Vector2.INF
+	var best := Vector2.INF
+	for e in ents:
+		if e.team == team and e.type in ["heart", "spawner"] and (best == Vector2.INF or e.pos.distance_to(from) < best.distance_to(from)):
+			best = e.pos
+	return best
 
 
 ## Takes an entity out of the simulation. Nothing may find it once it is freed.
@@ -783,8 +1005,6 @@ func courier_home(u: Unit) -> void:
 func _enemy_died(e: Entity) -> void:
 	if phase == Phase.PLAY:
 		Run.kills += 1
-		if Run.n("lucky_coin") > 0:
-			Run.credits += Run.n("lucky_coin")
 	if e is Unit and e.carried_credits > 0:
 		Run.credits += e.carried_credits
 		message.emit("Courier down: +$%d" % e.carried_credits, Color("ffc04d"))
@@ -793,13 +1013,6 @@ func _enemy_died(e: Entity) -> void:
 	if e is Unit and e.carried_item != "":
 		message.emit("Courier down: it dropped its chest", Color("ffc04d"))
 		_free_chest(e.carried_tier, nearest_free(e.pos)).known = true
-	if phase == Phase.PLAY and Run.n("volatile") > 0:
-		fx.burst(e.center(), Color("ff7a3c"), 2.0, 4)
-		# delayed, so that chains ripple outwards instead of recursing
-		_bursts.append({t = 0.12, p = e.pos, dmg = 18.0 * Run.n("volatile")})
-	if Run.en("broodcore") > 0 and e.type in ["brute", "spitter"] and phase == Phase.PLAY:
-		for i in Run.en("broodcore") * (3 if e.type == "brute" else 1):
-			spawn_unit(DB.ENEMY, "skitter", nearest_free(e.pos + Vector2.from_angle(randf() * TAU))).give({k = "amove", p = e.pos + Vector2(0, 1)})
 	if e.type == "boss":
 		_win_run()
 		return
@@ -825,16 +1038,6 @@ func _friend_died(e: Entity) -> void:
 		phase = Phase.OVER
 		Sfx.play("lose")
 		run_over.emit(false)
-		return
-	if e is Unit and Run.n("second_wind") > 0 and randf() < 1.0 - pow(0.8, Run.n("second_wind")):
-		var c := main_core()
-		if c:
-			var u := spawn_unit(DB.PLAYER, e.type, nearest_free(c.pos + Vector2(4, 4)))
-			u.hp = u.max_hp * 0.5
-			if u.is_worker():
-				_send_mining(u)
-			fx.ring_burst(u.pos, 2.0, Color("7dffa0"))
-			message.emit("Second Wind: %s is back" % u.d.name, Color("7dffa0"))
 
 
 func _clear_stage() -> void:
@@ -890,15 +1093,10 @@ func buy_chest(c: Chest, buyer: Unit) -> bool:
 		Run.add_item(id)
 		item_found.emit(id, false)
 		Sfx.play("chest")
-		if Run.en("mimic") > 0 and phase == Phase.PLAY and not c.free_reward:
-			for i in 3 * Run.en("mimic"):
-				var bug := spawn_unit(DB.ENEMY, "skitter", nearest_free(c.pos + Vector2.from_angle(randf() * TAU) * 1.8))
-				bug.give({k = "amove", p = buyer.pos})
-			message.emit("The chest was full of Skitters", Color("ff6a5a"))
 	else:
 		buyer.carried_credits = 0
 		Run.enemy_chests += 1
-		var id := Run.roll_item(odds, true)
+		var id := Run.roll_item(odds)
 		if ai.hoard(c.pos) != null:
 			buyer.carried_item = id       # the hive has it once the Courier is home
 			buyer.carried_tier = c.tier
@@ -909,7 +1107,21 @@ func buy_chest(c: Chest, buyer: Unit) -> bool:
 	fx.burst(Vector3(c.pos.x, 1.0, c.pos.y), DB.CHESTS[c.tier].color, 2.2, 18)
 	c.open()
 	chests.erase(c)
+	if Run.count(buyer.team, "guard_dog") > 0:
+		_guard_dog(buyer.team, c.pos)
 	return true
+
+
+func _guard_dog(team: int, at: Vector2) -> void:
+	var type := "turret" if team == DB.PLAYER else "spine"
+	var spot := find_spot(type, at, 6.0, DB.ENEMY)
+	if spot == Vector2.INF:
+		return
+	var b := place_building(team, type, spot)
+	b.summon = true
+	b.life = 30.0 * Run.count(team, "guard_dog")
+	fx.beam(spot, GLOW[team])
+	Sfx.at("thud", spot)
 
 
 # ----------------------------------------------------------- landing and lift-off
@@ -998,7 +1210,7 @@ func lift_off() -> void:
 	Run.saved_buildings = []
 	Run.saved_units = []
 	for e in ents:
-		if e.team != DB.PLAYER:
+		if e.team != DB.PLAYER or e.summon:
 			continue
 		if e.is_building:
 			while not e.queue.is_empty():
@@ -1058,8 +1270,14 @@ func _physics_process(dt: float) -> void:
 	if phase == Phase.PLAY:
 		Run.tick(dt)
 		ai.tick(dt)
-		_tick_orbital(dt)
-		_tick_bond(dt)
+		for team in 2:
+			_tick_orbital(team, dt)
+		_flag_t -= dt
+		if _flag_t <= 0:
+			_flag_t = 0.4
+			_tick_flags()
+		if _stats_dirty:
+			recalc_stats()
 		_scale_t -= dt
 		if _scale_t <= 0:
 			_scale_t = 10.0
@@ -1075,38 +1293,36 @@ func _physics_process(dt: float) -> void:
 		if _bursts[i].t <= 0:
 			var b: Dictionary = _bursts[i]
 			_bursts.remove_at(i)
-			splash_hit(b.p, 2.6, b.dmg, null, true, DB.PLAYER)
+			if b.has("on"):
+				if Entity.ok(b.on):
+					b.p = b.on.pos
+				fx.burst(Vector3(b.p.x, 0.8, b.p.y), GLOW[b.team], 1.5, 6)
+			if b.has("beam"):
+				fx.beam(b.p, Color("ff6a5a") if b.team == DB.PLAYER else GLOW[b.team])
+				Sfx.at("boom", b.p)
+			var from: Variant = b.get("src")
+			splash_hit(b.p, b.r, b.dmg, from if is_instance_valid(from) else null, true, b.team, true)
 	_update_vision(dt)
 
 
-func _tick_bond(dt: float) -> void:
-	_bond_t -= dt
-	if _bond_t > 0:
+## Orbital Contract: a marked circle, and a second later the strike.
+func _tick_orbital(team: int, dt: float) -> void:
+	if Run.count(team, "orbital") == 0:
 		return
-	_bond_t = 20.0
-	var got := int(minf(Run.credits * 0.05, 15.0)) * Run.n("bond")
-	if got > 0:
-		Run.credits += got
-		if main_core():
-			fx.text(main_core().center(), "+$%d" % got, Color("ffc04d"))
-
-
-func _tick_orbital(dt: float) -> void:
-	if Run.n("orbital") == 0:
+	_strike_t[team] -= dt * Run.count(team, "orbital")
+	if _strike_t[team] > 0:
 		return
-	_strike_t -= dt * Run.n("orbital")
-	if _strike_t > 0:
-		return
-	var foes := ents.filter(func(e): return e.team == DB.ENEMY and (sees(e.pos) or e.type == "boss"))
-	if foes.any(func(e): return e.type != "gatherer"):
-		foes = foes.filter(func(e): return e.type != "gatherer")
+	var foes := ents.filter(func(e): return e.team != team and (e.type == "boss" or (sees(e.pos) if team == DB.PLAYER else not near(e.pos, 9.0, team).is_empty())))
+	var fighters := foes.filter(func(e): return e.is_building or not e.is_worker())
+	if not fighters.is_empty():
+		foes = fighters
 	if foes.is_empty():
+		_strike_t[team] = 0.5
 		return
-	_strike_t = 9.0
+	_strike_t[team] = 9.0
 	var t: Entity = foes.pick_random()
-	fx.beam(t.pos, Color("ff6a5a"))
-	Sfx.at("boom", t.pos)
-	splash_hit(t.pos, 2.2, 90.0, null, true, DB.PLAYER)
+	fx.telegraph(t.pos, 2.2, 1.0, GLOW[team])
+	_bursts.append({t = 1.0, p = t.pos, r = 2.2, dmg = grown(90.0), team = team, beam = true})
 
 
 func _process(delta: float) -> void:

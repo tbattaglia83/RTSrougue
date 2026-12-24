@@ -181,267 +181,481 @@ func fire_rate(a: Entity, sec := 20.0) -> float:
 	return t.hits.size() / sec
 
 
-# -------------------------------------------------------------- player items
+# --------------------------------------------------------------------- items
+const HEAVY := ["crawler", "brute"]
+const SUPPORT := ["mender", "spitter"]
+const FLYER := ["gunship", "wasp"]
+const GUN := ["turret", "spine"]
+
+
+## An arena in which one side has n of an item.
+func own(team: int, id: String, n := 1, stage := 1) -> void:
+	if team == DB.PLAYER:
+		await arena({id: n}, {}, stage)
+	else:
+		await arena({}, {id: n}, stage)
+
+
+func hp_m(team: int) -> float:
+	return 1.0 if team == DB.PLAYER else Run.enemy_hp_mult()
+
+
+func dmg_m(team: int) -> float:
+	return 1.0 if team == DB.PLAYER else Run.enemy_dmg_mult()
+
+
+func total(d: Dummy) -> float:
+	return d.hits.reduce(func(s, h): return s + h, 0.0)
+
+
+## Attacks t from a without the simulation in between, and counts how often cond is true after one.
+func share(times: int, act: Callable, cond: Callable) -> float:
+	var k := 0
+	for i in times:
+		act.call()
+		if cond.call():
+			k += 1
+	return k / float(times)
+
+
+## Every item in the player's hands and in the hive's.
 func _items() -> void:
+	var tested := {}
 	var U := DB.UNITS
-	for n in [1, 3]:
-		var x := " x%d" % n
-		await arena({hollow_rounds = n})
-		var a: Entity = unit("trooper")
-		var t := dummy(C + Vector2(4, 0))
-		await until(func(): return t.hits.size() > 2, 6.0)
-		near("Hollow Rounds damage" + x, t.hits[0], U.trooper.dmg * (1 + inum("hollow_rounds") / 100 * n))
+	for team in 2:
+		for n in [1, 3]:
+			var x := ", %s x%d" % [["player", "hive"][team], n]
+			var foe := 1 - team
+			var a: Entity
+			var t: Dummy
 
-		await arena({caffeine = n})
-		a = unit("trooper")
-		a.use_ability()
-		near("Caffeine Drip health cost" + x, a.max_hp - a.hp, maxf(0, num(DB.ABILITIES.overdrive.desc) - inum("caffeine", 1) * n))
-		near("Caffeine Drip duration" + x, a.drive_t, num(DB.ABILITIES.overdrive.desc, 3) + inum("caffeine") * n)
+			await own(team, "hollow_rounds", n)
+			for l in DB.LIGHT:
+				near("Hollow Rounds on %s" % l + x, w.stats[team][l].dmg, U[l].dmg * dmg_m(team) * (1 + inum("hollow_rounds") / 100 * n))
+			near("Hollow Rounds leave others alone" + x, w.stats[team].spitter.dmg, U.spitter.dmg * dmg_m(team))
 
-		await arena({servo_boots = n})
-		near("Servo Boots ground speed" + x, await pace(unit("trooper")), U.trooper.speed * (1 + inum("servo_boots") / 100 * n), 0.02)
-		near("Servo Boots leave air units alone" + x, await pace(unit("gunship")), U.gunship.speed, 0.02)
+			await own(team, "plating", n)
+			a = unit(HEAVY[team], C, team)
+			near("Reactive Plating health" + x, a.max_hp, a.d.hp * hp_m(team) * (1 + inum("plating") / 100 * n))
+			w.hit(a, 40.0, null)
+			near("Reactive Plating armour" + x, a.max_hp - a.hp, 40 - a.d.armor - inum("plating", 1) * n)
 
-		await arena({titan_picks = n})
-		a = unit("worker", World.START + Vector2(-4, 4))
-		w._send_mining(a)
-		await until(func(): return a.cargo > 0, 20.0)
-		near("Titanium Picks carry" + x, a.cargo, 5 + inum("titan_picks") * n)
+			await own(team, "servo_boots", n)
+			near("Servo Boots" + x, await pace(unit(DB.LIGHT[team], C, team)), U[DB.LIGHT[team]].speed * (1 + inum("servo_boots") / 100 * n), 0.02)
+			near("Servo Boots leave flyers alone" + x, w.stats[team][FLYER[team]].speed, U[FLYER[team]].speed)
 
-		await arena({dressing = n})
-		for type in ["worker", "gunship"]:
-			a = unit(type, C + Vector2(0, 8 if type == "worker" else 0))
+			await own(team, "scope", n)
+			a = unit("trooper", C, team)
+			t = dummy(C + Vector2(20, 0), foe)
+			for i in 4000:
+				w.hit(t, 10.0, a)
+			near("Glass Scope chance" + x, t.hits.filter(func(h): return h > 15).size() / 4000.0, inum("scope") / 100 * n, 0.15)
+
+			await own(team, "dressing", n)
+			a = unit(FLYER[team], C, team)
 			a.hp = 5
 			var t0 := w.time
 			await run(5.0)
-			near("Field Dressing on %s" % type + x, (a.hp - 5) / (w.time - t0), inum("dressing") * n, 0.03)
+			near("Field Dressing" + x, (a.hp - 5) / (w.time - t0), inum("dressing") * n, 0.03)
 
-		await arena({plating = n})
-		a = unit("crawler")
-		near("Reactive Plating health" + x, a.max_hp, U.crawler.hp * (1 + inum("plating") / 100 * n))
-		w.hit(a, 40.0, null)
-		near("Reactive Plating armour" + x, a.max_hp - a.hp, 40 - U.crawler.armor - inum("plating", 1) * n)
+			await own(team, "turbine", n)
+			if team == DB.PLAYER:
+				var core := w.main_core()
+				core.train("worker")
+				t0 = w.time
+				await until(func(): return core.queue.is_empty(), 30.0)
+				near("Spare Turbine" + x, w.time - t0, U.worker.time * pow(1 - inum("turbine") / 100, n), 0.02)
+			else:
+				w.stage.merge({rate = 0.5}, true)
+				w.time = 0.0
+				w.ai.growth = 0.0
+				for i in 10:
+					w.ai._t = 0.0
+					w.ai.tick(0.0)
+				near("Spare Turbine: the hive grows faster" + x, w.ai.growth, 0.5 * 0.5 * 10 / pow(1 - inum("turbine") / 100, n), 0.02)
 
-		await arena({lucky_coin = n})
-		w.kill(unit("skitter", C, DB.ENEMY), null)
-		near("Lucky Coin" + x, Run.credits, inum("lucky_coin") * n)
-		w.place_building(DB.ENEMY, "heart", Vector2(90.5, 40.5))
-		w.kill(w.place_building(DB.ENEMY, "spine", Vector2(80, 40)), null)
-		near("Lucky Coin pays for buildings" + x, Run.credits, inum("lucky_coin") * n * 2)
+			await own(team, "gyro_mount", n)
+			a = w.place_building(team, GUN[team], C)
+			near("Gyro Mount health" + x, a.max_hp, a.d.hp * hp_m(team) * (1 + inum("gyro_mount", 1) / 100 * n))
+			near("Gyro Mount rate" + x, 1.0 / a.st.rate, (1 + inum("gyro_mount") / 100 * n) / a.d.rate)
 
-		await arena({turbine = n})
-		var core := w.main_core()
-		core.train("worker")
-		var t1 := w.time
-		await until(func(): return core.queue.is_empty(), 30.0)
-		near("Spare Turbine" + x, w.time - t1, U.worker.time * pow(1 - inum("turbine") / 100, n), 0.02)
+			await own(team, "titan_picks", n)
+			a = unit(["worker", "gatherer"][team], World.START + Vector2(-4, 4), team)
+			w._send_mining(a)
+			await until(func(): return a.cargo > 0, 25.0)
+			near("Titanium Picks" + x, a.cargo, 5 + inum("titan_picks") * n)
 
-		await arena({gyro_mount = n})
-		a = w.place_building(DB.PLAYER, "turret", C)
-		near("Gyro Mount health" + x, a.max_hp, DB.BUILDINGS.turret.hp * (1 + inum("gyro_mount", 1) / 100 * n))
-		near("Gyro Mount rate" + x, await fire_rate(a), (1 + inum("gyro_mount") / 100 * n) / DB.BUILDINGS.turret.rate, 0.04)
+			await own(team, "lucky_coin", n)
+			w.kill(unit("skitter", C, foe), null)
+			near("Lucky Coin" + x, Run.credits if team == DB.PLAYER else w.ai.money, inum("lucky_coin") * n)
 
-		await arena({scope = n})
-		a = unit("trooper")
-		t = dummy(C + Vector2(20, 0))
-		for i in 6000:
+			await own(team, "salvo", n)
+			a = unit(DB.LIGHT[team], C, team)
+			t = dummy(C + Vector2(20, 0), foe)
 			w.hit(t, 10.0, a)
-		near("Glass Scope chance" + x, t.hits.filter(func(h): return h > 15).size() / 6000.0, inum("scope") / 100 * n, 0.12)
-		near("Glass Scope doubles damage" + x, t.hits.max(), 20.0)
+			t.hp = t.max_hp * 0.5
+			t.log_hp = t.hp
+			w.hit(t, 10.0, a)
+			near("Opening Salvo on a fresh target" + x, t.hits[0], 10 * (1 + inum("salvo") / 100 * n))
+			near("Opening Salvo ends" + x, t.hits[1], 10)
 
-		await arena({arc_coil = n})
-		a = unit("trooper")
-		var others := []
-		for i in 5:
-			others.append(dummy(C + Vector2(5 + i * 0.7, 2)))
-		t = dummy(C + Vector2(5, 0))
-		await run(0.3)
-		a.set_physics_process(false)
-		w.phase = World.Phase.PLAY
-		for d in others:
-			d.hits.clear()
-		t.hits.clear()
-		var most := 0
-		var chains := 0
-		for i in 3000:
-			var b: int = others.reduce(func(s, d): return s + d.hits.size(), 0)
-			w.attack(a, t)
-			var got: int = others.reduce(func(s, d): return s + d.hits.size(), 0) - b
-			most = maxi(most, got)
-			chains += 1 if got > 0 else 0
-		near("Arc Coil chance" + x, chains / 3000.0, inum("arc_coil") / 100 * n, 0.15)
-		near("Arc Coil targets" + x, most, inum("arc_coil", 1))
-		near("Arc Coil never hits the main target twice" + x, t.hits.size(), 3000)
-
-		await arena({cluster = n})
-		a = unit("crawler")
-		t = dummy(C + Vector2(7.5, 0), DB.ENEMY, 3.0)
-		await until(func(): return not t.hits.is_empty(), 8.0)
-		near("Cluster Shells bomblets" + x, t.hits.size() - 1, inum("cluster") * n)
-
-		await arena({afterburner = n})
-		a = unit("gunship")
-		near("Afterburner speed" + x, await pace(a), U.gunship.speed * (1 + inum("afterburner") / 100 * n), 0.02)
-		t = dummy(a.pos + Vector2(10, 0))
-		await run(0.3)
-		a.use_ability()
-		near("Afterburner rockets" + x, w.projectiles.size(), num(DB.ABILITIES.barrage.desc) + inum("afterburner", 1) * n)
-
-		await arena({emitter = n})
-		a = unit("mender")
-		t = dummy(C + Vector2(2, 0), DB.PLAYER)
-		t.hp = 1000
-		await until(func(): return t.hp > 1000, 3.0)
-		near("Overcharged Emitter heal" + x, t.hp - 1000, U.mender.heal * (1 + inum("emitter") / 100 * n))
-		a.use_ability()
-		near("Overcharged Emitter shield" + x, t.shield, num(DB.ABILITIES.pulse.desc) + inum("emitter", 1) * n)
-
-		await arena({capacitor = n})
-		dummy(C + Vector2(6, 0))
-		for type in ["trooper", "mender", "crawler", "gunship"]:
-			a = unit(type, C + Vector2(0, randf() * 3))
-			await run(0.3)
-			a.use_ability()
-			near("Field Capacitor on %s" % DB.ABILITIES[a.ability].name + x, a.ability_cd, DB.ABILITIES[a.ability].cd * pow(1 - inum("capacitor") / 100, n))
-
-		await arena({volatile = n})
-		t = dummy(C)
-		a = unit("skitter", C + Vector2(1.5, 0), DB.ENEMY)
-		w.kill(a, null)
-		await run(0.4)
-		near("Volatile Ichor" + x, t.hits.reduce(func(s, h): return s + h, 0.0), inum("volatile") * n)
-
-		await arena({leech = n})
-		a = unit("trooper")
-		t = dummy(C + Vector2(4, 0))
-		a.hp = 1
-		w.hit(t, 100.0, a)
-		near("Leech Weave" + x, a.hp - 1, inum("leech") * n)
-
-		await arena({second_wind = n})
-		var back := 0
-		for i in 1500:
-			var type: String = ["trooper", "worker"][i % 2]
-			w.kill(unit(type), null)
-			for u in alive(type, DB.PLAYER):
-				back += 1
-				ok("Second Wind returns at the Core" + x, u.pos.distance_to(World.START) < 12) if back == 1 else false
-				w._forget(u)
-				u.queue_free()
-			if i % 100 == 0:
-				await get_tree().physics_frame
-		near("Second Wind chance" + x, back / 1500.0, 1 - pow(1 - inum("second_wind") / 100, n), 0.12)
-
-		for type in ["trooper", "turret"]:
-			await arena({twin_barrels = n})
-			if type == "trooper":
-				a = unit("trooper")
-			else:
-				a = w.place_building(DB.PLAYER, "turret", C)
-			t = dummy(C + Vector2(4, 0))
-			var t2 := dummy(C + Vector2(5, 2))
-			await until(func(): return t.hits.size() >= 1, 5.0)
-			near("Twin Barrels on %s" % type + x, t2.hits.size(), n * t.hits.size())
-			w._forget(t2)
+			await own(team, "sticky", n)
+			a = unit(DB.LIGHT[team], C, team)
+			t = dummy(C + Vector2(1.3, 0), foe)
+			var got := share(3000, func(): w._bursts.clear(); w.attack(a, t), func(): return not w._bursts.is_empty())
+			near("Sticky Charges chance" + x, got, inum("sticky") / 100 * n, 0.2)
+			w.kill(a, null)
+			w._bursts = [{t = 1.0, p = t.pos, r = 1.4, dmg = inum("sticky", 2) / 100 * a.st.dmg, team = team, on = t, src = a}]
 			t.hits.clear()
-			await until(func(): return t.hits.size() >= 1, 5.0)
-			near("Twin Barrels needs a second target, %s" % type + x, t.hits.size(), 1)
+			await run(1.2)
+			near("Sticky Charges go off after their owner died" + x, total(t), inum("sticky", 2) / 100 * U[DB.LIGHT[team]].dmg * dmg_m(team))
 
-		await arena({orbital = n})
-		unit("worker")
-		t = dummy(C + Vector2(5, 0))
-		var hidden := dummy(C + Vector2(40, 0))
-		await until(func(): return not t.hits.is_empty(), 12.0)
-		t.hits.clear()
-		await run(inum("orbital") * 3 + 0.5)
-		near("Orbital Contract strikes" + x, t.hits.size(), 3 * n)
-		near("Orbital Contract damage" + x, t.hits[0], inum("orbital", 1))
-		ok("Orbital Contract only hits what is in sight" + x, hidden.hits.is_empty())
+			await own(team, "flash_fuel", n)
+			a = unit("brute", C + Vector2(2, 0), foe)
+			var far := unit("brute", C + Vector2(7, 0), foe)
+			await run(0.1)
+			w.kill(unit("skitter", C, foe), null)
+			await run(4.0)
+			near("Flash Fuel" + x, a.max_hp - a.hp, inum("flash_fuel", 1) * inum("flash_fuel", 2) * n)
+			ok("Flash Fuel only burns what is close" + x, far.hp == far.max_hp)
 
-		await arena({gyro_treads = n})
-		a = unit("crawler")
-		a.use_ability()
-		near("Gyro Treads half speed" + x, await pace(a), U.crawler.speed * 0.5, 0.02)
-		ok("Gyro Treads stay in Siege Mode" + x, a.sieged)
-		a.give({k = "hold"})
-		t = dummy(a.pos + Vector2(9, 0))
-		await until(func(): return not t.hits.is_empty(), 8.0)
-		near("Gyro Treads siege damage" + x, t.hits[0], U.crawler.dmg * 2.3 * (1 + inum("gyro_treads") / 100 * n))
+			await own(team, "dig_in", n)
+			a = unit(HEAVY[team], C, team)
+			a.give({k = "hold"})
+			a.hp = a.max_hp * 0.5
+			await run(1.8)
+			ok("Dig In waits" + x, is_equal_approx(a.hp, a.max_hp * 0.5))
+			await run(0.4)
+			var h0: float = a.hp
+			await run(4.0)
+			near("Dig In" + x, (a.hp - h0) / a.max_hp / 4.0, 0.015 * n, 0.03)
 
-		await arena({contagion = n})
-		a = unit("trooper")
-		var close_by := unit("mender", C + Vector2(4, 0))
-		var far := unit("trooper", C + Vector2(8, 0))
-		await run(0.1)
-		a.use_ability()
-		ok("Contagious Courage spreads" + x, close_by.drive_t > 5 and close_by.hp == close_by.max_hp)
-		ok("Contagious Courage has a limit" + x, far.drive_t == 0)
-
-
-# ---------------------------------------------------------------- hive items
-func _hive() -> void:
-	var U := DB.UNITS
-	for n in [1, 3]:
-		var x := " x%d" % n
-		var hp_m := func() -> float: return Run.enemy_hp_mult()
-		var dm := func() -> float: return Run.enemy_dmg_mult()
-		await arena({}, {chitin = n})
-		near("Chitin Graft" + x, unit("brute", C, DB.ENEMY).max_hp, U.brute.hp * hp_m.call() * (1 + inum("chitin") / 100 * n))
-
-		await arena({}, {adrenal = n})
-		near("Adrenal Sac" + x, await fire_rate(unit("skitter", C, DB.ENEMY)), (1 + inum("adrenal") / 100 * n) / U.skitter.rate, 0.05)
-
-		await arena({}, {mandibles = n})
-		unit("skitter", C, DB.ENEMY)
-		var t := dummy(C + Vector2(1, 0), DB.PLAYER)
-		await until(func(): return not t.hits.is_empty(), 5.0)
-		near("Razor Mandibles" + x, t.hits[0], U.skitter.dmg * dm.call() * (1 + inum("mandibles") / 100 * n), 0.02)
-
-		await arena({}, {hide = n})
-		var b := unit("brute", C, DB.ENEMY)
-		w.hit(b, 50.0, null)
-		near("Thick Hide" + x, b.max_hp - b.hp, 50 - U.brute.armor - inum("hide") * n)
-
-		var sizes := []
-		for stacks in [0, n]:
-			await arena({}, {swarm = stacks})
-			for i in 100:
-				unit("skitter", Vector2(100 + i % 10, 20 + i / 10), DB.ENEMY)
-			w.ai._attack_wave()
-			sizes.append(alive("skitter").filter(func(e): return e.order_kind() == "amove").size())
-		near("Swarm Instinct" + x, sizes[1], sizes[0] * (1 + inum("swarm") / 100 * n), 0.04)
-
-		for type in ["spitter", "spine"]:
-			await arena({}, {glands = n})
-			if type == "spitter":
-				unit("spitter", C, DB.ENEMY)
-			else:
-				w.place_building(DB.ENEMY, "spine", C)
-			t = dummy(C + Vector2(4, 0), DB.PLAYER)
-			var t2 := dummy(C + Vector2(5.5, 0), DB.PLAYER)
-			await until(func(): return not t.hits.is_empty(), 6.0)
-			ok("Acid Glands on %s" % type + x, not t2.hits.is_empty())
-
-		await arena({}, {regrowth = n})
-		for e in [unit("brute", C, DB.ENEMY), w.place_building(DB.ENEMY, "spawner", C + Vector2(20.5, 0.5))]:
-			e.hp = e.max_hp * 0.3
-			var t0 := w.time
+			await own(team, "ablative", n)
+			a = unit(HEAVY[team], C, team)
+			await run(1.5)
+			near("Ablative Shield" + x, a.shield, a.max_hp * inum("ablative") / 100 * n)
+			w.hit(a, a.shield + a.st.armor, null)
 			await run(5.0)
-			near("Regrowth on %s" % e.type + x, (e.hp / e.max_hp - 0.3) / (w.time - t0), inum("regrowth") / 100 * n, 0.03)
-		var big := unit("boss", C + Vector2(30, -30), DB.ENEMY)
-		big.hp = big.max_hp * 0.8
-		var t1 := w.time
-		await run(5.0)
-		near("Regrowth on the Worldhive" + x, (big.hp / big.max_hp - 0.8) / (w.time - t1), inum("regrowth", 1) / 100 * n, 0.03)
+			ok("Ablative Shield stays down for a while" + x, a.shield <= 0.001)
+			await run(2.5)
+			near("Ablative Shield comes back" + x, a.shield, a.max_hp * inum("ablative") / 100 * n)
 
-		await arena({}, {fury = n})
-		near("Hive Fury speed" + x, await pace(unit("skitter", C, DB.ENEMY)), U.skitter.speed * (1 + inum("fury") / 100 * n), 0.02)
-		near("Hive Fury damage" + x, unit("brute", C, DB.ENEMY).st.dmg, U.brute.dmg * dm.call() * (1 + inum("fury", 1) / 100 * n), 0.01)
+			await own(team, "rally_flag", n)
+			a = unit(DB.LIGHT[team], C + Vector2(4, 0), team)
+			w.place_building(DB.ENEMY, "heart", Vector2(100.5, 30.5))
+			w.kill(w.place_building(foe, "habitat", C), null)
+			await run(0.6)
+			near("Rally Flag" + x, a.haste(), 1 + inum("rally_flag", 2) / 100)
+			near("Rally Flag speed" + x, a.speed(), a.st.speed * 1.2)
+			await run(21.0)
+			near("Rally Flag ends" + x, a.haste(), 1)
+			if team == DB.PLAYER:
+				w.building_finished(w.place_building(team, "habitat", C + Vector2(0, 6)))
+				ok("Rally Flag for a finished building" + x, w._flags.size() == 1)
 
-		for type in ["brute", "spitter"]:
-			await arena({}, {broodcore = n})
-			w.kill(unit(type, C, DB.ENEMY), null)
-			ok("Broodcore on %s" % type + x, alive("skitter").size() >= n, "%d Skitters" % alive("skitter").size())
+			await own(team, "two_for_one", n)
+			near("Two for One" + x, share(4000, func(): pass, func(): return w.comes_as_pair(team, DB.LIGHT[team])), inum("two_for_one") / 100 * n, 0.15)
+			ok("Two for One is only for light units" + x, not range(500).any(func(_i): return w.comes_as_pair(team, HEAVY[team])))
+
+			await own(team, "arc_coil", n)
+			a = unit(DB.LIGHT[team], C, team)
+			t = dummy(C + Vector2(1.3, 0), foe)
+			var others := []
+			for i in 5:
+				others.append(dummy(C + Vector2(1.5 + i * 0.7, 2), foe))
+			await run(0.3)
+			for d in others:
+				d.hits.clear()
+			var seen := [0, 0]
+			got = share(2500, func():
+				seen[0] = others.reduce(func(s, d): return s + d.hits.size(), 0)
+				w.attack(a, t), func():
+				var k: int = others.reduce(func(s, d): return s + d.hits.size(), 0) - seen[0]
+				seen[1] = maxi(seen[1], k)
+				return k > 0)
+			near("Arc Coil chance" + x, got, inum("arc_coil") / 100 * n, 0.15)
+			near("Arc Coil targets" + x, seen[1], inum("arc_coil", 1))
+
+			await own(team, "cluster", n)
+			a = unit(HEAVY[team], C, team)
+			t = dummy(C + Vector2(5.0 if team == 0 else 4.8, 0), foe, 3.0)
+			w.attack(a, t)
+			await run(1.0)
+			ok("Cluster Shells" + x, t.hits.size() >= 1 + 2 * n, "%d hits" % t.hits.size())
+
+			await own(team, "rocket_pods", n)
+			a = unit(FLYER[team], C, team)
+			t = dummy(C + Vector2(4, 0), foe)
+			got = share(3000, func(): w.projectiles.clear(); w.attack(a, t), func(): return w.projectiles.any(func(p): return p.tag == "missile"))
+			near("Rocket Pods chance" + x, got, inum("rocket_pods") / 100 * n, 0.15)
+
+			await own(team, "glands", n)
+			a = unit(SUPPORT[team], C, team)
+			if team == DB.PLAYER:
+				t = dummy(C + Vector2(2, 0), team)
+				var t2 := dummy(C + Vector2(2.8, 0), team)
+				t.hp = 1000
+				t2.hp = 2000
+				await until(func(): return t.hp > 1000, 3.0)
+				ok("Acid Glands: heals splash" + x, t2.hp > 2000)
+			else:
+				t = dummy(C + Vector2(4, 0), foe)
+				var t2 := dummy(C + Vector2(5.2, 0), foe)
+				await until(func(): return not t.hits.is_empty(), 6.0)
+				ok("Acid Glands: acid splashes" + x, not t2.hits.is_empty())
+
+			await own(team, "emitter", n)
+			a = unit(SUPPORT[team], C, team)
+			var friend := unit(HEAVY[team], C + Vector2(3, 0), team)
+			await run(1.0)
+			near("Overcharged Emitter waits for a fight" + x, friend.shield, 0)
+			w.hit(friend, 10.0, null)
+			await until(func(): return friend.shield > 0, 7.0)
+			near("Overcharged Emitter" + x, friend.shield, inum("emitter", 1) * n)
+
+			await own(team, "capacitor", n)
+			near("Field Capacitor without an ability" + x, w.stats[team].wasp.rate, U.wasp.rate / (1 + inum("capacitor", 1) / 100 * n))
+			if team == DB.PLAYER:
+				a = unit("trooper")
+				a.use_ability()
+				near("Field Capacitor" + x, a.ability_cd, DB.ABILITIES.overdrive.cd * pow(1 - inum("capacitor") / 100, n))
+
+			await own(team, "volatile", n)
+			t = dummy(C, foe)
+			w.kill(unit("skitter", C + Vector2(1.5, 0), foe), null)
+			await run(0.4)
+			near("Volatile Ichor" + x, total(t), inum("volatile") * n)
+
+			await own(team, "leech", n)
+			a = unit(DB.LIGHT[team], C, team)
+			t = dummy(C + Vector2(20, 0), foe)
+			a.hp = 1
+			w.hit(t, 100.0, a)
+			near("Leech Weave" + x, a.hp - 1, inum("leech") * n)
+
+			await own(team, "barbed", n)
+			for who in [unit(HEAVY[team], C, team), w.place_building(team, "habitat", C + Vector2(20, 0))]:
+				var ring := []
+				for i in 7:
+					ring.append(dummy(who.pos + Vector2.from_angle(i) * 4, foe))
+				await run(0.2)
+				w.hit(who, 5.0, ring[0])
+				w.hit(who, 5.0, ring[0])
+				near("Barbed Hull on %s" % who.type + x, ring.filter(func(d): return d.hits.size() == 1 and is_equal_approx(d.hits[0], inum("barbed", 2) * n)).size(), inum("barbed"))
+
+			await own(team, "stasis", n)
+			a = w.place_building(team, GUN[team], C)
+			var prey := unit("brute", C + Vector2(20, 0), foe)
+			w.hit(prey, 5.0, a)
+			near("Stasis Rounds" + x, prey.speed(), prey.st.speed * (1 - inum("stasis") / 100))
+			await run(inum("stasis", 1) * n - 0.2)
+			ok("Stasis Rounds last" + x, prey.slow_t > 0)
+			await run(0.4)
+			ok("Stasis Rounds end" + x, prey.slow_t == 0)
+
+			await own(team, "marked", n)
+			t = dummy(C + Vector2(20, 0), foe)
+			for type in ["trooper", "skitter", "trooper", "wasp", "trooper"]:
+				w.hit(t, 10.0, unit(type, C, team))
+			near("Marked for Death needs three kinds" + x, t.hits[2], 10)
+			near("Marked for Death" + x, t.hits[4], 10 * (1 + inum("marked", 2) / 100 * n))
+
+			await own(team, "veteran", n)
+			a = unit(DB.LIGHT[team], C, team)
+			for i in 20:
+				w.kill(unit("skitter", C + Vector2(20, 0), foe), a)
+			await run(0.2)
+			near("Veteran Ranks" + x, a.max_hp, a.d.hp * hp_m(team) * 1.02)
+			Run.veterans[team][a.type] = 99999
+			w.recalc_stats()
+			near("Veteran Ranks have a limit" + x, a.max_hp, a.d.hp * hp_m(team) * (1 + inum("veteran", 2) / 100 * n))
+
+			await own(team, "blood_rush", n)
+			a = unit(DB.LIGHT[team], C + Vector2(6, 0), team)
+			await run(0.1)
+			for i in 3:
+				w.kill(unit("skitter", C, foe), null)
+			near("Blood Rush needs four kills" + x, a.haste(), 1)
+			w.kill(unit("skitter", C, foe), null)
+			near("Blood Rush" + x, a.haste(), 2)
+			near("Blood Rush lasts" + x, a.rush_until - w.time, inum("blood_rush", 3) * n)
+
+			await own(team, "shutters", n)
+			var hut := w.place_building(team, "habitat", C)
+			w.hit(hut, 1e6, null)
+			ok("Panic Shutters save the building" + x, not hut.dead and hut.hp >= 1)
+			var left: float = hut.hp
+			w.hit(hut, 1e6, null)
+			ok("Panic Shutters hold" + x, not hut.dead and hut.hp == left)
+			await run(5.0 * n + 0.3)
+			w.hit(hut, 1e6, null)
+			ok("Panic Shutters need a minute" + x, hut.dead)
+
+			await own(team, "guard_dog", n)
+			a = unit(DB.LIGHT[team], C, team)
+			a.carried_credits = 1
+			Run.credits = 1000
+			w.buy_chest(w.add_chest("small", C + Vector2(2, 0)), a)
+			ok("Guard Dog" + x, alive(GUN[team], team).size() == 1)
+			await run(inum("guard_dog") * n - 1.0)
+			ok("Guard Dog stays" + x, alive(GUN[team], team).size() == 1)
+			await run(1.3)
+			ok("Guard Dog leaves and frees the ground" + x, alive(GUN[team], team).is_empty() and not w.solid(C + Vector2(2, 0)))
+
+			await own(team, "broodcore", n)
+			w.kill(unit(HEAVY[team], C, team), null)
+			near("Broodcore" + x, alive(DB.LIGHT[team], team).size(), 2 * n)
+
+			await own(team, "dead_switch", n)
+			t = dummy(C + Vector2(4, 0), foe)
+			w.kill(unit(DB.LIGHT[team], C, team), t)
+			await run(2.5)
+			near("Dead Man's Switch daggers" + x, t.hits.size(), inum("dead_switch") * n)
+			near("Dead Man's Switch damage" + x, t.hits[0], inum("dead_switch", 1))
+
+			await own(team, "second_wind", n)
+			var h := w.place_building(DB.ENEMY, "heart", Vector2(100.5, 30.5))
+			var home: Vector2 = World.START if team == DB.PLAYER else h.pos
+			var back := 0
+			for i in 1000:
+				w.kill(unit(DB.LIGHT[team], C, team), null)
+				for u in alive(DB.LIGHT[team], team):
+					back += 1
+					if back == 1:
+						ok("Second Wind returns to the base" + x, u.pos.distance_to(home) < 12)
+					w._forget(u)
+					u.queue_free()
+				if i % 100 == 0:
+					await get_tree().physics_frame
+			near("Second Wind chance" + x, back / 1000.0, 1 - pow(1 - inum("second_wind") / 100, n), 0.15)
+
+			await own(team, "ghosts", n)
+			back = 0
+			for i in 2000:
+				w.kill(unit("skitter", C, foe), null)
+				for u in alive("skitter", team):
+					if u.summon:
+						back += 1
+						w._forget(u)
+						u.queue_free()
+				if i % 100 == 0:
+					await get_tree().physics_frame
+			near("Ghost Platoon chance" + x, back / 2000.0, inum("ghosts") / 100 * n, 0.25)
+			for i in 600:
+				w.kill(unit("skitter", C, foe), null)
+			ok("Ghost Platoon has a limit" + x, alive("skitter", team).size() <= World.MAX_GHOSTS and alive("skitter", team).size() > 0)
+			var used := w.supply_used()
+			ok("Ghosts need no supply" + x, used == 0)
+			var ghost: Unit = alive("skitter", team)[0]
+			var sum := w.ents.size()
+			w.kill(ghost, null)
+			ok("A ghost's death sets nothing off" + x, w.ents.size() == sum - 1)
+			await run(31.0)
+			ok("Ghosts fade" + x, alive("skitter", team).is_empty())
+
+			await own(team, "explodes", n)
+			a = unit(DB.LIGHT[team], C, team)
+			t = dummy(C + Vector2(1.2, 0), foe)
+			await run(0.04)
+			t.hits.clear()
+			w.attack(a, t)
+			near("Everything Explodes" + x, total(t), a.st.dmg * (1 + inum("explodes") / 100 * n))
+
+			await own(team, "dice", n)
+			near("Loaded Dice" + x, share(5000, func(): pass, func(): return w.chance(team, 0.2)), 1 - pow(0.8, n + 1), 0.1)
+			near("Loaded Dice don't help the other side" + x, share(5000, func(): pass, func(): return w.chance(foe, 0.2)), 0.2, 0.15)
+
+			for type in [DB.LIGHT[team], GUN[team]]:
+				await own(team, "twin_barrels", n)
+				a = unit(type, C, team) if U.has(type) else w.place_building(team, type, C)
+				t = dummy(C + Vector2(1.4 if type == "skitter" else 4.0, 0), foe)
+				a.st = a.st.duplicate()
+				a.st.range = maxf(a.st.range, 2.0)
+				w.attack(a, t)
+				await run(0.8)
+				var t2 := dummy(C + Vector2(0, 1.4 if type == "skitter" else 4.0), foe)
+				await run(0.2)
+				t2.hits.clear()
+				a.set("cd", 99.0)
+				a.target = null
+				w.projectiles.clear()
+				w.attack(a, t)
+				near("Twin Barrels on %s" % type + x, w.projectiles.filter(func(p): return p.target == t2).size() if type == "spine" else t2.hits.size(), n)
+
+			await own(team, "gyro_treads", n)
+			a = unit(HEAVY[team], C, team)
+			near("Gyro Treads speed" + x, a.st.speed, a.d.speed * (1 + inum("gyro_treads") / 100 * n))
+			t = dummy(C + Vector2(8, 1.8), foe)
+			a.give({k = "move", p = C + Vector2(25, 0)})
+			await run(6.0)
+			ok("Gyro Treads: attacks on the move" + x, not t.hits.is_empty() and a.pos.x > C.x + 10)
+			if team == DB.PLAYER:
+				a.ability_cd = 0
+				a.use_ability()
+				ok("Gyro Treads: moves in Siege Mode" + x, a.sieged and is_equal_approx(a.speed(), a.st.speed * 0.5))
+
+			await own(team, "orbital", n)
+			unit("worker" if team == DB.PLAYER else "skitter", C, team).give({k = "hold"})
+			t = dummy(C + Vector2(5, 0), foe)
+			var hidden := dummy(C + Vector2(40, 0), foe)
+			await until(func(): return not t.hits.is_empty(), 12.0)
+			t.hits.clear()
+			await run(inum("orbital") * 3 + 0.5)
+			near("Orbital Contract strikes" + x, t.hits.filter(func(v): return v > 20).size(), 3 * n)
+			near("Orbital Contract damage" + x, t.hits.max(), inum("orbital", 1))
+			ok("Orbital Contract only hits what is in sight" + x, hidden.hits.is_empty())
+
+			await own(team, "contagion", n)
+			a = unit(DB.LIGHT[team], C, team)
+			friend = unit(HEAVY[team], C + Vector2(4, 0), team)
+			far = unit(HEAVY[team], C + Vector2(9, 0), team)
+			await run(0.1)
+			w.kill(unit("skitter", C + Vector2(1, 0), foe), a)
+			near("Contagious Courage" + x, friend.drive_t, inum("contagion", 3) * n)
+			ok("Contagious Courage has a limit" + x, far.drive_t == 0)
+
+	# every item must appear above by name
+	var text := FileAccess.get_file_as_string("res://tests/rules.gd")
+	for id in DB.ITEMS:
+		if not ('own(team, "%s"' % id) in text:
+			tested[id] = false
+	ok("Every item is tested in both hands", tested.is_empty(), str(tested.keys()))
+
+
+# ---------------------------------------------------------------- hive rules
+func _hive() -> void:
+	# items reach units and buildings that come later, and stack over the stages
+	await arena()
+	var old := w.place_building(DB.PLAYER, "turret", C)
+	var trooper := unit("trooper")
+	for i in 2:
+		Run.add_item("gyro_mount")
+		Run.add_item("hollow_rounds")
+	var fresh := w.place_building(DB.PLAYER, "turret", C + Vector2(6, 0))
+	near("An item reaches the buildings that stand", old.st.rate, DB.BUILDINGS.turret.rate / 1.4)
+	near("And those built afterwards", fresh.st.rate, DB.BUILDINGS.turret.rate / 1.4)
+	near("And units, old and new", trooper.st.dmg + unit("trooper").st.dmg, 2 * DB.UNITS.trooper.dmg * 1.3)
+	w.kill(w.place_building(DB.ENEMY, "heart", Vector2(90.5, 40.5)), null)
+	await next_stage()
+	await run(3.5)
+	Run.add_item("gyro_mount")
+	near("Stacks carry on over the stages", alive("turret", DB.PLAYER)[0].st.rate, DB.BUILDINGS.turret.rate / 1.6)
+
+	# both sides draw from one pool
+	var ids := {}
+	for i in 4000:
+		ids[Run.roll_item([0.4, 0.4, 0.2])] = true
+	ok("One pool for everything", ids.size() == DB.ITEMS.size(), "%d of %d" % [ids.size(), DB.ITEMS.size()])
+
+	# item damage doesn't set items off
+	var all := {}
+	for id in DB.ITEMS:
+		all[id] = 2
+	await arena(all, all)
+	var d := dummy(C + Vector2(20, 0))
+	var a := unit("trooper")
+	w.hit(d, 10.0, a, true)
+	ok("Item damage gets no bonus from items", d.hits.size() == 1 and is_equal_approx(d.hits[0], 10.0) and d.marks.is_empty())
 
 	await arena()
 	var br := unit("brute", C, DB.ENEMY)

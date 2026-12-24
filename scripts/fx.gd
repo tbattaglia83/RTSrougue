@@ -203,6 +203,27 @@ func telegraph(p: Vector2, r: float, life: float, col := Color("ff3b4e")) -> voi
 	live.append({n = m, t = 0.0, life = life, kind = "tele", col = col})
 
 
+## A flag on a pole with its circle. The caller frees it. Null without a screen.
+func flag(at: Vector2, r: float, col: Color) -> Node3D:
+	if not enabled:
+		return null
+	var root := make_ring(r * 2.0, col, 0.02, 0.06)
+	add_child(root)
+	root.position = Vector3(at.x, 0.09, at.y)
+	for x in [[Vector3(0, 1.9, 0), Vector3(0.09, 3.8, 0.09), Color("c2c9d4")], [Vector3(0.7, 3.2, 0), Vector3(1.4, 0.8, 0.06), col]]:
+		var m := MeshInstance3D.new()
+		m.mesh = _box
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = x[2]
+		mat.emission_enabled = true
+		mat.emission = x[2] * 0.5
+		m.material_override = mat
+		m.top_level = true
+		root.add_child(m)
+		m.global_transform = Transform3D(Basis.from_scale(x[1]), Vector3(at.x, 0, at.y) + x[0])
+	return root
+
+
 func beam(p: Vector2, col: Color) -> void:
 	if not enabled:
 		return

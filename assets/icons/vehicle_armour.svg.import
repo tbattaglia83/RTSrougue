@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://n3xl34pfb3uv"
-path="res://.godot/imported/mandibles.svg-09c1dc6c41eafd234b20e9df62600de4.ctex"
+uid="uid://bxrp6l04fjn1b"
+path="res://.godot/imported/vehicle_armour.svg-41b8344a7e0fb1a9e7408874d996a527.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/icons/mandibles.svg"
-dest_files=["res://.godot/imported/mandibles.svg-09c1dc6c41eafd234b20e9df62600de4.ctex"]
+source_file="res://assets/icons/vehicle_armour.svg"
+dest_files=["res://.godot/imported/vehicle_armour.svg-41b8344a7e0fb1a9e7408874d996a527.ctex"]
 
 [params]
 

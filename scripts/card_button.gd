@@ -45,7 +45,7 @@ func _init() -> void:
 func set_action(a: Dictionary) -> void:
 	action = a
 	disabled = a.is_empty()
-	_hot.text = "" if a.is_empty() else OS.get_keycode_string(key)
+	_hot.text = "" if a.is_empty() else OS.get_keycode_string(key) + ("   " + a.badge if a.has("badge") else "")
 	var ore: int = a.get("cost", {}).get("ore", 0)
 	var flux: int = a.get("cost", {}).get("flux", 0)
 	_ore.text = str(ore) if ore > 0 else ""

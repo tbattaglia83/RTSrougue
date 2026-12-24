@@ -61,11 +61,11 @@ func setup(diff: int) -> void:
 	for i in sc.items:
 		Run.add_item(Run.roll_item(DB.CHESTS[["small", "small", "large"][i % 3] if i % 17 != 16 else "legend"].odds))
 	for i in sc.hive:
-		Run.add_item(Run.roll_item(DB.CHESTS["small" if i % 3 else "large"].odds, true), true)
+		Run.add_item(Run.roll_item(DB.CHESTS["small" if i % 3 else "large"].odds), true)
 	var front := Vector2(1, -1).normalized()
 	var list := [{type = "core", off = Vector2.ZERO}]
 	for i in sc.makers:
-		list.append({type = "foundry" if i % 4 == 3 else "barracks", off = Vector2.from_angle(-1.6 + i * 0.7) * 10.0})
+		list.append({type = ["foundry", "airfield"][i / 4 % 2] if i % 4 == 3 else "barracks", off = Vector2.from_angle(-1.6 + i * 0.7) * 10.0})
 	for i in 14:
 		list.append({type = "habitat", off = Vector2(-9 + (i % 7) * 3, 9 + (i / 7) * 3)})
 	for i in sc.sentries:
@@ -187,7 +187,7 @@ func _play() -> void:
 	for b in w.mine():
 		if b.is_building and b.ready_to_use() and b.queue.size() < 2 and b.d.has("trains") and b.type != "core":
 			b.rally = rally - Vector2(4, -4)
-			b.train(["trooper", "trooper", "mender"].pick_random() if b.type == "barracks" else ["crawler", "gunship"].pick_random())
+			b.train(["trooper", "trooper", "mender"].pick_random() if b.type == "barracks" else b.d.trains.pick_random())
 	if not sc.get("fight", true):
 		return
 	var army := w.mine().filter(func(e): return not e.is_building and not e.is_worker())

@@ -4,7 +4,8 @@ extends CanvasLayer
 signal quit_to_menu
 
 const CARD_KEYS := [KEY_Q, KEY_W, KEY_E, KEY_R, KEY_A, KEY_S, KEY_D, KEY_F, KEY_Z, KEY_X, KEY_C, KEY_V]
-const BUILD_LIST := [["habitat", KEY_Q], ["barracks", KEY_W], ["foundry", KEY_E], ["turret", KEY_R], ["core", KEY_F]]
+const BUILD_LIST := [["habitat", KEY_Q], ["barracks", KEY_W], ["foundry", KEY_E], ["turret", KEY_R], ["core", KEY_F],
+	["airfield", KEY_Z], ["workshop", KEY_X], ["uplink", KEY_C], ["mortar", KEY_V]]
 
 var w: World
 var c: Controls
@@ -20,8 +21,14 @@ var _hints: PanelContainer        # first steps, stage 1 only
 var _hint_rows := {}               # step id -> its row
 var _steps_done := {}
 var _items_row: HFlowContainer
-var _enemy_row: HFlowContainer
-var _enemy_box: Control
+var _enemy_box: PanelContainer   # the hive icon with its count
+var _enemy_count: Label
+var _enemy_new: Label            # name of the item it just got
+var _enemy_list: PanelContainer  # everything the hive has: open while hovered or pinned
+var _enemy_rows: GridContainer
+var _enemy_hint: Label
+var _enemy_tw: Tween
+var hive_pinned := false
 var _sel_panel: PanelContainer
 var _sel_box: HBoxContainer
 var _card: GridContainer
@@ -125,8 +132,8 @@ func _build_top() -> void:
 		sell.add_child(b)
 	_sell_ore.pressed.connect(func(): sell_now("ore", Input.is_key_pressed(KEY_SHIFT)))
 	_sell_flux.pressed.connect(func(): sell_now("flux", Input.is_key_pressed(KEY_SHIFT)))
-	_tooltip(_sell_ore, func(): return "[b]Sell ore[/b]  [color=#ffc04d][G][/color]\nTurn ore into credits for chests. Each sale lowers the price for a while, so sell little and often.\nPrice now: %d%%\n[color=#93a1b5]Shift: sell everything[/color]" % roundi(Run.market.ore * 100))
-	_tooltip(_sell_flux, func(): return "[b]Sell flux[/b]  [color=#ffc04d][T][/color]\nFlux is worth twice as much as ore, but you need it for Menders, Crawlers and Gunships.\nPrice now: %d%%\n[color=#93a1b5]Shift: sell everything[/color]" % roundi(Run.market.flux * 100))
+	_tooltip(_sell_ore, func(): return "[b]Sell ore[/b]  [color=#ffc04d][G][/color]\nTurn ore into credits for chests. Each sale lowers the price for a while, so sell little and often.\nPrice now: %d%%\n[color=#93a1b5]Shift: sell everything[/color]" % roundi(Run.price("ore") / Run.ORE_PRICE * 100))
+	_tooltip(_sell_flux, func(): return "[b]Sell flux[/b]  [color=#ffc04d][T][/color]\nFlux is worth twice as much as ore, but you need it for Menders, Crawlers and Gunships.\nPrice now: %d%%\n[color=#93a1b5]Shift: sell everything[/color]" % roundi(Run.price("flux") / Run.FLUX_PRICE * 100))
 	col.add_child(sell)
 	if Run.stage == 1 and not tips_off():
 		col.add_child(_build_hints())
@@ -141,15 +148,105 @@ func _build_top() -> void:
 	_obj.add_theme_constant_override("separation", 2)
 	p.add_child(_obj)
 	left.add_child(p)
-	_enemy_box = UI.panel(Color(0.12, 0.035, 0.09, 0.88), Color("8a3568"))
-	var ev := VBoxContainer.new()
-	ev.add_child(UI.label("Hive items", 15, DB.ENEMY_COLOR, true))
-	_enemy_row = HFlowContainer.new()
-	_enemy_row.custom_minimum_size.x = 268
-	ev.add_child(_enemy_row)
-	_enemy_box.add_child(ev)
-	left.add_child(_enemy_box)
+	_build_hive_list(left)
 	_place(left, Control.PRESET_TOP_LEFT, Vector2(14, 12))
+
+
+## A small icon with a count. The full list opens beside it.
+func _build_hive_list(left: Control) -> void:
+	var bg := Color(0.12, 0.035, 0.09, 0.95)
+	_enemy_box = UI.panel(bg, Color("8a3568"), 1, 9, 7)
+	_enemy_box.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_enemy_box.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_enemy_box.gui_input.connect(func(ev): if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT: pin_hive_list())
+	var row := HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation", 8)
+	_enemy_box.add_child(row)
+	row.add_child(UI.image(UI.icon("hive"), 30, DB.ENEMY_COLOR))
+	_enemy_count = UI.label("0", 21, UI.TEXT, true)
+	row.add_child(_enemy_count)
+	_enemy_new = UI.label("", 16, Color("ffb0dc"), true)
+	_enemy_new.visible = false
+	row.add_child(_enemy_new)
+	left.add_child(_enemy_box)
+
+	_enemy_list = UI.panel(bg, DB.ENEMY_COLOR, 1, 9, 12)
+	_enemy_list.visible = false
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 8)
+	_enemy_list.add_child(v)
+	v.add_child(UI.label("What the hive has bought", 18, DB.ENEMY_COLOR, true))
+	_enemy_rows = GridContainer.new()
+	_enemy_rows.add_theme_constant_override("h_separation", 20)
+	_enemy_rows.add_theme_constant_override("v_separation", 7)
+	v.add_child(_enemy_rows)
+	_enemy_hint = UI.label("", 14, UI.DIM)
+	v.add_child(_enemy_hint)
+
+
+func pin_hive_list() -> void:
+	hive_pinned = not hive_pinned
+	Sfx.play("click")
+
+
+func _refresh_hive_list() -> void:
+	for n in _enemy_rows.get_children():
+		_enemy_rows.remove_child(n)
+		n.queue_free()
+	var total := 0
+	var kinds := Run.enemy_items.size()
+	_enemy_rows.columns = 1 if kinds <= 7 else (2 if kinds <= 20 else 4)
+	for id in Run.enemy_items:
+		var count: int = Run.enemy_items[id]
+		total += count
+		var d := DB.item(id)
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 10)
+		var chip := _item_chip(id, count, 28)
+		chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(chip)
+		var v := VBoxContainer.new()
+		v.add_theme_constant_override("separation", -2)
+		v.add_child(UI.label(d.name, 16, DB.TIER_COLORS[d.tier], true))
+		if kinds <= 20:
+			var t := UI.label(d.desc, 14, UI.TEXT)
+			t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			t.custom_minimum_size.x = 330
+			v.add_child(t)
+		row.add_child(v)
+		_enemy_rows.add_child(row)
+	if total == 0:
+		_enemy_rows.add_child(UI.label("Nothing yet. Its Couriers buy chests: stop them.", 16, UI.TEXT))
+	_enemy_count.text = str(total)
+	_enemy_list.reset_size()
+
+
+func _tick_hive_list() -> void:
+	var m := root.get_global_mouse_position()
+	var box := _enemy_box.get_global_rect()
+	var open := hive_pinned or box.grow(4).has_point(m) or (_enemy_list.visible and _enemy_list.get_global_rect().grow(10).has_point(m))
+	if open != _enemy_list.visible:
+		_enemy_list.visible = open
+		_enemy_list.reset_size()
+	if open:
+		_enemy_hint.text = "Pinned. Click the hive icon to close." if hive_pinned else "Click the hive icon to keep this open."
+		_enemy_list.position = Vector2(box.end.x + 8, box.position.y).clamp(Vector2.ZERO, (root.size - _enemy_list.size - Vector2(6, 6)).max(Vector2.ZERO))
+
+
+## The icon blinks and names the new item for a few seconds.
+func _flash_hive(id: String) -> void:
+	_enemy_new.text = "New: " + DB.item(id).name
+	_enemy_new.visible = true
+	if _enemy_tw:
+		_enemy_tw.kill()
+	_enemy_box.self_modulate = Color.WHITE
+	_enemy_tw = _enemy_box.create_tween()
+	for i in 4:
+		_enemy_tw.tween_property(_enemy_box, "self_modulate", Color(4.0, 2.2, 3.2), 0.16)
+		_enemy_tw.tween_property(_enemy_box, "self_modulate", Color.WHITE, 0.3)
+	_enemy_tw.tween_interval(2.6)
+	_enemy_tw.tween_callback(func(): _enemy_new.visible = false)
 
 
 # --------------------------------------------------------------- first steps
@@ -159,6 +256,7 @@ const STEPS := [
 	["habitat", "Build a Habitat (Rig, then Q)"],
 	["barracks", "Build a Barracks (Rig, then W)"],
 	["trooper", "Train 4 Troopers (Barracks, then Q)"],
+	["tech", "Add a Workshop, Uplink or Mortar"],
 	["sell", "Sell ore for credits (G)"],
 	["chest", "Right-click a chest with a unit"],
 	["courier", "Kill a Courier before it buys a chest"],
@@ -231,6 +329,8 @@ func _check_steps() -> void:
 		step_done("trooper")
 	if Run.chests > 0:
 		step_done("chest")
+	if ["workshop", "uplink", "mortar", "airfield"].any(func(t): return w.has_ready(t)):
+		step_done("tech")
 
 
 func _build_bottom() -> void:
@@ -338,6 +438,7 @@ func _build_center() -> void:
 	_toast_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	col.add_child(_toast_box)
 	_place(col, Control.PRESET_CENTER_TOP, Vector2(-20, 12))
+	root.add_child(_enemy_list)
 	root.add_child(_tip)
 
 
@@ -498,22 +599,32 @@ func _collect_actions() -> Dictionary:
 			for i in seen.size():
 				var id: String = seen[i]
 				var ab: Dictionary = DB.ABILITIES[id]
-				out[keys[i]] = {icon = id, tint = UI.GOLD, tip = "[b]%s[/b]\n%s\n[color=#93a1b5]Recharge: %.1fs[/color]" % [ab.name, ab.desc, ab.cd * pow(0.86, Run.n("capacitor"))], ability = id, run = c.use_ability.bind(id)}
+				out[keys[i]] = {icon = id, tint = UI.GOLD, tip = "[b]%s[/b]\n%s\n[color=#93a1b5]Recharge: %.1fs[/color]" % [ab.name, ab.desc, ab.cd * pow(0.86, Run.count(DB.PLAYER, "capacitor"))], ability = id, run = c.use_ability.bind(id)}
 	elif not bs.is_empty():
 		var ready := bs.filter(func(b): return b.progress >= 1.0)
 		var trains := []
 		for b in ready:
-			for t in b.d.get("trains", []):
-				if not trains.has(t):
-					trains.append(t)
+			if not b.d.has("research"):
+				for t in b.d.get("trains", []):
+					if not trains.has(t):
+						trains.append(t)
+		# research after the units, one fixed button a line: the next level of it
+		if ready.any(func(b): return b.d.has("research")):
+			for line in DB.RESEARCH_LINES:
+				trains.append(w.next_research(line))
 		if ready.is_empty():
 			var b: Building = bs[0]
 			out[KEY_V] = {icon = "cancel", tint = UI.BAD, tip = "[b]Cancel building[/b]\nRefunds 75%.", run = func(): w.cancel_building(b)}
 		elif not trains.is_empty():
 			for i in mini(trains.size(), 11):
 				var t: String = trains[i]
+				if t == "":
+					continue
+				if DB.RESEARCH.has(t):
+					out[CARD_KEYS[i]] = {icon = DB.RESEARCH[t].line, tint = UI.ORE, badge = "I".repeat(DB.RESEARCH[t].level), tip = _unit_tip(t), cost = DB.info(t), run = _train.bind(t)}
+					continue
 				out[CARD_KEYS[i]] = {type = t, tip = _unit_tip(t), cost = DB.info(t), run = _train.bind(t)}
-			out[KEY_V] = {icon = "cancel", tint = UI.BAD, tip = "[b]Cancel last unit[/b]\nFull refund.", run = func(): _busiest().cancel_last()}
+			out[KEY_V] = {icon = "cancel", tint = UI.BAD, tip = "[b]Cancel the last one[/b]\nFull refund.", run = func(): _busiest().cancel_last()}
 	if c.mode != "":
 		out[KEY_V] = {icon = "cancel", tint = UI.BAD, tip = "[b]Cancel[/b]", run = c.cancel_mode}
 	return out
@@ -549,6 +660,8 @@ func _unit_tip(t: String) -> String:
 		s += "   [color=#7dffa0]%d flux[/color]" % d.flux
 	if DB.UNITS.has(t):
 		s += "   %d supply" % d.supply
+	elif DB.RESEARCH.has(t):
+		s = s.replace("\n[color=#6ff2ff]", "\nLevel %d of 3. Lasts the whole run.\n[color=#6ff2ff]" % d.level)
 	return s + "   [color=#93a1b5]%ds[/color]" % d.time
 
 
@@ -595,6 +708,7 @@ func _process(delta: float) -> void:
 		if pos.y < 6:
 			pos.y = r.end.y + 10
 		_tip.position = pos.clamp(Vector2(6, 6), vs - _tip.size - Vector2(6, 6))
+	_tick_hive_list()
 	if _t <= 0:
 		_t = 0.15
 		_slow_refresh()
@@ -672,8 +786,7 @@ func _refresh_objectives() -> void:
 
 func _item_chip(id: String, count: int, size: float) -> Control:
 	var d := DB.item(id)
-	var enemy := DB.ENEMY_ITEMS.has(id)
-	var col: Color = DB.ENEMY_COLOR if enemy else DB.TIER_COLORS[d.tier]
+	var col: Color = DB.TIER_COLORS[d.tier]
 	var p := UI.panel(Color(col.darkened(0.78), 0.95), col, 2 if d.tier > 0 else 1, 6, 5)
 	p.add_child(UI.image(UI.icon(id), size, col))
 	if count > 1:
@@ -684,19 +797,26 @@ func _item_chip(id: String, count: int, size: float) -> Control:
 		l.add_theme_constant_override("outline_size", 5)
 		p.add_child(l)
 	p.mouse_filter = Control.MOUSE_FILTER_STOP
-	_tooltip(p, func(): return "[b][color=#%s]%s[/color][/b]%s\n%s\n[color=#93a1b5]%s[/color]" % [col.to_html(false), d.name, "  x%d" % count if count > 1 else "", d.desc, "Bought by the hive" if enemy else DB.TIER_NAMES[d.tier] + ". Stacks."])
+	_tooltip(p, func(): return "[b][color=#%s]%s[/color][/b]%s\n%s\n[color=#93a1b5]%s[/color]" % [col.to_html(false), d.name, "  x%d" % count if count > 1 else "", d.desc, _item_notes(d)])
 	return p
 
 
+## Small print of an item: which units its words mean, and whether it grows.
+func _item_notes(d: Dictionary) -> String:
+	var s := ""
+	for r in d.get("roles", []):
+		s += DB.ROLES[r] + ".\n"
+	if d.has("grows"):
+		s += "The damage grows with the stages.\n"
+	return s + DB.TIER_NAMES[d.tier] + ". Stacks."
+
+
 func _refresh_items() -> void:
-	for r in [_items_row, _enemy_row]:
-		for n in r.get_children():
-			n.queue_free()
+	for n in _items_row.get_children():
+		n.queue_free()
 	for id in Run.items:
 		_items_row.add_child(_item_chip(id, Run.items[id], 30))
-	for id in Run.enemy_items:
-		_enemy_row.add_child(_item_chip(id, Run.enemy_items[id], 22))
-	_enemy_box.visible = not Run.enemy_items.is_empty()
+	_refresh_hive_list()
 
 
 func _refresh_selection() -> void:
@@ -769,6 +889,8 @@ func _selection_one(e: Entity) -> void:
 			parts.append("Range %s" % _num(e.attack_range() if e is Unit else e.st.range))
 		if e.st.armor > 0:
 			parts.append("Armour %d" % e.st.armor)
+		if mine and e.type == "workshop":
+			parts.append("%d of %d levels researched" % [Run.research.size(), DB.RESEARCH.size()])
 		if e is Unit and e.is_worker() and e.cargo > 0:
 			parts.append("Carrying %d %s" % [e.cargo, e.cargo_kind])
 		st.visible = not parts.is_empty()
@@ -799,7 +921,7 @@ func _queue_view(e: Building) -> void:
 		if e.queue.is_empty():
 			return
 		bar.value = e.train_t / e.train_time()
-		title.text = "Training: %s, %d s" % [DB.info(e.queue[0]).name, ceili(e.train_time() - e.train_t)]
+		title.text = "%s: %s, %d s" % ["Researching" if DB.RESEARCH.has(e.queue[0]) else "Training", DB.info(e.queue[0]).name, ceili(e.train_time() - e.train_t)]
 		var key := ",".join(e.queue)
 		if key == state.key:
 			return
@@ -807,7 +929,7 @@ func _queue_view(e: Building) -> void:
 		for n in q.get_children():
 			n.queue_free()
 		for t in e.queue:
-			q.add_child(_portrait(t, 40)))
+			q.add_child(_portrait(t, 40) if not DB.RESEARCH.has(t) else UI.image(UI.icon(DB.RESEARCH[t].line), 40, UI.ORE)))
 
 
 ## Up to 12: one picture each, with its health. More than that: one picture per type.
@@ -914,7 +1036,8 @@ func _on_run_over(_won: bool) -> void:
 
 func _on_item(id: String, enemy: bool) -> void:
 	if enemy:
-		log_message("The hive bought a chest: %s" % DB.item(id).name, DB.ENEMY_COLOR)
+		log_message("The hive has a new item: %s" % DB.item(id).name, DB.ENEMY_COLOR)
+		_flash_hive(id)
 		return
 	_toasts.append(id)
 	if _toasts.size() == 1:

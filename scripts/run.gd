@@ -18,6 +18,7 @@ var items := {}          # item id -> stacks
 var enemy_items := {}
 var enemy_log: Array = []    # what the hive got, in order
 var research := {}       # finished research ids, such as "trooper_arms_1"
+var veterans := [{}, {}]  # per side: unit type -> kills
 var uplinks := 0         # working Uplinks on this stage
 var market := {ore = 1.0, flux = 1.0}  # price multiplier: selling floods the market, time recovers it
 var saved_buildings: Array = []
@@ -38,6 +39,7 @@ func reset(diff := 1) -> void:
 	enemy_items = {}
 	enemy_log = []
 	research = {}
+	veterans = [{}, {}]
 	uplinks = 0
 	market = {ore = 1.0, flux = 1.0}
 	saved_buildings = []
@@ -48,12 +50,9 @@ func reset(diff := 1) -> void:
 	enemy_chests = 0
 
 
-func n(id: String) -> int:
-	return items.get(id, 0)
-
-
-func en(id: String) -> int:
-	return enemy_items.get(id, 0)
+## How many of an item a side has. Every item effect asks this.
+func count(team: int, id: String) -> int:
+	return (items if team == DB.PLAYER else enemy_items).get(id, 0)
 
 
 ## Finished levels of a research line.
@@ -140,7 +139,7 @@ func take_enemy_item() -> String:
 	var id := ""
 	while id == "" and not enemy_log.is_empty():
 		var last: String = enemy_log.pop_back()
-		if en(last) > 0:
+		if count(DB.ENEMY, last) > 0:
 			id = last
 	if id == "":
 		if enemy_items.is_empty():
@@ -153,7 +152,7 @@ func take_enemy_item() -> String:
 	return id
 
 
-func roll_item(odds: Array, enemy := false) -> String:
+func roll_item(odds: Array) -> String:
 	var r := randf()
 	var tier := 0
 	for i in 3:
@@ -162,8 +161,7 @@ func roll_item(odds: Array, enemy := false) -> String:
 			break
 		r -= odds[i]
 	var pool := []
-	var src: Dictionary = DB.ENEMY_ITEMS if enemy else DB.ITEMS
-	for id in src:
-		if src[id].tier == tier:
+	for id in DB.ITEMS:
+		if DB.ITEMS[id].tier == tier:
 			pool.append(id)
 	return pool.pick_random()

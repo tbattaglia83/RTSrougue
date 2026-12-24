@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://da5nib8w1tmww"
-path="res://.godot/imported/chitin.svg-f09398fa1c534dfcc7c99722d8870f54.ctex"
+uid="uid://duenuc8rw4nai"
+path="res://.godot/imported/two_for_one.svg-f823be46b695d3aa8bd1ee181564efda.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/icons/chitin.svg"
-dest_files=["res://.godot/imported/chitin.svg-f09398fa1c534dfcc7c99722d8870f54.ctex"]
+source_file="res://assets/icons/two_for_one.svg"
+dest_files=["res://.godot/imported/two_for_one.svg-f823be46b695d3aa8bd1ee181564efda.ctex"]
 
 [params]
 

@@ -24,6 +24,18 @@ var dead := false
 var seen := true         # visible to the player right now
 var selected := false
 var last_hit := -99.0
+# item effects; all times are world time
+var burn_t := 0.0         # on fire for this long
+var burn := 0.0           # damage a second
+var flag_until := -99.0   # near a Rally Flag
+var rush_until := -99.0   # Blood Rush
+var marks := {}           # kind of attacker -> time of its last hit
+var marked_until := -99.0
+var shut_until := -99.0   # Panic Shutters closed
+var shut_ready := -99.0
+var barb_ready := -99.0
+var summon := false       # a ghost or a Guard Dog: fades away, never triggers effects on death
+var life := 0.0           # seconds left for a summon
 var veil_until := -99.0   # covered by a Shroud until then
 var help_t := -99.0       # last time it called its neighbours
 var hkey := -1            # cell in the world's position hash
@@ -88,9 +100,19 @@ func base_tick(dt: float) -> void:
 	if shield_t > 0:
 		shield_t -= dt
 		if shield_t <= 0:
-			shield = 0
+			shield = minf(shield, st.shield)
+	elif shield < st.shield and w.time - last_hit > 6.0:
+		shield = minf(st.shield, shield + st.shield * dt)
+	if burn_t > 0:
+		burn_t -= dt
+		w.burn(self, dt)
 	if st.regen > 0 and hp < max_hp:
 		hp = minf(max_hp, hp + st.regen * dt)
+
+
+## Attack speed from Rally Flags and Blood Rush.
+func haste() -> float:
+	return (1.2 if w.time < flag_until else 1.0) * (2.0 if w.time < rush_until else 1.0)
 
 
 func set_selected(on: bool) -> void:

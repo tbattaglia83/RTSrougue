@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://blex616g0shde"
-path="res://.godot/imported/swarm.svg-6e67dac01aa46816e6adf3ea79c57cfa.ctex"
+uid="uid://ch6dr4w47ciub"
+path="res://.godot/imported/crawler_arms.svg-05992b17e0a24b3077f965266532c022.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/icons/swarm.svg"
-dest_files=["res://.godot/imported/swarm.svg-6e67dac01aa46816e6adf3ea79c57cfa.ctex"]
+source_file="res://assets/icons/crawler_arms.svg"
+dest_files=["res://.godot/imported/crawler_arms.svg-05992b17e0a24b3077f965266532c022.ctex"]
 
 [params]
 

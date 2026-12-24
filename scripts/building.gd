@@ -75,7 +75,7 @@ func cancel_last() -> void:
 func train_time() -> float:
 	if queue.is_empty():
 		return 1.0
-	return DB.info(queue[0]).time * (pow(0.88, Run.n("turbine")) if DB.UNITS.has(queue[0]) else 1.0)
+	return DB.info(queue[0]).time * (pow(0.88, Run.count(team, "turbine")) if DB.UNITS.has(queue[0]) else 1.0)
 
 
 func tick(dt: float) -> void:
@@ -83,6 +83,13 @@ func tick(dt: float) -> void:
 	if progress < 1.0:
 		return
 	base_tick(dt)
+	if dead:
+		return
+	if summon:
+		life -= dt
+		if life <= 0:
+			w.fade(self)
+			return
 	if not queue.is_empty():
 		train_t += dt
 		if train_t >= train_time():
@@ -91,7 +98,8 @@ func tick(dt: float) -> void:
 			if DB.RESEARCH.has(got):
 				w.research_done(got, self)
 			else:
-				_finish_unit(got)
+				for i in 2 if w.comes_as_pair(team, got) else 1:
+					_finish_unit(got)
 	pulse_t -= dt
 	if pulse_t <= 0:
 		pulse_t = 0.5
@@ -106,7 +114,7 @@ func tick(dt: float) -> void:
 			if target == null:
 				target = w.find_target(self, st.range)
 		if target != null and cd <= 0:
-			cd = maxf(cd, -dt) + st.rate
+			cd = maxf(cd, -dt) + st.rate / haste()
 			w.attack(self, target)
 
 
@@ -133,15 +141,6 @@ func _pulse(dt: float) -> void:
 
 
 func _finish_unit(unit: String) -> void:
-	if Run.n("drop_pods") > 0 and team == DB.PLAYER and unit != "worker" and rally != Vector2.INF and w.explored(rally):
-		var p := rally + Vector2(randf_range(-1.5, 1.5), randf_range(-1.5, 1.5))
-		var pod := w.spawn_unit(team, unit, p if DB.UNITS[unit].get("air", false) else w.nearest_free(p))
-		pod.shield = 40.0 * Run.n("drop_pods")
-		pod.shield_t = 10.0
-		w.fx.beam(pod.pos, Color("8fd8ff"))
-		w.fx.dust(pod.pos, 1.6)
-		Sfx.at("thud", pod.pos)
-		return
 	var exit := pos + Vector2(0.6, radius + 0.9)
 	var u := w.spawn_unit(team, unit, exit if DB.UNITS[unit].get("air", false) else w.nearest_free(exit))
 	if u.is_worker() and is_instance_valid(rally_node) and rally_node.amount > 0:

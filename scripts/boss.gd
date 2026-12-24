@@ -37,8 +37,6 @@ func refresh_stats() -> void:
 	var frac := hp / max_hp
 	super()
 	st = st.duplicate()
-	# Chitin counts half, so that a few unlucky chests don't add minutes to the fight
-	st.hp *= (1.0 + 0.05 * Run.en("chitin")) / (1.0 + 0.1 * Run.en("chitin"))
 	max_hp = st.hp
 	hp = max_hp * frac
 	if shell_t > 0:
@@ -61,6 +59,8 @@ func tick(dt: float) -> void:
 	prev = pos
 	moving = false
 	base_tick(dt)
+	if dead:
+		return
 	attack_t -= dt
 	brood_t -= dt
 	plant_t -= dt

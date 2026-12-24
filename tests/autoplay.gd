@@ -320,7 +320,7 @@ func _build() -> void:
 	var rigs := w.mine("worker").size()
 	var used := w.supply_used()
 	var cap := w.supply_cap()
-	var makers: int = have.get("barracks", 0) + have.get("foundry", 0)
+	var makers: int = have.get("barracks", 0) + have.get("foundry", 0) + have.get("airfield", 0)
 	var type := ""
 	var t := Run.time
 	if used + 3 + makers * 2 >= cap + 8 * int(have.get("new_habitat", 0)) and cap < 150:
@@ -343,15 +343,37 @@ func _build() -> void:
 		type = "foundry"
 	elif have.get("foundry", 0) < 3 and Run.stage >= 4:
 		type = "foundry"
+	if type == "":
+		type = _extra_building(have, t)
 	if type == "" or Run.ore < DB.BUILDINGS[type].ore or Run.flux < DB.BUILDINGS[type].flux:
 		return
 	var front := World.START + Vector2(11, -10)
-	var at := _spot(type, front if type == "turret" else World.START + [Vector2(9, 5), Vector2(3, -12), Vector2(12, -4), Vector2(1, 13)].pick_random())
+	var at := _spot(type, front if type in ["turret", "mortar"] else World.START + [Vector2(9, 5), Vector2(3, -12), Vector2(12, -4), Vector2(1, 13)].pick_random())
 	if at == Vector2.INF:
 		return
 	var r: Variant = _free_rig(at)
 	if r:
 		w.order_building(type, at, [r])
+
+
+## The newer buildings, once the basics stand: one of each, and more Mortars later on.
+func _extra_building(have: Dictionary, t: float) -> String:
+	if not w.has_ready("barracks"):
+		return ""
+	for x in [["uplink", 1, 140], ["workshop", 1, 200], ["airfield", 1, 280], ["mortar", int(Run.stage / 2.0), 300]]:
+		if have.get(x[0], 0) < x[1] and t > x[2]:
+			return x[0]
+	return ""
+
+
+func _research(b: Building) -> void:
+	if Run.ore < 300 or Run.flux < 120 or not b.queue.is_empty():
+		return
+	for line in ["trooper_arms", "infantry_armour", "crawler_arms", "vehicle_armour", "gunship_arms", "defence_arms"]:
+		var id := w.next_research(line)
+		if id != "" and DB.info(id).level <= Run.stage and Run.can_afford(DB.info(id)):
+			b.train(id)
+			return
 
 
 func _train() -> void:
@@ -368,6 +390,9 @@ func _train() -> void:
 			if rigs + b.queue.size() < want_rigs and b.queue.size() < 2 and not (saving and Run.ore < 190):
 				b.train("worker")
 			continue
+		if b.type == "workshop":
+			_research(b)
+			continue
 		if b.rally == Vector2.INF:
 			b.rally = _home()
 		if saving or b.queue.size() >= 2:
@@ -376,7 +401,7 @@ func _train() -> void:
 			var menders: int = types.get("mender", 0)
 			b.train("mender" if menders < 8 and menders * 6 < types.get("trooper", 0) and Run.flux >= 25 else "trooper")
 		else:
-			b.train("gunship" if types.get("gunship", 0) * 2 < types.get("crawler", 0) else "crawler")
+			b.train("crawler" if b.type == "foundry" else "gunship")
 
 
 func _home() -> Vector2:

@@ -51,7 +51,7 @@ func tick(dt: float) -> void:
 		if wave_t <= 0 and w.boss == null:
 			wake_boss()
 		return
-	growth += w.stage.rate * Run.diff().growth * 0.5 * (1.0 + w.time / 60.0 * 0.05)
+	growth += w.stage.rate * Run.diff().growth * 0.5 / pow(0.88, Run.count(DB.ENEMY, "turbine")) * (1.0 + w.time / 60.0 * 0.05)
 	_grow()
 	_mine()
 	_shop()
@@ -60,7 +60,7 @@ func tick(dt: float) -> void:
 
 
 func army() -> Array:
-	return w.ents.filter(func(e): return e.team == DB.ENEMY and not e.is_building and e.d.cost > 0)
+	return w.ents.filter(func(e): return e.team == DB.ENEMY and not e.is_building and not e.summon and e.d.cost > 0)
 
 
 func pick_type() -> String:
@@ -96,8 +96,9 @@ func _grow() -> void:
 		growth -= cost
 		size += cost
 		var pit: Building = pits.pick_random()
-		var u := w.spawn_unit(DB.ENEMY, t, w.nearest_free(pit.pos + Vector2.from_angle(randf() * TAU) * (pit.radius + 1.2)))
-		u.home = w.nearest_free(pit.pos + Vector2.from_angle(randf() * TAU) * randf_range(4, 7))
+		for i in 2 if w.comes_as_pair(DB.ENEMY, t) else 1:
+			var u := w.spawn_unit(DB.ENEMY, t, w.nearest_free(pit.pos + Vector2.from_angle(randf() * TAU) * (pit.radius + 1.2)))
+			u.home = w.nearest_free(pit.pos + Vector2.from_angle(randf() * TAU) * randf_range(4, 7))
 	growth = minf(growth, 12.0)
 
 
@@ -162,10 +163,6 @@ func _shop() -> void:
 	var back: Vector2 = hoard_.pos if hoard_ != null else from.pos
 	u.give({k = "move", p = back}, true)
 	courier = u
-	for i in 2 * Run.en("escort"):
-		var g := w.spawn_unit(DB.ENEMY, "spitter", w.nearest_free(u.pos + Vector2.from_angle(randf() * TAU) * 1.6))
-		g.give({k = "amove", p = best.pos})
-		g.give({k = "amove", p = from.pos}, true)
 	w.message.emit("A Courier is off to buy a chest for the hive", DB.ENEMY_COLOR)
 
 
@@ -174,7 +171,7 @@ func _attack_wave() -> void:
 	wave_no += 1
 	var list := army().filter(func(u): return u.orders.is_empty())
 	list.shuffle()
-	var frac := minf(0.85, 0.45 + 0.08 * wave_no) * (1.0 + 0.12 * Run.en("swarm"))
+	var frac := minf(0.85, 0.45 + 0.08 * wave_no)
 	var n := clampi(int(ceil(list.size() * frac)), 0, list.size())
 	if n == 0:
 		return
@@ -182,30 +179,8 @@ func _attack_wave() -> void:
 	for i in n:
 		list[i].give({k = "amove", p = goal + Vector2(randf_range(-3, 3), randf_range(-3, 3))})
 		list[i].home = goal
-	_burrow(list.slice(0, n), goal)
 	w.message.emit("The hive is attacking", Color("ff6a5a"))
 	Sfx.play("roar")
-
-
-## Burrowing Claws: part of the wave comes up on one side of the base, past the front door.
-func _burrow(wave: Array, goal: Vector2) -> void:
-	var some := wave.filter(func(u): return not u.air)
-	some = some.slice(0, ceili(wave.size() * minf(0.25 * Run.en("burrow"), 1.0)))
-	if some.is_empty():
-		return
-	var at := Vector2.INF
-	for i in 24:
-		var p := (goal + Vector2.from_angle(randf() * TAU) * 13.0).clamp(Vector2(8, 8), Vector2(World.SIZE - 8, World.SIZE - 8))
-		if not w.solid(p) and not w.find_path(p, goal).is_empty():
-			at = p
-			break
-	if at == Vector2.INF:
-		return
-	for u in some:
-		u.pos = w.nearest_free(at + Vector2.from_angle(randf() * TAU) * randf_range(0.0, 2.5))
-		u.prev = u.pos
-		w.fx.dust(u.pos, 1.5, Color("9a7a78"), 5)
-	w.message.emit("They are tunnelling into your base", Color("ff6a5a"))
 
 
 func pick_goal() -> Vector2:

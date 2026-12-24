@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://b8lcphcfia628"
-path="res://.godot/imported/adrenal.svg-9081f5e1504354a4b89dc748fbe4a892.ctex"
+uid="uid://cyr2eu3bfgtrn"
+path="res://.godot/imported/flash_fuel.svg-cf36406b25b9605619d1e4707527bda7.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/icons/adrenal.svg"
-dest_files=["res://.godot/imported/adrenal.svg-9081f5e1504354a4b89dc748fbe4a892.ctex"]
+source_file="res://assets/icons/flash_fuel.svg"
+dest_files=["res://.godot/imported/flash_fuel.svg-cf36406b25b9605619d1e4707527bda7.ctex"]
 
 [params]
 

@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://bj2jx0fvb3ejl"
-path="res://.godot/imported/hide.svg-9d2147a69d1d31d37e023fabc6e4374d.ctex"
+uid="uid://uu13juo2liy6"
+path="res://.godot/imported/shutters.svg-84b8082eb2ebf380a349af4aca68af19.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/icons/hide.svg"
-dest_files=["res://.godot/imported/hide.svg-9d2147a69d1d31d37e023fabc6e4374d.ctex"]
+source_file="res://assets/icons/shutters.svg"
+dest_files=["res://.godot/imported/shutters.svg-84b8082eb2ebf380a349af4aca68af19.ctex"]
 
 [params]
 

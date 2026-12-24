@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://dlx3f6auc1mrb"
-path="res://.godot/imported/fury.svg-0bf95da29dbf8e2c5616e123058e1902.ctex"
+uid="uid://cnc2cw4a6rhor"
+path="res://.godot/imported/defence_arms.svg-3d204e7c7f2ca5359a4e3c23cef81c8b.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/icons/fury.svg"
-dest_files=["res://.godot/imported/fury.svg-0bf95da29dbf8e2c5616e123058e1902.ctex"]
+source_file="res://assets/icons/defence_arms.svg"
+dest_files=["res://.godot/imported/defence_arms.svg-3d204e7c7f2ca5359a4e3c23cef81c8b.ctex"]
 
 [params]
 

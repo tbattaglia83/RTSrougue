@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://ca6ud1636gnd5"
-path="res://.godot/imported/regrowth.svg-072af712447ed807a933a6602a849adf.ctex"
+uid="uid://dasres5qu2aqs"
+path="res://.godot/imported/sticky.svg-c0ef063390211a7bf320f2bcb715fa5b.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/icons/regrowth.svg"
-dest_files=["res://.godot/imported/regrowth.svg-072af712447ed807a933a6602a849adf.ctex"]
+source_file="res://assets/icons/sticky.svg"
+dest_files=["res://.godot/imported/sticky.svg-c0ef063390211a7bf320f2bcb715fa5b.ctex"]
 
 [params]
 

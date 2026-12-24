@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://bklglx6dnd72c"
-path="res://.godot/imported/afterburner.svg-3589eb9cc7575adc5848daee64ed9c6f.ctex"
+uid="uid://brpr8n1opxklk"
+path="res://.godot/imported/ablative.svg-a41c1c5ea93a765b98a6fd8eaa684b50.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/icons/afterburner.svg"
-dest_files=["res://.godot/imported/afterburner.svg-3589eb9cc7575adc5848daee64ed9c6f.ctex"]
+source_file="res://assets/icons/ablative.svg"
+dest_files=["res://.godot/imported/ablative.svg-a41c1c5ea93a765b98a6fd8eaa684b50.ctex"]
 
 [params]
 
