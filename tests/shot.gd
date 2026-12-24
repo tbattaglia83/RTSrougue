@@ -2,7 +2,9 @@ extends Node
 ## Takes screenshots of the real game. Usage:
 ## xvfb-run -a -s "-screen 0 1600x900x24" godot --rendering-driver opengl3 --audio-driver Dummy \
 ##   res://tests/shot.tscn -- <out_dir> <scenario> [stage]
-## Scenarios: menu, start, battle, boss.
+## Scenarios: menu, start, battle, boss, hive (a scouted enemy base), pause, end
+## (the end screen, with many items), card (one unit selected, with a tooltip). For another size, put
+## --resolution 3440x1440 before the scene.
 
 var out := "/tmp/shots"
 var main: Node
@@ -46,6 +48,42 @@ func _ready() -> void:
 		c.select(w.mine("worker").slice(0, 3))
 		await get_tree().create_timer(0.5).timeout
 		await snap("start")
+	elif what == "pause":
+		main.hud.toggle_pause()
+		await get_tree().create_timer(0.3, true).timeout
+		await snap("pause")
+	elif what == "end":
+		for id in DB.ITEMS:
+			for i in 1 + randi() % 3:
+				Run.add_item(id)
+		for id in DB.ENEMY_ITEMS:
+			Run.add_item(id, true)
+		main._run_over(true)
+		await get_tree().create_timer(3.2).timeout
+		await snap("end")
+	elif what == "card":
+		for id in DB.ITEMS:
+			Run.add_item(id)
+		for id in DB.ENEMY_ITEMS:
+			Run.add_item(id, true)
+		c.select(w.mine("core"))
+		await get_tree().create_timer(0.3).timeout
+		var b: Control = main.hud._slots[0]
+		b.mouse_entered.emit()
+		await get_tree().create_timer(0.8).timeout
+		await snap("card")
+	elif what == "hive":
+		for e in w.ents.duplicate():
+			if e.type == "heart":
+				for i in 5:
+					w.spawn_unit(0, "gunship", e.pos + Vector2(-8 + 4 * i, 11)).give({k = "hold"})
+				w.spawn_unit(1, "brute", w.nearest_free(e.pos + Vector2(-5, 6)))
+				w.spawn_unit(1, "brute", w.nearest_free(e.pos + Vector2(5, 6)))
+				c.focus = e.pos + Vector2(0, 3)
+				break
+		skip(0.8)
+		await get_tree().create_timer(0.5).timeout
+		await snap("hive")
 	else:
 		for t in ["barracks", "foundry", "habitat", "turret", "turret"]:
 			w.place_building(0, t, w.find_spot(t, World.START + Vector2(9, -6)))
