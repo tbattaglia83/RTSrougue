@@ -1,14 +1,15 @@
 class_name HiveMemory
 extends RefCounted
 ## What the hive knows of the player. It lives under the same fog of war as the player does: a thing counts
-## only after one of the hive's own units or buildings had it in sight. The one thing it knows from the
-## start is where the ship came down, because the whole valley saw that.
+## only after one of the hive's own units or buildings had it in sight. That goes for the place where the
+## ship came down and for chests too: it has to go and find them.
 
 const FRESH := 90.0        # seconds before a unit that was seen no longer counts
 const SPOT := 16.0         # size of the squares the hive keeps watch by
 
 var w: World
 var known := {}            # id -> {type, pos, t, building}
+var chests := {}           # the chests it has seen
 var looked := {}           # square -> when it was last in sight
 
 
@@ -17,9 +18,14 @@ func look() -> void:
 	for e in w.ents:
 		if e.team == DB.ENEMY:
 			if not e.dead:
-				looked[_square(e.pos)] = w.time
+				var sq := _square(e.pos)
+				if e.pos.distance_to(_middle(sq)) < SPOT * 0.45:
+					looked[sq] = w.time
 		elif not e.dead and sees(e.pos, e.radius):
 			known[e.id] = {type = e.type, pos = e.pos, t = w.time, building = e.is_building}
+	for c in w.chests:
+		if not chests.has(c.id) and sees(c.pos, 0.0):
+			chests[c.id] = true
 	for id in known.keys():
 		var k: Dictionary = known[id]
 		if k.t == w.time:
@@ -41,27 +47,34 @@ func _square(p: Vector2) -> Vector2i:
 	return Vector2i(p / SPOT)
 
 
-## Where a scout should go: the place it knows least about, its landing spot counting most.
-func blind_spot() -> Vector2:
-	var best := World.START
-	var most := (w.time - _seen_at(World.START)) * 2.0
-	var places := []
-	for n in w.nodes:
-		if n.kind == "ore" and n.amount > 0:
-			places.append(n.pos)      # whoever wants to expand has to go to the ore
+## Has it found something to attack?
+func found() -> bool:
+	return known.values().any(func(k): return k.building or k.type == "worker")
+
+
+## Where a scout at `from` should go next: long unseen, not far, and with some luck. Squares with a known
+## building count double. Sending someone counts as looking, so that two scouts don't go to one place.
+func blind_spot(from: Vector2) -> Vector2:
+	var watched := {}
 	for k in known.values():
 		if k.building:
-			places.append(k.pos)
-	for p in places:
-		var age: float = w.time - _seen_at(p)
-		if age > most:
-			most = age
-			best = p
-	return best
+			watched[_square(k.pos)] = true
+	var best := Vector2i(0, 0)
+	var most := -INF
+	for x in int(World.SIZE / SPOT):
+		for y in int(World.SIZE / SPOT):
+			var sq := Vector2i(x, y)
+			var age: float = minf(w.time - looked.get(sq, -300.0), 300.0) * (2.0 if watched.has(sq) else 1.0)
+			var score := age - _middle(sq).distance_to(from) * 1.5 + randf() * 40.0
+			if score > most:
+				most = score
+				best = sq
+	looked[best] = w.time
+	return w.nearest_free(_middle(best))
 
 
-func _seen_at(p: Vector2) -> float:
-	return looked.get(_square(p), -30.0)
+func _middle(sq: Vector2i) -> Vector2:
+	return (Vector2(sq) + Vector2(0.5, 0.5)) * SPOT
 
 
 ## How the known army and defences divide over what they are, each 0..1, or {} while too little is known.

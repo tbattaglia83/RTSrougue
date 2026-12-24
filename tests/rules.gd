@@ -145,6 +145,12 @@ func arena(items := {}, hive := {}, stage := 1) -> void:
 	Run.credits = 0
 
 
+## As if the hive had seen every chest: Couriers go only to those.
+func chests_seen() -> void:
+	for c in w.chests:
+		w.ai.memory.chests[c.id] = true
+
+
 func unit(type: String, at := C, team := DB.PLAYER) -> Unit:
 	return w.spawn_unit(team, type, at)
 
@@ -632,12 +638,17 @@ func _hive() -> void:
 	var far := w.place_building(DB.PLAYER, "barracks", Vector2(60, 60))
 	mem.look()
 	ok("Unseen, the hive knows nothing", mem.known.is_empty() and mem.shares().is_empty())
-	ok("and can only try the landing spot", w.ai.pick_goal() == World.START)
-	w.ai._attack_wave()
+	w.ai.wave_t = 0.0
+	w.ai.tick(1.0)
+	ok("so it holds its attack", w.ai.wave_no == 0 and w.ai.wave_t == 0.0)
+	w.add_chest("small", Vector2(62, 66))
+	w.add_chest("small", Vector2(20, 20))
+	mem.look()
+	ok("It doesn't know the chests either", mem.chests.is_empty())
 	var eye := unit("skitter", Vector2(66, 60), DB.ENEMY)
 	await run(0.1)
 	mem.look()
-	ok("What a Skitter sees, the hive knows", mem.known.size() == 1 and mem.known.has(far.id))
+	ok("What a Skitter sees, the hive knows", mem.known.size() == 1 and mem.known.has(far.id) and mem.chests.size() == 1)
 	ok("and it goes there", w.ai.pick_goal() == far.pos)
 	w._forget(eye)
 	eye.queue_free()
@@ -672,9 +683,9 @@ func _hive() -> void:
 	ok("Of two alike it picks the unguarded one", mem.targets()[0].pos == Vector2(80, 60))
 	mem.known.clear()
 	w.ai._scout()
-	ok("A scout sets out and comes back", eye.orders.size() == 2 and eye.orders[0].k == "move")
-	await until(func(): return not mem.known.is_empty(), 40.0)
-	ok("and finds the base", not mem.known.is_empty())
+	ok("A scout sets out and comes back", eye.orders.size() == 6 and eye.orders[0].k == "move")
+	await until(func(): return mem.found(), 200.0)
+	ok("and finds the base", mem.found())
 	# a stage that drags on comes to a head
 	await arena()
 	var calm_cap := 0.0
@@ -852,6 +863,7 @@ func _buildings() -> void:
 		w.ai.money = 1000
 		w.ai.courier_t = 0
 		var ch := w.add_chest("small", C + Vector2(14, 6))
+		chests_seen()
 		await until(func(): return Entity.ok(w.ai.courier), 2.0)
 		courier = w.ai.courier
 		await until(func(): return ch.opened, 15.0)
@@ -1252,6 +1264,7 @@ func _chests() -> void:
 	c = w.add_chest("small", C + Vector2(16, 0))
 	w.ai.money = c.cost + 7.0
 	w.ai.courier_t = 0
+	chests_seen()
 	await until(func(): return w.ai.courier != null, 2.0)
 	cour = w.ai.courier
 	ok("A Courier sets out with the price", cour.carried_credits == c.cost and w.ai.money < c.cost)
@@ -1264,6 +1277,7 @@ func _chests() -> void:
 	c = w.add_chest("small", C + Vector2(16, 0))
 	w.ai.money = c.cost
 	w.ai.courier_t = 0
+	chests_seen()
 	await until(func(): return Entity.ok(w.ai.courier), 2.0)
 	ok("Then the next one can go", Entity.ok(w.ai.courier))
 	w.kill(w.ai.courier, null)
@@ -1272,6 +1286,7 @@ func _chests() -> void:
 	await run(0.2)
 	w.ai.money = c.cost
 	w.ai.courier_t = 0
+	chests_seen()
 	await until(func(): return Entity.ok(w.ai.courier), 2.0)
 	u = unit("trooper", c.pos + Vector2(3, 0))
 	u.st = u.st.duplicate()

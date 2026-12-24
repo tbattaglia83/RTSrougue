@@ -10,6 +10,7 @@ var target: Variant = null   # Entity being attacked, healed or chased
 var cd := 0.0
 var think := 0.0
 var wait := 0.0              # in range and reloading: nothing to decide until then
+var scouting := false      # the hive sent it to look around
 var home := Vector2.ZERO
 var facing := 0.0
 var aim := 0.0

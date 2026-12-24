@@ -6,12 +6,15 @@ extends RefCounted
 
 const MONEY_PER_ORE := 0.22
 const COURIER_GAP := 70.0
-const SCOUT_GAP := 50.0
+const SCOUT_GAP := 50.0     # between scouts once the player is found
+const SEARCH_GAP := 14.0    # and before that
+const PATIENT_SEARCH := 90.0 # after waiting this long the whole wave goes looking
 const PATIENCE := 720.0    # seconds on one stage before the hive boils over
 
 var w: World
 var memory := HiveMemory.new()
-var scout_t := 40.0
+var scout_t := 8.0
+var held := 0.0           # how long an attack has waited because the hive has not found the player
 var growth := 0.0         # saved up unit cost
 var money := 0.0          # credits for chests
 var wave_t := 100.0
@@ -75,11 +78,16 @@ func tick(dt: float) -> void:
 	_grow()
 	_mine()
 	_shop()
-	if not probed and w.time > w.stage.get("probe", INF) * Run.diff().lull:
+	if not probed and memory.found() and w.time > w.stage.get("probe", INF) * Run.diff().lull:
 		probed = true
 		_probe()
 	if wave_t <= 0:
-		_attack_wave()
+		if memory.found() or held >= PATIENT_SEARCH:
+			held = 0.0
+			_attack_wave()
+		else:
+			wave_t = 0.0      # nobody to attack yet: the scouts go on looking
+			held += 0.5
 
 
 ## Minutes past the hive's patience. Without this, two even sides could hold each other off for ever.
@@ -179,12 +187,15 @@ func _shop() -> void:
 	var best: Chest = null
 	var bs := INF
 	for c in w.chests:
-		if c.free_reward or c.cost > money:
+		if c.free_reward or c.cost > money or not memory.chests.has(c.id):
 			continue
 		var h: Building = hearts[0]
 		# prefers near chests, but will go further for a better one
 		var s: float = c.pos.distance_to(h.pos) - (25.0 if c.tier == "large" else (60.0 if c.tier == "legend" else 0.0))
-		s += maxf(0.0, 42.0 - c.pos.distance_to(World.START)) * 2.0
+		# and keeps away from the bases it knows of
+		for k in memory.known.values():
+			if k.type == "core":
+				s += maxf(0.0, 42.0 - c.pos.distance_to(k.pos)) * 2.0
 		if s < bs:
 			bs = s
 			best = c
@@ -243,31 +254,37 @@ func _attack_wave() -> void:
 func pick_goal() -> Vector2:
 	var spots := memory.targets()
 	if spots.is_empty():
-		return World.START      # nothing seen yet: try where the ship came down
+		return memory.blind_spot(Vector2(World.SIZE, World.SIZE) / 2)      # nothing found yet: go and look
 	return spots[0].pos if randf() < 0.7 else spots[randi() % mini(spots.size(), 5)].pos
 
 
-## One fast unit goes to look at the place the hive knows least about, and comes back. It doesn't fight.
+## Fast units go and look at the places the hive knows least about, and come back. They don't fight.
+## Until the player is found up to three search at a time, each going round several places.
 func _scout() -> void:
-	scout_t = SCOUT_GAP * Run.diff().lull
+	var lost := not memory.found()
+	scout_t = (SEARCH_GAP if lost else SCOUT_GAP) * Run.diff().lull
+	var out := army().filter(func(u): return u.scouting and not u.orders.is_empty()).size()
 	var list := army().filter(func(u): return u.orders.is_empty() and u.type in ["wasp", "skitter"])
-	if list.is_empty():
-		return
-	var to := memory.blind_spot()
-	list.sort_custom(func(a, b): return a.pos.distance_to(to) < b.pos.distance_to(to))
-	var u: Unit = list[0]
-	var back := u.pos
-	u.give({k = "move", p = to})
-	u.give({k = "move", p = back}, true)
+	list.shuffle()
+	for u in list.slice(0, maxi(0, (3 if lost else 1) - out)):
+		var back: Vector2 = u.pos
+		var at := back
+		u.scouting = true
+		for i in 5 if lost else 2:
+			at = memory.blind_spot(at)
+			u.give({k = "move", p = at}, i > 0)
+		u.give({k = "move", p = back}, true)
 
 
 ## A few Skitters go for the Rigs long before the first wave: 1 on Calm, 2 on Standard, 3 on Brutal.
 func _probe() -> void:
 	var list := army().filter(func(u): return u.type == "skitter" and u.orders.is_empty())
-	list.sort_custom(func(a, b): return a.pos.distance_to(World.START) < b.pos.distance_to(World.START))
+	var rigs := memory.targets(true)
+	var to: Vector2 = rigs[0].pos if not rigs.is_empty() else pick_goal()
+	list.sort_custom(func(a, b): return a.pos.distance_to(to) < b.pos.distance_to(to))
 	for u in list.slice(0, 1 + Run.difficulty):
-		u.give({k = "amove", p = World.START})
-		u.home = World.START
+		u.give({k = "amove", p = to})
+		u.home = to
 	w.message.emit("Skitters are sniffing out your base", Color("ff6a5a"))
 
 

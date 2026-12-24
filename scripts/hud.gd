@@ -956,7 +956,10 @@ func _refresh_objectives() -> void:
 				rows.append(["Hive Hearts to destroy: %d" % o.heart, 16, UI.TEXT if o.heart > 0 else UI.GOOD])
 				rows.append(["Brood Pits to destroy: %d" % o.spawner, 16, UI.TEXT if o.spawner > 0 else UI.GOOD])
 				var t := maxi(0, ceili(w.ai.wave_t))
-				rows.append(["Next attack in %d:%02d" % [t / 60, t % 60], 16, UI.BAD if t < 15 else UI.DIM])
+				if t > 0:
+					rows.append(["Next attack in %d:%02d" % [t / 60, t % 60], 16, UI.BAD if t < 15 else UI.DIM])
+				else:
+					rows.append(["The hive is searching for you", 16, UI.GOLD])
 	var s := int(Run.time)
 	rows.append(["Run time %d:%02d" % [s / 60, s % 60], 15, UI.DIM])
 	while _obj.get_child_count() < rows.size():
