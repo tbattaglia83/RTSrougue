@@ -89,20 +89,21 @@ func drag(a: Vector2, b: Vector2, shift := false) -> void:
 	await button(b, LEFT, false, shift)
 
 
-func raw_key(k: int, down: bool, shift := false, ctrl := false) -> void:
+func raw_key(k: int, down: bool, shift := false, ctrl := false, alt := false) -> void:
 	var ev := InputEventKey.new()
 	ev.keycode = k
 	ev.physical_keycode = k
 	ev.pressed = down
 	ev.shift_pressed = shift
 	ev.ctrl_pressed = ctrl
+	ev.alt_pressed = alt
 	await _send(ev)
 
 
-func key(k: int, shift := false, ctrl := false) -> void:
+func key(k: int, shift := false, ctrl := false, alt := false) -> void:
 	if shift: await raw_key(KEY_SHIFT, true, true)
-	await raw_key(k, true, shift, ctrl)
-	await raw_key(k, false, shift, ctrl)
+	await raw_key(k, true, shift, ctrl, alt)
+	await raw_key(k, false, shift, ctrl, alt)
 	if shift: await raw_key(KEY_SHIFT, false)
 
 
@@ -229,6 +230,7 @@ func t_menu() -> void:
 	check("a double click starts only one run", main.get_children().filter(func(n): return n is World and not n.is_queued_for_deletion()).size() == 1)
 	skip(6)
 	await frames(3)
+	check("the mining step waits for the player", not hud._steps_done.has("mine"))
 	check("landed and mining", w.phase == World.Phase.PLAY and w.mine("worker").all(func(e): return e.order_kind() == "gather"))
 
 
@@ -245,6 +247,7 @@ func t_select() -> void:
 	check("click selects a unit", c.sel == [ws[0]], str(c.sel))
 	await click(on(ws[2]), LEFT, true)
 	check("Shift+click adds a unit", c.sel.size() == 2 and c.sel.has(ws[2]))
+	await wait(0.4)   # or it would be a double-click
 	await click(on(ws[2]), LEFT, true)
 	check("Shift+click again removes it", c.sel == [ws[0]])
 	await click(at(World.START + Vector2(10, -4)))
@@ -286,6 +289,7 @@ func t_orders() -> void:
 	var n: ResourceNode = w.nearest_node(World.START, "ore", 20)
 	await click(at(n.pos, 0.6), RIGHT)
 	check("right-click on ore mines", u.order_kind() == "gather" and u.orders[0].n == n)
+	check("and ticks the mining step", hud._steps_done.has("mine"))
 	var core := w.main_core()
 	core.hp = core.max_hp * 0.8
 	await click(on(core), RIGHT)
@@ -490,6 +494,15 @@ func t_groups_keys() -> void:
 		raw_key(KEY_1, down)   # not awaited: a double tap has to be quick
 	await frames(3)
 	check("1 twice jumps to the group", c.focus.distance_to(ts[0].pos) < 6.0)
+	# Alt+number saves a group too
+	c.select(ts.slice(0, 2))
+	await key(KEY_2, false, false, true)
+	c.select([w.main_core()])
+	await key(KEY_2)
+	check("Alt+2 then 2 recalls the group", c.sel.size() == 2 and c.sel.has(ts[0]))
+	var help := Hud.help_text()
+	check("the hint names the key that works", "Ctrl+1..9" in help.text)
+	help.free()
 	c.select([w.main_core()])
 	await key(KEY_1, true)
 	await key(KEY_1)
@@ -588,6 +601,17 @@ func t_minimap_camera() -> void:
 		await wait(0.3)
 		await move(Vector2(800, 450))
 		check("the screen edge moves the camera", c.focus.x < f.x)
+		# leaving the window: the last position stays, here at the edge
+		await move(Vector2(2, 450))
+		await wait(0.2)
+		get_window().propagate_notification(NOTIFICATION_WM_MOUSE_EXIT)
+		f = c.focus
+		await wait(0.3)
+		check("the camera stops when the pointer leaves the window", c.focus == f, str(c.focus - f))
+		get_window().propagate_notification(NOTIFICATION_WM_MOUSE_ENTER)
+		await wait(0.2)
+		check("and goes on when it comes back", c.focus.x < f.x)
+		await move(Vector2(800, 450))
 	else:
 		print("SKIP  arrow keys and screen edge: the window has no focus here")
 
@@ -784,6 +808,8 @@ func t_end_screens() -> void:
 	await start_stage(6)
 	w.ai.wake_boss()
 	await frames(12)
+	var by := World.START + Vector2(1, -1).normalized() * 11.0   # where it attacks the Core
+	check("the boss at the Core fits under the boss bar", at(by, 8.0).y > hud._boss_box.get_global_rect().end.y)
 	check("the boss bar shows", hud._boss_box.visible)
 	w.boss.hp = w.boss.max_hp * 0.6
 	await frames(3)
@@ -810,8 +836,9 @@ func t_steps() -> void:
 	var u := w.spawn_unit(1, "courier", World.START + Vector2(12, -6))
 	u.carried_credits = 40
 	var cr := Run.credits
+	Run.items.lucky_coin = 1   # pays for every kill, on top of what the Courier carries
 	w.kill(u, null)
-	check("killing a Courier pays and ticks its step", Run.credits == cr + 40 and hud._steps_done.has("courier"))
+	check("killing a Courier pays and ticks its step", Run.credits == cr + 40 + Run.n("lucky_coin") and hud._steps_done.has("courier"))
 	await frames(2)
 	await snap("steps_done")
 	check("the list won't come back once it is done", Hud.tips_off())

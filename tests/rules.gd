@@ -428,6 +428,11 @@ func _hive() -> void:
 			var t0 := w.time
 			await run(5.0)
 			near("Regrowth on %s" % e.type + x, (e.hp / e.max_hp - 0.3) / (w.time - t0), inum("regrowth") / 100 * n, 0.03)
+		var big := unit("boss", C + Vector2(30, -30), DB.ENEMY)
+		big.hp = big.max_hp * 0.8
+		var t1 := w.time
+		await run(5.0)
+		near("Regrowth on the Worldhive" + x, (big.hp / big.max_hp - 0.8) / (w.time - t1), inum("regrowth", 1) / 100 * n, 0.03)
 
 		await arena({}, {fury = n})
 		near("Hive Fury speed" + x, await pace(unit("skitter", C, DB.ENEMY)), U.skitter.speed * (1 + inum("fury") / 100 * n), 0.02)
@@ -922,6 +927,20 @@ func _stages() -> void:
 	w.hit(w.main_core(), 1e6, null)
 	ok("Losing the last Core ends the run once", w.phase == World.Phase.OVER and over[0] == 1)
 	await run(1.0)
+	# a foundation is not a Core: it can't hold off defeat
+	await arena()
+	over[0] = 0
+	w.run_over.connect(func(v): over[0] += 1 if not v else 10)
+	var first := w.main_core()
+	var base2 := w.place_building(DB.PLAYER, "core", Vector2(68.5, 100.5), 0.5)
+	ok("A foundation is not the main Core", w.main_core() == first)
+	w.kill(base2, null)
+	ok("Losing a foundation doesn't end the run", w.phase == World.Phase.PLAY and over[0] == 0)
+	w.place_building(DB.PLAYER, "core", Vector2(68.5, 100.5), 0.5)
+	w.kill(first, null)
+	ok("Losing the last finished Core ends the run, foundation or not", w.phase == World.Phase.OVER and over[0] == 1 and w.main_core() == null)
+	await run(1.0)
+	ok("And only once", over[0] == 1)
 	# two cores through several stages: the base must not drift
 	await arena()
 	w.place_building(DB.PLAYER, "core", Vector2(68.5, 100.5))

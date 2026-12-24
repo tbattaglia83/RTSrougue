@@ -3,6 +3,7 @@ extends Node3D
 ## Camera, selection and orders.
 
 signal selection_changed
+signal mining_ordered          # the player sent a Rig to ore
 
 var w: World
 var cam: Camera3D
@@ -21,14 +22,20 @@ var sel_chest: Chest = null
 var hover: Variant = null
 var shake := 0.0
 var _last_click := 0
+var _last_at := Vector2.INF
 var _double := false
 var _last_type := ""
 var _idle_i := 0
 var _group_tap := {}
+static var _mouse_in := true    # false once the pointer has left the window
 
 
 func setup(world: World) -> void:
 	w = world
+	if Run.is_boss_stage():
+		# further back and towards the hive's side, so the boss fits under the interface
+		zoom = 42.0
+		focus += Vector2(4, -4)
 	cam = Camera3D.new()
 	cam.fov = 40
 	cam.near = 1.0
@@ -58,7 +65,7 @@ func _process(delta: float) -> void:
 		if Input.is_key_pressed(KEY_DOWN): v.y += 1
 		var m := get_viewport().get_mouse_position()
 		var s := get_viewport().get_visible_rect().size
-		if not dragging and Rect2(Vector2.ZERO, s).has_point(m):
+		if _mouse_in and not dragging and Rect2(Vector2.ZERO, s).has_point(m):
 			if m.x < 6: v.x -= 1
 			if m.x > s.x - 6: v.x += 1
 			if m.y < 6: v.y -= 1
@@ -156,6 +163,8 @@ func can_command() -> bool:
 # --------------------------------------------------------------------- input
 ## A drag that has started belongs to the map, even when the pointer is over a panel.
 func _input(ev: InputEvent) -> void:
+	if ev is InputEventMouseMotion:
+		_mouse_in = true
 	if drag_from == Vector2.INF and pan_from == Vector2.INF:
 		return
 	if ev is InputEventMouseMotion or (ev is InputEventMouseButton and not ev.pressed and ev.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_MIDDLE]):
@@ -164,6 +173,10 @@ func _input(ev: InputEvent) -> void:
 
 
 func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_MOUSE_EXIT:
+		_mouse_in = false
+	elif what == NOTIFICATION_WM_MOUSE_ENTER:
+		_mouse_in = true
 	if what == NOTIFICATION_PAUSED or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
 		drag_from = Vector2.INF
 		pan_from = Vector2.INF
@@ -233,8 +246,10 @@ func _click_select(at: Vector2, add: bool, all_type: bool, from_os := false) -> 
 			select([])
 		return
 	var now := Time.get_ticks_msec()
-	var double: bool = (from_os or now - _last_click < 350) and _last_type == t.type
+	# in the same place, or picking two units one after the other would count as a double-click
+	var double: bool = (from_os or now - _last_click < 350 and at.distance_to(_last_at) < 8.0) and _last_type == t.type
 	_last_click = now
+	_last_at = at
 	_last_type = t.type
 	if t.team == DB.PLAYER and (double or all_type):
 		var view := get_viewport().get_visible_rect()
@@ -259,6 +274,8 @@ func _box_select(r: Rect2, add: bool) -> void:
 
 func _key(ev: InputEventKey) -> void:
 	var k := ev.keycode
+	if ev.alt_pressed and ev.physical_keycode >= KEY_0 and ev.physical_keycode <= KEY_9:
+		k = ev.physical_keycode   # on a Mac, Option+1 types another character
 	if k >= KEY_0 and k <= KEY_9:
 		if ev.ctrl_pressed or ev.meta_pressed or ev.alt_pressed:
 			groups[k] = sel.duplicate()
@@ -328,6 +345,8 @@ func smart_order(at: Vector2, t: Variant, queue := false) -> void:
 		for u in us:
 			if u.is_worker():
 				u.give({k = "gather", n = t, kind = t.kind, at = t.pos}, queue)
+				if t.kind == "ore":
+					mining_ordered.emit()
 		us = us.filter(func(u): return not u.is_worker())
 		w.fx.ring_burst(t.pos, 1.6, Color("6ff2ff"))
 		if us.is_empty():
