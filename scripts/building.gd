@@ -121,6 +121,7 @@ func _finish_unit(unit: String) -> void:
 
 var _puff_t := 0.0
 var _flying := false
+var _beat := randf()
 
 
 func update_visual(delta: float) -> void:
@@ -143,6 +144,9 @@ func update_visual(delta: float) -> void:
 		parts.Spin.rotation.y += delta * (2.5 if not queue.is_empty() else 0.6)
 	if parts.has("Pulse"):
 		var s := 1.0 + sin(w.time * 2.6 + pos.x) * 0.05
+		if type == "heart":     # two beats and a rest, faster when it is hurt
+			_beat = fmod(_beat + delta * lerpf(1.9, 0.85, hp / max_hp), 1.0)
+			s = 0.98 + 0.1 * exp(-_beat * 9.0) + (0.07 * exp(-(_beat - 0.26) * 9.0) if _beat > 0.26 else 0.0)
 		parts.Pulse.scale = Vector3(s, 2.0 - s, s)
 	if parts.has("Turret"):
 		var a: float = parts.Turret.rotation.y

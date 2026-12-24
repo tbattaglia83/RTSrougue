@@ -3,24 +3,29 @@ class_name Models
 ## Also holds the look of each stage: light, ground and scenery.
 
 const HIVE := ["skitter", "spitter", "brute", "wasp", "gatherer", "courier", "boss", "heart", "spawner", "spine"]
+const LOOT := ["chest_small", "chest_large", "chest_legend", "ore_a", "ore_b", "vent"]
 
 static var _scenes := {}
 static var _body: ShaderMaterial
 static var _hive: ShaderMaterial
+static var _loot: ShaderMaterial        # chests, ore and flux
 
 
 static func make(model_name: String) -> Node3D:
 	if _body == null:
 		_body = ShaderMaterial.new()
 		_body.shader = preload("res://shaders/body.gdshader")
-		_hive = _body.duplicate()
-		_hive.set_shader_parameter(&"rim_col", Color("ff9ad8"))
-		_hive.set_shader_parameter(&"rim_amount", 0.55)
+		_hive = ShaderMaterial.new()
+		_hive.shader = preload("res://shaders/hive.gdshader")
+		_loot = _hive.duplicate()
+		var look := {rim_col = Color.WHITE, rim_amount = 0.25, pattern = 0.0, embryo = 0.15, pulse = 0.22}
+		for p in look:
+			_loot.set_shader_parameter(p, look[p])
 	if model_name == "pod":
 		model_name = "spawner"     # a small Brood Pit
 	var root: Node3D = scene(model_name).instantiate()
 	for m: MeshInstance3D in meshes(root):
-		m.material_override = _hive if model_name in HIVE else _body
+		m.material_override = _hive if model_name in HIVE else _loot if model_name in LOOT else _body
 	return root
 
 
