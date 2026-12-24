@@ -198,6 +198,12 @@ func show_menu() -> void:
 		b.pressed.connect(start_run.bind(i))
 		row.add_child(b)
 		row.add_child(UI.label(["A weaker hive that grows slowly", "The way it's meant to be played", "A tougher hive that grows fast"][i], 17, UI.DIM))
+	if Net.available():
+		var f := UI.button("Play with friends", 24, UI.GOLD)
+		f.custom_minimum_size = Vector2(250, 58)
+		f.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		f.pressed.connect(func(): r.add_child(Lobby.new()))
+		v.add_child(f)
 	v.add_child(_space(14))
 	var row2 := HBoxContainer.new()
 	row2.add_theme_constant_override("separation", 10)
