@@ -4,7 +4,7 @@ extends Node
 ##   res://tests/shot.tscn -- <out_dir> <scenario> [stage]
 ## Scenarios: menu, start, battle, boss, hive (a scouted enemy base), pause, end
 ## (the end screen, with many items), card (one unit selected, with a tooltip),
-## base (a whole base at work). For another size, put
+## base (a whole base at work), wreck (things of the player's being destroyed). For another size, put
 ## --resolution 3440x1440 before the scene.
 
 var out := "/tmp/shots"
@@ -91,6 +91,21 @@ func _ready() -> void:
 		c.zoom = 27.0
 		await get_tree().create_timer(2.5).timeout
 		await snap("base")
+	elif what == "wreck":
+		for i in 5:
+			w.spawn_unit(0, ["trooper", "mender", "crawler", "gunship", "worker"][i], World.START + Vector2(6 + i * 3.4, 0))
+		w.place_building(0, "barracks", w.find_spot("barracks", World.START + Vector2(12, -7)))
+		w.place_building(0, "turret", w.find_spot("turret", World.START + Vector2(18, -6)))
+		c.focus = World.START + Vector2(12, -2)
+		c.zoom = 20.0
+		await get_tree().create_timer(0.6).timeout
+		for e in w.mine():
+			if e.pos.x > World.START.x + 5.0:
+				w.kill(e, null)
+		await get_tree().create_timer(0.5).timeout
+		await snap("wreck_a")
+		await get_tree().create_timer(1.0).timeout
+		await snap("wreck")
 	elif what == "hive":
 		for e in w.ents.duplicate():
 			if e.type == "heart":

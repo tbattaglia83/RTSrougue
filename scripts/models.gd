@@ -90,6 +90,36 @@ static func _rest(part: Node3D) -> Vector3:
 	return part.get_meta(&"rest")
 
 
+## For weaker graphics cards: when a stage stays under 50 frames a second, the costly effects go
+## one by one: first contact shading, then glow, then some of the resolution. Kept for the run of the program.
+class Ease extends Node:
+	const SLOW := 50.0
+	const PATIENCE := 4.0          # seconds in a row
+
+	static var level := 0
+	var env: Environment
+	var _slow := 0.0
+	var _warm := 3.0               # loading a stage is always slow
+
+	func _ready() -> void:
+		_apply()
+
+	func _process(delta: float) -> void:
+		_warm -= delta
+		if _warm > 0.0 or level >= 3 or not get_window().has_focus():
+			return
+		_slow = _slow + delta if Engine.get_frames_per_second() < SLOW else 0.0
+		if _slow > PATIENCE:
+			_slow = 0.0
+			level += 1
+			_apply()
+
+	func _apply() -> void:
+		env.ssao_enabled = level < 1
+		env.glow_enabled = level < 2
+		get_viewport().scaling_3d_scale = 0.75 if level >= 3 else 1.0
+
+
 ## True with the Forward+ renderer, which has contact shading, soft shadows and many lights.
 static func fancy() -> bool:
 	return RenderingServer.get_current_rendering_method() == "forward_plus"
@@ -150,6 +180,10 @@ static func light(parent: Node, data: Dictionary) -> void:
 	var we := WorldEnvironment.new()
 	we.environment = env
 	parent.add_child(we)
+	if fancy():
+		var ease := Ease.new()
+		ease.env = env
+		parent.add_child(ease)
 
 
 static func ground_material(data: Dictionary) -> ShaderMaterial:

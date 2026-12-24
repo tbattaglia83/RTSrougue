@@ -196,7 +196,55 @@ func corpse(e: Entity) -> void:
 		m.queue_free())
 
 
-func _splat(p: Vector2, r: float) -> void:
+## What is left of the player's machines: soldiers fall over, gunships crash, vehicles and
+## buildings slump, burn for a while and sink into the ground.
+func wreck(e: Entity) -> void:
+	if not enabled or not e.seen or _corpses >= 48:
+		return
+	_corpses += 1
+	var m: Node3D = e.model
+	m.reparent(self)
+	var skins: Array = e.mesh_list
+	Models.set_param(skins, &"flash", 0.0)
+	for part in ["Lit", "Cargo"]:
+		var p := m.find_child(part, true, false)
+		if p:
+			p.visible = false
+	var soldier: bool = e.type in ["trooper", "mender"]
+	var side := 1.0 if randf() < 0.5 else -1.0
+	var tw := m.create_tween()
+	if soldier:
+		tw.tween_property(m, "rotation:x", 1.5, 0.45).set_trans(Tween.TRANS_BOUNCE).set_ease(Tween.EASE_OUT)
+		tw.parallel().tween_property(m, "position:y", 0.3, 0.3)
+	elif e.is_building:
+		tw.tween_property(m, "position:y", -e.height * 0.32, 0.9).set_trans(Tween.TRANS_BOUNCE).set_ease(Tween.EASE_OUT)
+		tw.parallel().tween_property(m, "rotation:z", 0.09 * side, 0.9)
+	else:
+		tw.tween_property(m, "position:y", 0.0 if e.air else -0.15, 0.6 if e.air else 0.25).set_ease(Tween.EASE_IN)
+		tw.parallel().tween_property(m, "rotation:z", (0.5 if e.air else 0.14) * side, 0.5)
+		if e.air:
+			tw.parallel().tween_property(m, "rotation:y", m.rotation.y + 2.4 * side, 0.6)
+	tw.parallel().tween_method(func(k: float): Models.set_param(skins, &"tint", Color.WHITE.lerp(Color(0.4, 0.37, 0.36), k)), 0.0, 1.0, 0.35)
+	if not soldier:
+		_splat(e.pos, e.radius * 1.3, Color("1c1614"))
+		if e.air:
+			tw.tween_callback(burst.bind(Vector3(e.pos.x, 0.5, e.pos.y), Color("ff9a4a"), 1.6, 8))
+		var wide := e.radius * 0.5
+		var top := maxf(1.0, e.height * (0.5 if e.is_building else 0.9))
+		for i in (16 if e.is_building else 9):
+			tw.tween_callback(func():
+				puff(true, m.position + _around(wide, 0.0) + Vector3(0, top, 0), Vector3(0.3, 1.9, 0.2), 0.6, 1.8, 1.7, Color(0.13, 0.12, 0.12, 0.7))
+				puff(false, m.position + _around(wide, 0.0) + Vector3(0, top, 0), Vector3(0, 1.8, 0), 0.6, 0.12, 0.5, Color("ff8a3c")))
+			tw.tween_interval(0.2)
+	else:
+		tw.tween_interval(randf_range(1.6, 2.6))
+	tw.tween_property(m, "position:y", -maxf(1.6, e.height), 1.6).set_ease(Tween.EASE_IN)
+	tw.tween_callback(func():
+		_corpses -= 1
+		m.queue_free())
+
+
+func _splat(p: Vector2, r: float, stain := Color.TRANSPARENT) -> void:
 	var pool: Array = _pool.get_or_add("splat", [])
 	var m: MeshInstance3D
 	if pool.is_empty():
@@ -211,7 +259,7 @@ func _splat(p: Vector2, r: float) -> void:
 	m.position = Vector3(p.x, 0.03 + 0.03 * randf(), p.y)
 	m.rotation.y = randf() * TAU
 	m.set_instance_shader_parameter(&"kind", randf() * 9.0)
-	live.append({n = m, t = 0.0, life = 9.0, kind = "splat", col = Color("3d1030").lerp(Color("541529"), randf()), size = r * 2.6})
+	live.append({n = m, t = 0.0, life = 9.0, kind = "splat", col = stain if stain.a > 0.0 else Color("3d1030").lerp(Color("541529"), randf()), size = r * 2.6})
 
 
 func _glints() -> void:
@@ -278,7 +326,7 @@ func burst(at: Vector3, col: Color, size := 1.0, sparks := 8) -> void:
 	for i in sparks:
 		puff(false, at, _around(4.5, randf_range(2, 7)) * sqrt(size), 0.13, 0.05, randf_range(0.4, 0.8), col.lightened(0.2), 14.0, 1.6)
 	if size >= 0.9:
-		flash(at, col.lerp(Color("ffb060"), 0.4), 3.0 + size * 2.4, 1.0 + size * 0.9, 0.16 + size * 0.06)
+		flash(at, col.lerp(Color("ffb060"), 0.4), 3.0 + size * 2.4, 0.5 + size * 0.6, 0.16 + size * 0.06)
 	if size < 1.4:
 		return
 	var grey := col.lerp(Color("4a4244"), 0.72)
