@@ -428,6 +428,11 @@ func _hive() -> void:
 			var t0 := w.time
 			await run(5.0)
 			near("Regrowth on %s" % e.type + x, (e.hp / e.max_hp - 0.3) / (w.time - t0), inum("regrowth") / 100 * n, 0.03)
+		var big := unit("boss", C + Vector2(30, -30), DB.ENEMY)
+		big.hp = big.max_hp * 0.8
+		var t1 := w.time
+		await run(5.0)
+		near("Regrowth on the Worldhive" + x, (big.hp / big.max_hp - 0.8) / (w.time - t1), inum("regrowth", 1) / 100 * n, 0.03)
 
 		await arena({}, {fury = n})
 		near("Hive Fury speed" + x, await pace(unit("skitter", C, DB.ENEMY)), U.skitter.speed * (1 + inum("fury") / 100 * n), 0.02)

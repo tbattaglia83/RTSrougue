@@ -41,7 +41,6 @@ func refresh_stats() -> void:
 	st.hp *= (1.0 + 0.05 * Run.en("chitin")) / (1.0 + 0.1 * Run.en("chitin"))
 	max_hp = st.hp
 	hp = max_hp * frac
-	st.regen *= 0.1     # its health is huge, so Regrowth would outheal a small army
 	if shell_t > 0:
 		st.dmg = 0.0
 

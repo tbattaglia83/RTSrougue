@@ -126,7 +126,8 @@ func _enemy_mods(t: String, _u: Dictionary, s: Dictionary) -> Dictionary:
 	s.dmg *= Run.enemy_dmg_mult() * (1.0 + 0.08 * Run.en("fury"))
 	s.speed *= 1.0 + 0.1 * minf(Run.en("fury"), 6)
 	s.rate /= 1.0 + 0.08 * Run.en("adrenal")
-	s.regen = s.hp * 0.01 * Run.en("regrowth") * (0.1 if t == "boss" else 1.0)
+	# the boss has so much health that even 0.1% a second would beat a good army
+	s.regen = s.hp * 0.01 * Run.en("regrowth") * (0.01 if t == "boss" else 1.0)
 	match t:
 		"skitter":
 			s.dmg *= 1.0 + 0.2 * Run.en("mandibles")
