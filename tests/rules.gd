@@ -1030,6 +1030,14 @@ func _economy() -> void:
 	for i in 20:
 		bits += Run.sell("ore", 50)
 	near("Selling in bulk pays no more than in lots", bulk, bits, 0.02)
+	Run.ore = 0
+	Run.credits = 80
+	ok("Buying ore costs one credit each", Run.buy_ore(50) == 50 and Run.ore == 50 and Run.credits == 30)
+	ok("Can't buy more than the credits allow", Run.buy_ore(50) == 30 and Run.credits == 0 and Run.buy_ore(50) == 0 and Run.ore == 80)
+	Run.uplinks = 3
+	Run.market.ore = 1.0
+	ok("Buying and selling again always loses", Run.price("ore") < 0.9)
+	Run.uplinks = 0
 
 	await arena()
 	core = w.main_core()

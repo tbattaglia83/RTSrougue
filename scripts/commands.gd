@@ -15,6 +15,7 @@ extends RefCounted
 ##       "untrain"  u buildings: takes the last unit off the longest queue
 ##       "cancel"   u unfinished buildings: takes the first one down for a 75% refund
 ##       "sell"     r "ore" or "flux", n how much
+##       "buy_ore"  n how much, for as many credits
 ##       "lift"     no fields. The host's counts at once, guests need more than half of all players
 ##       "pause"    on 1 or 0
 ##
@@ -86,6 +87,14 @@ static func run(w: World, player: int, cmd: Variant) -> bool:
 				return false
 			if Run.sell(r, n) <= 0:
 				w.why = "No %s to sell" % r
+				return false
+			return true
+		"buy_ore":
+			var n: Variant = whole(cmd, "n", 1, 999999)
+			if n == null:
+				return false
+			if Run.buy_ore(n) <= 0:
+				w.why = "No credits to buy ore with"
 				return false
 			return true
 	return false

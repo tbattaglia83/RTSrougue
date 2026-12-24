@@ -124,6 +124,17 @@ func sell(kind: String, amount: int) -> int:
 	return got
 
 
+## Credits back into ore, one for one: always dearer than selling pays, so there is nothing to gain by
+## going round in circles. Without it a mined-out stage could freeze with money lying around.
+func buy_ore(amount: int) -> int:
+	amount = mini(amount, credits)
+	if amount <= 0:
+		return 0
+	credits -= amount
+	ore += amount
+	return amount
+
+
 func tick(dt: float) -> void:
 	time += dt
 	for k in market:

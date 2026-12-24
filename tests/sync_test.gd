@@ -649,6 +649,7 @@ func _strangers() -> void:
 	no.call("building on the Core", {k = "build", u = [rig.id], b = "barracks", x = core.pos.x, y = core.pos.y, q = 0})
 	no.call("a building as builder", {k = "build", u = [core.id], b = "barracks", x = spot.x, y = spot.y, q = 0})
 	no.call("selling a negative amount", {k = "sell", r = "ore", n = -50})
+	no.call("buying a negative amount of ore", {k = "buy_ore", n = -50})
 	no.call("selling credits", {k = "sell", r = "credits", n = 50})
 	no.call("an ability the unit lacks", {k = "ability", u = [rig.id], a = "siege"})
 	no.call("cancelling a finished building", {k = "cancel", u = [core.id]})

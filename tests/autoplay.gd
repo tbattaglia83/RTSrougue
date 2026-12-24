@@ -499,6 +499,8 @@ func _home() -> Vector2:
 
 
 func _market() -> void:
+	if Run.ore < 100 and Run.credits > 60 and w.nearest_node(World.START, "ore", 26.0) == null:
+		Run.buy_ore(100)
 	# the share meant for chests first, then whatever is lying around
 	# no point in more credits than the chests seen so far cost
 	var dear := 120

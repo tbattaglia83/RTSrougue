@@ -592,6 +592,14 @@ func t_sell() -> void:
 	var cr := Run.credits
 	await key(KEY_G)
 	check("selling nothing pays nothing", Run.credits == cr)
+	Run.credits = 400
+	await key(KEY_B)
+	check("B buys 50 ore", Run.ore == 50 and Run.credits == 350)
+	await key(KEY_B, true)
+	check("Shift+B buys 250 ore", Run.ore == 300 and Run.credits == 100)
+	await frames(12)
+	await click(mid(hud._buy_ore))
+	check("the buy ore button works", Run.ore == 350 and Run.credits == 50)
 	Run.ore = 200
 	Run.flux = 100
 	await frames(12)

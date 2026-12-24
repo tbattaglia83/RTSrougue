@@ -16,6 +16,7 @@ var minimap: Minimap
 var _res := {}
 var _sell_ore: Button
 var _sell_flux: Button
+var _buy_ore: Button
 var _obj: VBoxContainer
 var _hints: PanelContainer        # first steps, stage 1 only
 var _hint_rows := {}               # step id -> its row
@@ -169,6 +170,10 @@ func _build_top() -> void:
 	_tooltip(_sell_ore, func(): return "[b]Sell ore[/b]  [color=#ffc04d][G][/color]\nTurn ore into credits for chests. Each sale lowers the price for a while, so sell little and often.\nPrice now: %d%%\n[color=#93a1b5]Shift: sell everything[/color]" % roundi(Run.price("ore") / Run.ORE_PRICE * 100))
 	_tooltip(_sell_flux, func(): return "[b]Sell flux[/b]  [color=#ffc04d][T][/color]\nFlux is worth twice as much as ore, but you need it for Menders, Crawlers and Gunships.\nPrice now: %d%%\n[color=#93a1b5]Shift: sell everything[/color]" % roundi(Run.price("flux") / Run.FLUX_PRICE * 100))
 	col.add_child(sell)
+	_buy_ore = UI.button("", 15, UI.GOLD)
+	_buy_ore.pressed.connect(func(): buy_now(Input.is_key_pressed(KEY_SHIFT)))
+	_tooltip(_buy_ore, func(): return "[b]Buy ore[/b]  [color=#ffc04d][B][/color]\nTurn credits back into ore, for when the crystals run out. It costs about twice what selling pays.\n[color=#93a1b5]Shift: buy 250[/color]")
+	col.add_child(_buy_ore)
 	if Run.stage == 1 and not tips_off():
 		col.add_child(_build_hints())
 	_place(col, Control.PRESET_TOP_RIGHT, Vector2(-14, 12))
@@ -639,7 +644,7 @@ static func help_text() -> RichTextLabel:
 		["Right click", "Move, attack, mine, repair, or open a chest"],
 		["A then click", "Move, but fight everything on the way"],
 		["Q W E R ...", "The buttons at the bottom right"],
-		["G / T", "Sell ore / flux for credits (Shift sells all)"],
+		["G / T / B", "Sell ore / sell flux (Shift sells all) / buy ore"],
 		["Arrows, screen edge", "Move the camera. Wheel zooms"],
 		["Tab / F2 / Space", "Idle Rig / whole army / base or latest attack"],
 		["Ctrl+1..9, 1..9", "Save and recall a group"],
@@ -654,6 +659,14 @@ static func help_text() -> RichTextLabel:
 
 
 # ------------------------------------------------------------------- actions
+func buy_now(much: bool) -> void:
+	if Run.credits > 0 and c.order({k = "buy_ore", n = 250 if much else 50}):
+		Sfx.play("cash")
+	else:
+		alert("No credits to buy ore with")
+		Sfx.play("deny")
+
+
 func sell_now(kind: String, all: bool) -> void:
 	if Run.get(kind) > 0 and c.order({k = "sell", r = kind, n = 999999 if all else (50 if kind == "ore" else 25)}):
 		Sfx.play("cash")
@@ -728,6 +741,7 @@ func _unhandled_key_input(ev: InputEvent) -> void:
 	match ev.keycode:
 		KEY_G: sell_now("ore", ev.shift_pressed)
 		KEY_T: sell_now("flux", ev.shift_pressed)
+		KEY_B: buy_now(ev.shift_pressed)
 		KEY_L: lift_off()
 		_: run_action(ev.keycode)
 
@@ -903,6 +917,9 @@ func _slow_refresh() -> void:
 	_sell_flux.text = _sell_text("flux", 25)
 	_sell_ore.disabled = Run.ore <= 0
 	_sell_flux.disabled = Run.flux <= 0
+	var lot := mini(50, Run.credits)
+	_buy_ore.text = "Buy %d ore: $%d" % [lot, lot] if lot > 0 else "No credits to buy ore with"
+	_buy_ore.disabled = lot <= 0
 	var idle := c.idle_workers().size()
 	_idle.visible = idle > 0 and w.phase != World.Phase.LANDING
 	_idle.text = "%d idle Rig%s [Tab]" % [idle, "" if idle == 1 else "s"]
@@ -1256,7 +1273,9 @@ func _give_advice() -> void:
 		return
 	var used := w.supply_used()
 	var cap := w.supply_cap()
-	if used >= cap and cap < 150 and not w.mine("habitat").any(func(b): return b.progress < 1.0) and w.mine().any(func(e): return e.is_building and e.d.has("trains") and not e.d.has("research")):
+	if Run.ore < 50 and Run.credits >= 150 and w.nearest_node(World.START, "ore", 26.0) == null:
+		advise("dry", "The crystals at home are used up. Buy ore with credits (B), or build a Core at new ones.", 60.0)
+	elif used >= cap and cap < 150 and not w.mine("habitat").any(func(b): return b.progress < 1.0) and w.mine().any(func(e): return e.is_building and e.d.has("trains") and not e.d.has("research")):
 		advise("supply", "Supply is full, so nothing can be trained. Build a Habitat (Rig, then Q).", 45.0)
 	elif _idle_since >= 0 and w.time - _idle_since > 6.0:
 		var n := c.idle_workers().size()
