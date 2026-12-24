@@ -21,8 +21,18 @@ func start() -> void:
 
 
 func deposit(amount: int) -> void:
-	money += amount * MONEY_PER_ORE
+	var h: Variant = hoard()
+	money += amount * MONEY_PER_ORE * (1.0 + (h.d.income if h != null else 0.0))
 	growth += amount * 0.004
+
+
+## The Hoard closest to `at`, or null.
+func hoard(at := World.START) -> Variant:
+	var best: Variant = null
+	for h in buildings("hoard"):
+		if best == null or h.pos.distance_to(at) < best.pos.distance_to(at):
+			best = h
+	return best
 
 
 func buildings(type: String) -> Array:
@@ -148,8 +158,14 @@ func _shop() -> void:
 	var u := w.spawn_unit(DB.ENEMY, "courier", w.nearest_free(from.pos + (best.pos - from.pos).normalized() * 4.0))
 	u.carried_credits = best.cost
 	u.give({k = "buy", c = best})
-	u.give({k = "move", p = from.pos}, true)
+	var hoard_: Variant = hoard(best.pos)
+	var back: Vector2 = hoard_.pos if hoard_ != null else from.pos
+	u.give({k = "move", p = back}, true)
 	courier = u
+	for i in 2 * Run.en("escort"):
+		var g := w.spawn_unit(DB.ENEMY, "spitter", w.nearest_free(u.pos + Vector2.from_angle(randf() * TAU) * 1.6))
+		g.give({k = "amove", p = best.pos})
+		g.give({k = "amove", p = from.pos}, true)
 	w.message.emit("A Courier is off to buy a chest for the hive", DB.ENEMY_COLOR)
 
 
@@ -166,8 +182,30 @@ func _attack_wave() -> void:
 	for i in n:
 		list[i].give({k = "amove", p = goal + Vector2(randf_range(-3, 3), randf_range(-3, 3))})
 		list[i].home = goal
+	_burrow(list.slice(0, n), goal)
 	w.message.emit("The hive is attacking", Color("ff6a5a"))
 	Sfx.play("roar")
+
+
+## Burrowing Claws: part of the wave comes up on one side of the base, past the front door.
+func _burrow(wave: Array, goal: Vector2) -> void:
+	var some := wave.filter(func(u): return not u.air)
+	some = some.slice(0, ceili(wave.size() * minf(0.25 * Run.en("burrow"), 1.0)))
+	if some.is_empty():
+		return
+	var at := Vector2.INF
+	for i in 24:
+		var p := (goal + Vector2.from_angle(randf() * TAU) * 13.0).clamp(Vector2(8, 8), Vector2(World.SIZE - 8, World.SIZE - 8))
+		if not w.solid(p) and not w.find_path(p, goal).is_empty():
+			at = p
+			break
+	if at == Vector2.INF:
+		return
+	for u in some:
+		u.pos = w.nearest_free(at + Vector2.from_angle(randf() * TAU) * randf_range(0.0, 2.5))
+		u.prev = u.pos
+		w.fx.dust(u.pos, 1.5, Color("9a7a78"), 5)
+	w.message.emit("They are tunnelling into your base", Color("ff6a5a"))
 
 
 func pick_goal() -> Vector2:

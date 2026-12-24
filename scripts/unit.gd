@@ -1,6 +1,8 @@
 class_name Unit
 extends Entity
 
+const SLOW := 0.65
+
 var orders: Array = []       # current order first; empty = idle
 var target: Variant = null   # Entity being attacked, healed or chased
 var cd := 0.0
@@ -25,6 +27,8 @@ var ability := ""
 var ability_cd := 0.0
 var drive_t := 0.0           # Overdrive time left
 var sieged := false
+var slow_t := 0.0            # moves at SLOW of its speed until this runs out
+var _was_slow := false
 
 # mining
 var cargo := 0
@@ -33,6 +37,8 @@ var mine_t := 0.0
 var gather_node: Variant = null
 
 var carried_credits := 0     # couriers
+var carried_item := ""       # bought, on its way to the Hoard
+var carried_tier := "small"
 var walk := 0.0
 var recoil := 0.0
 var bank := 0.0
@@ -102,6 +108,8 @@ func speed() -> float:
 	var s: float = st.speed
 	if drive_t > 0:
 		s *= 1.35
+	if slow_t > 0:
+		s *= SLOW
 	if sieged:
 		s *= 0.5 if Run.n("gyro_treads") > 0 else 0.0
 	return s
@@ -116,6 +124,7 @@ func tick(dt: float) -> void:
 	repath_t -= dt
 	ability_cd = maxf(0.0, ability_cd - dt)
 	drive_t = maxf(0.0, drive_t - dt)
+	slow_t = maxf(0.0, slow_t - dt)
 	wait -= dt
 	if wait > 0 and cd > 0 and Entity.ok(target):
 		_separate()
@@ -272,10 +281,12 @@ func _tick_build(dt: float) -> void:
 		return
 	face(b.pos)
 	recoil = 0.5 + 0.5 * sin(w.time * 14.0)
+	var tools := Run.n("toolkit")
+	dt *= 1.0 + 0.35 * tools
 	if b.is_building and b.progress < 1.0:
 		b.work(dt)
 	else:
-		bank += dt * 14.0 / 12.0   # repairs cost 1 ore per 12 health
+		bank += dt * 14.0 / 12.0 if tools == 0 else 0.0   # repairs cost 1 ore per 12 health
 		if bank >= 1.0:
 			if Run.ore < 1:
 				done()
@@ -445,6 +456,9 @@ func update_visual(delta: float) -> void:
 	model.rotation.y = lerp_angle(model.rotation.y, facing, minf(1.0, delta * 12.0))
 	if turret:
 		turret.rotation.y = lerp_angle(turret.rotation.y, aim - model.rotation.y, minf(1.0, delta * 10.0))
+	if _was_slow != (slow_t > 0):
+		_was_slow = slow_t > 0
+		Models.set_param(mesh_list, &"tint", Color(0.62, 0.85, 1.35) if _was_slow else Color.WHITE)
 	recoil = maxf(0.0, recoil - delta * 6.0)
 	if moving:
 		walk += delta * st.speed * (3.2 if radius < 0.9 else 1.6)

@@ -2,7 +2,7 @@ class_name Models
 ## Loads the Blender models and gives them the shared game materials.
 ## Also holds the look of each stage: light, ground and scenery.
 
-const HIVE := ["skitter", "spitter", "brute", "wasp", "gatherer", "courier", "boss", "heart", "spawner", "spine"]
+const HIVE := ["skitter", "spitter", "brute", "wasp", "gatherer", "courier", "boss", "heart", "spawner", "spine", "hoard", "shroud"]
 
 static var _scenes := {}
 static var _body: ShaderMaterial

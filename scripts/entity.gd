@@ -24,6 +24,7 @@ var dead := false
 var seen := true         # visible to the player right now
 var selected := false
 var last_hit := -99.0
+var veil_until := -99.0   # covered by a Shroud until then
 var help_t := -99.0       # last time it called its neighbours
 var hkey := -1            # cell in the world's position hash
 var model: Node3D
@@ -73,7 +74,7 @@ func dist_to(e: Entity) -> float:
 
 
 func can_hit(e: Entity) -> bool:
-	return st.dmg > 0 and (not e.air or d.get("hits_air", false))
+	return st.dmg > 0 and (not e.air or d.get("hits_air", false) or st.get("hits_air", false))
 
 
 func refresh_stats() -> void:

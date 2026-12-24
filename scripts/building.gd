@@ -4,7 +4,7 @@ extends Entity
 var size := 2
 var cell := Vector2i.ZERO    # top-left grid cell
 var progress := 1.0          # 0..1 while under construction
-var queue: Array = []        # unit types being trained
+var queue: Array = []        # unit types being trained, or research ids
 var train_t := 0.0
 var rally := Vector2.INF
 var rally_node: Variant = null
@@ -13,6 +13,7 @@ var think := 0.0
 var target: Variant = null
 var lift := 0.0              # height above ground while flying
 var parts := {}
+var pulse_t := 0.0           # until the next scan or repair
 
 
 func setup(world: World, team_: int, type_: String, at: Vector2) -> void:
@@ -24,6 +25,10 @@ func setup(world: World, team_: int, type_: String, at: Vector2) -> void:
 	think = randf() * 0.3
 	for c in mesh_list:
 		parts[String(c.name)] = c
+	if d.has("veil"):
+		var r := w.fx.make_ring((d.veil + radius) * 2.0, Color("c07aff"), 0.012, 0.07)
+		r.position.y = 0.05
+		add_child(r)
 
 
 func ready_to_use() -> bool:
@@ -39,12 +44,16 @@ func work(dt: float) -> void:
 
 
 func train(unit: String) -> String:
-	## Queues a unit. Returns an error message, or "" when it worked.
-	var u: Dictionary = DB.UNITS[unit]
+	## Queues a unit or a research level. Returns an error message, or "" when it worked.
+	var u := DB.info(unit)
+	if not unit in d.get("trains", []):
+		return "%s can't do that" % d.name
 	if not ready_to_use():
 		return "Still under construction"
 	if queue.size() >= 5:
 		return "Queue is full"
+	if DB.RESEARCH.has(unit) and w.next_research(u.line) != unit:
+		return "Already researched, or the level before it is missing"
 	if not Run.can_afford(u):
 		return "Not enough ore" if Run.ore < u.ore else "Not enough flux"
 	# the first few Rigs ignore supply, so a ruined base can always recover
@@ -58,13 +67,15 @@ func train(unit: String) -> String:
 
 func cancel_last() -> void:
 	if not queue.is_empty():
-		Run.pay(DB.UNITS[queue.pop_back()], -1.0)
+		Run.pay(DB.info(queue.pop_back()), -1.0)
 		if queue.is_empty():
 			train_t = 0.0
 
 
 func train_time() -> float:
-	return DB.UNITS[queue[0]].time * pow(0.88, Run.n("turbine")) if not queue.is_empty() else 1.0
+	if queue.is_empty():
+		return 1.0
+	return DB.info(queue[0]).time * (pow(0.88, Run.n("turbine")) if DB.UNITS.has(queue[0]) else 1.0)
 
 
 func tick(dt: float) -> void:
@@ -76,11 +87,19 @@ func tick(dt: float) -> void:
 		train_t += dt
 		if train_t >= train_time():
 			train_t = 0.0
-			_finish_unit(queue.pop_front())
+			var got: String = queue.pop_front()
+			if DB.RESEARCH.has(got):
+				w.research_done(got, self)
+			else:
+				_finish_unit(got)
+	pulse_t -= dt
+	if pulse_t <= 0:
+		pulse_t = 0.5
+		_pulse(0.5)
 	if st.dmg > 0:
 		cd -= dt
 		think -= dt
-		if target != null and (not Entity.ok(target) or dist_to(target) > st.range):
+		if target != null and (not Entity.ok(target) or dist_to(target) > st.range or dist_to(target) < d.get("min_range", 0.0)):
 			target = null
 		if think <= 0:
 			think = 0.25
@@ -91,7 +110,38 @@ func tick(dt: float) -> void:
 			w.attack(self, target)
 
 
+## What some buildings do all the time: the Uplink scans, the Airfield repairs, the Shroud covers.
+func _pulse(dt: float) -> void:
+	if d.has("scan"):
+		for c in w.chests:
+			if c.pos.distance_to(pos) <= d.scan:
+				c.known = true
+		for e in w.near(pos, d.scan, 1 - team):
+			if e.is_building:
+				w.enemy_seen[e.get_instance_id()] = true
+			elif e.type == "courier":
+				e.slow_t = maxf(e.slow_t, dt + 0.1)
+	if d.has("repair"):
+		for e in w.near(pos, radius + d.repair_range, team):
+			if e.air and e.hp < e.max_hp:
+				e.hp = minf(e.max_hp, e.hp + d.repair * dt)
+				w.fx.tracer(center(), e.center(), Color("7dffa0"), 0.06)
+	if d.has("veil"):
+		for e in w.near(pos, radius + d.veil, team):
+			if e.type != type:
+				e.veil_until = w.time + dt + 0.1
+
+
 func _finish_unit(unit: String) -> void:
+	if Run.n("drop_pods") > 0 and team == DB.PLAYER and unit != "worker" and rally != Vector2.INF and w.explored(rally):
+		var p := rally + Vector2(randf_range(-1.5, 1.5), randf_range(-1.5, 1.5))
+		var pod := w.spawn_unit(team, unit, p if DB.UNITS[unit].get("air", false) else w.nearest_free(p))
+		pod.shield = 40.0 * Run.n("drop_pods")
+		pod.shield_t = 10.0
+		w.fx.beam(pod.pos, Color("8fd8ff"))
+		w.fx.dust(pod.pos, 1.6)
+		Sfx.at("thud", pod.pos)
+		return
 	var exit := pos + Vector2(0.6, radius + 0.9)
 	var u := w.spawn_unit(team, unit, exit if DB.UNITS[unit].get("air", false) else w.nearest_free(exit))
 	if u.is_worker() and is_instance_valid(rally_node) and rally_node.amount > 0:

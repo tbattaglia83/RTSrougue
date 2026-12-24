@@ -42,6 +42,7 @@ var _bursts: Array = []
 var _path_budget := 0
 var _strike_t := 0.0
 var _scale_t := 10.0
+var _bond_t := 20.0
 var _vis_t := 0.0
 var _vision := PackedByteArray()       # 1 where the player sees now
 var _fog := PackedByteArray()          # smoothed brightness, 0..255
@@ -54,6 +55,7 @@ var ground_mat: ShaderMaterial
 
 func _ready() -> void:
 	stage = Run.stage_data()
+	Run.uplinks = 0
 	fx = Fx.new()
 	add_child(fx)
 	for team in 2:
@@ -88,11 +90,21 @@ func recalc_stats() -> void:
 	for t in DB.BUILDINGS:
 		var b: Dictionary = DB.BUILDINGS[t]
 		var base := {hp = float(b.hp), armor = b.armor, dmg = float(b.get("dmg", 0)), range = b.get("range", 0.0), rate = b.get("rate", 1.0),
-			speed = 0.0, regen = 0.0, crit = 0.0, splash = 0.0, leech = 0.0}
+			speed = 0.0, regen = 0.0, crit = 0.0, splash = b.get("splash", 0.0), leech = 0.0}
 		var pb := base.duplicate()
-		if t == "turret":
-			pb.rate /= 1.0 + 0.2 * Run.n("gyro_mount")
-			pb.hp *= 1.0 + 0.1 * Run.n("gyro_mount")
+		match t:
+			"turret":
+				pb.rate /= 1.0 + 0.2 * Run.n("gyro_mount")
+				pb.hp *= 1.0 + 0.1 * Run.n("gyro_mount")
+			"habitat":
+				if Run.n("porch_guns") > 0:
+					pb.merge({dmg = 8.0 * Run.n("porch_guns"), range = 7.0, rate = 0.8}, true)
+			"mortar":
+				pb.splash *= 1.0 + 0.25 * Run.n("airburst")
+				pb.hits_air = Run.n("airburst") > 0
+		if t in ["turret", "mortar"]:
+			pb.dmg *= 1.0 + 0.15 * Run.level("defence_arms")
+			pb.range += 0.5 * Run.level("defence_arms")
 		stats[DB.PLAYER][t] = pb
 		base.hp *= Run.enemy_hp_mult()
 		base.dmg *= Run.enemy_dmg_mult()
@@ -110,6 +122,17 @@ func _player_mods(t: String, u: Dictionary, s: Dictionary) -> Dictionary:
 	s.leech = 0.06 * Run.n("leech")
 	if not u.get("air", false):
 		s.speed *= 1.0 + 0.08 * Run.n("servo_boots")
+	s.dmg *= pow(1.4, Run.n("glass"))
+	s.hp *= pow(0.8, Run.n("glass"))
+	if t in ["trooper", "crawler", "gunship"]:
+		s.dmg *= 1.0 + 0.15 * Run.level(t + "_arms")
+	var shell := 0
+	if t in ["trooper", "mender"]:
+		shell = Run.level("infantry_armour")
+	elif t in ["crawler", "gunship"]:
+		shell = Run.level("vehicle_armour")
+	s.armor += shell
+	s.hp *= 1.0 + 0.08 * shell
 	match t:
 		"trooper":
 			s.dmg *= 1.0 + 0.15 * Run.n("hollow_rounds")
@@ -164,7 +187,12 @@ func place_building(team: int, type: String, at: Vector2, progress := 1.0) -> Bu
 	if team == DB.ENEMY:
 		b.seen = false
 		_update_creep()
+	_count_uplinks()
 	return b
+
+
+func _count_uplinks() -> void:
+	Run.uplinks = ents.filter(func(e): return e.team == DB.PLAYER and e.type == "uplink" and e.progress >= 1.0).size()
 
 
 func set_cells(c: Vector2i, size: int, on: bool) -> void:
@@ -235,7 +263,25 @@ func order_building(type: String, at: Vector2, workers: Array, queue := false) -
 	return true
 
 
+## The lowest level of a research line that is neither done nor in any queue, or "".
+func next_research(line: String) -> String:
+	for i in 3:
+		var id := "%s_%d" % [line, i + 1]
+		if not Run.research.has(id) and not ents.any(func(e): return e.is_building and e.team == DB.PLAYER and id in e.queue):
+			return id
+	return ""
+
+
+func research_done(id: String, b: Building) -> void:
+	Run.research[id] = true
+	recalc_stats()
+	message.emit("%s ready" % DB.info(id).name, Color("7dffa0"))
+	Sfx.at("ready", b.pos)
+	fx.ring_burst(b.pos, b.size, Color("6ff2ff"))
+
+
 func building_finished(b: Building) -> void:
+	_count_uplinks()
 	message.emit("%s ready" % b.d.name, Color("7dffa0"))
 	Sfx.at("ready", b.pos)
 	fx.ring_burst(b.pos, b.size, Color("7dffa0"))
@@ -278,7 +324,7 @@ func supply_used() -> int:
 		if e.team == DB.PLAYER and not e.dead:
 			if e.is_building:
 				for q in e.queue:
-					s += DB.UNITS[q].supply
+					s += DB.info(q).supply
 			else:
 				s += e.d.supply
 	return s
@@ -373,10 +419,13 @@ func find_target(u: Entity, reach: float) -> Variant:
 	var best_s := INF
 	if u.st.dmg <= 0:
 		return null
+	var too_close: float = u.d.get("min_range", 0.0)
 	for e in near(u.pos, reach + u.radius, 1 - u.team):
 		if not u.can_hit(e):
 			continue
 		if u.team == DB.PLAYER and not e.seen:
+			continue
+		if too_close > 0 and u.dist_to(e) < too_close:
 			continue
 		var s: float = u.pos.distance_to(e.pos) - e.radius
 		if e.st.dmg <= 0:
@@ -565,6 +614,10 @@ func attack(a: Entity, t: Entity) -> void:
 		"acid":
 			_launch(a, t, dmg, splash, 15.0, 0.22, Color("b6ff3c"), 0.26)
 			Sfx.at("spit", a.pos)
+		"mortar":
+			_launch(a, t, dmg, splash, 12.0, 0.4, Color("ffb05a"), 0.42, "mortar")
+			fx.burst(a.center() + Vector3(0, 1.0, 0), Color("ffb347"), 1.1, 3)
+			Sfx.at("cannon", a.pos)
 
 
 func _shoot(a: Entity, t: Entity, dmg: float) -> void:
@@ -588,7 +641,7 @@ func _launch(a: Entity, t: Entity, dmg: float, splash: float, spd: float, arc: f
 
 
 func rocket(a: Unit, t: Entity, delay: float) -> void:
-	_launch(a, t, 26.0, 1.6, 17.0, 0.2, Color("ff9a4a"), 0.24, "rocket", delay)
+	_launch(a, t, 26.0 * a.st.dmg / a.d.dmg, 1.6, 17.0, 0.2, Color("ff9a4a"), 0.24, "rocket", delay)
 
 
 func _tick_projectiles(dt: float) -> void:
@@ -648,6 +701,12 @@ func hit(t: Entity, dmg: float, src: Variant) -> void:
 	if src != null and src.st.crit > 0 and randf() < src.st.crit:
 		dmg *= 2.0
 		crit = true
+	if time < t.veil_until:
+		dmg *= 0.65
+		if t.seen:
+			fx.puff(false, t.center(), Vector3(0, 3, 0), 0.9, 0.3, 0.35, Color("c07aff"))
+	if src != null and src.team == DB.PLAYER and src.type in ["crawler", "mortar"] and t is Unit and t.type != "boss" and Run.n("cryo") > 0:
+		t.slow_t = maxf(t.slow_t, 2.0 * Run.n("cryo"))
 	dmg = maxf(dmg * 0.2, dmg - t.st.armor)   # armour never stops everything
 	if t.shield > 0:
 		var s := minf(t.shield, dmg)
@@ -693,6 +752,7 @@ func kill(e: Entity, _src: Variant) -> void:
 	if e.is_building:
 		set_cells(e.cell, e.size, false)
 		fx.ring_burst(e.pos, e.size * 1.4, Color("ffb347"))
+		_count_uplinks()
 	if e.team == DB.ENEMY:
 		_enemy_died(e)
 	else:
@@ -711,6 +771,10 @@ func _forget(e: Entity) -> void:
 ## A Courier is back at the hive: it hands in what it didn't spend and leaves the map.
 func courier_home(u: Unit) -> void:
 	ai.money += u.carried_credits
+	if u.carried_item != "":
+		Run.add_item(u.carried_item, true)
+		item_found.emit(u.carried_item, true)
+		Sfx.play("enemy_chest")
 	_forget(u)
 	u.queue_free()
 
@@ -725,6 +789,9 @@ func _enemy_died(e: Entity) -> void:
 		message.emit("Courier down: +$%d" % e.carried_credits, Color("ffc04d"))
 		fx.text(e.center(), "+$%d" % e.carried_credits, Color("ffc04d"))
 		Sfx.play("cash")
+	if e is Unit and e.carried_item != "":
+		message.emit("Courier down: it dropped its chest", Color("ffc04d"))
+		_free_chest(e.carried_tier, nearest_free(e.pos)).known = true
 	if phase == Phase.PLAY and Run.n("volatile") > 0:
 		fx.burst(e.center(), Color("ff7a3c"), 2.0, 4)
 		# delayed, so that chains ripple outwards instead of recursing
@@ -739,9 +806,14 @@ func _enemy_died(e: Entity) -> void:
 		_update_creep()
 		if e.type == "heart" and phase == Phase.PLAY:
 			message.emit("Hive Heart destroyed! It left a free chest behind.", Color("7dffa0"))
-			var c := add_chest("large", e.pos)
-			c.cost = 0
-			c.free_reward = true
+			_free_chest("large", e.pos)
+		if e.type == "hoard" and phase == Phase.PLAY:
+			var lost := Run.take_enemy_item()
+			if lost != "":
+				message.emit("Hoard destroyed! The hive lost its %s." % DB.item(lost).name, Color("7dffa0"))
+			else:
+				message.emit("Hoard destroyed! There is a free chest in the ruins.", Color("7dffa0"))
+				_free_chest("small", e.pos)
 		var o := objectives_left()
 		if phase == Phase.PLAY and not Run.is_boss_stage() and o.heart + o.spawner == 0:
 			_clear_stage()
@@ -795,6 +867,13 @@ func add_chest(tier: String, at: Vector2) -> Chest:
 	return c
 
 
+func _free_chest(tier: String, at: Vector2) -> Chest:
+	var c := add_chest(tier, at)
+	c.cost = 0
+	c.free_reward = true
+	return c
+
+
 func buy_chest(c: Chest, buyer: Unit) -> bool:
 	if c.opened:
 		return false
@@ -810,13 +889,22 @@ func buy_chest(c: Chest, buyer: Unit) -> bool:
 		Run.add_item(id)
 		item_found.emit(id, false)
 		Sfx.play("chest")
+		if Run.en("mimic") > 0 and phase == Phase.PLAY and not c.free_reward:
+			for i in 3 * Run.en("mimic"):
+				var bug := spawn_unit(DB.ENEMY, "skitter", nearest_free(c.pos + Vector2.from_angle(randf() * TAU) * 1.8))
+				bug.give({k = "amove", p = buyer.pos})
+			message.emit("The chest was full of Skitters", Color("ff6a5a"))
 	else:
 		buyer.carried_credits = 0
 		Run.enemy_chests += 1
 		var id := Run.roll_item(odds, true)
-		Run.add_item(id, true)
-		item_found.emit(id, true)
-		Sfx.play("enemy_chest")
+		if ai.hoard(c.pos) != null:
+			buyer.carried_item = id       # the hive has it once the Courier is home
+			buyer.carried_tier = c.tier
+		else:
+			Run.add_item(id, true)
+			item_found.emit(id, true)
+			Sfx.play("enemy_chest")
 	fx.burst(Vector3(c.pos.x, 1.0, c.pos.y), DB.CHESTS[c.tier].color, 2.2, 18)
 	c.open()
 	chests.erase(c)
@@ -970,6 +1058,7 @@ func _physics_process(dt: float) -> void:
 		Run.tick(dt)
 		ai.tick(dt)
 		_tick_orbital(dt)
+		_tick_bond(dt)
 		_scale_t -= dt
 		if _scale_t <= 0:
 			_scale_t = 10.0
@@ -987,6 +1076,18 @@ func _physics_process(dt: float) -> void:
 			_bursts.remove_at(i)
 			splash_hit(b.p, 2.6, b.dmg, null, true, DB.PLAYER)
 	_update_vision(dt)
+
+
+func _tick_bond(dt: float) -> void:
+	_bond_t -= dt
+	if _bond_t > 0:
+		return
+	_bond_t = 20.0
+	var got := int(minf(Run.credits * 0.05, 15.0)) * Run.n("bond")
+	if got > 0:
+		Run.credits += got
+		if main_core():
+			fx.text(main_core().center(), "+$%d" % got, Color("ffc04d"))
 
 
 func _tick_orbital(dt: float) -> void:

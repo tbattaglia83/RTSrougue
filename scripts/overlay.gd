@@ -40,7 +40,7 @@ func _draw() -> void:
 			draw_rect(Rect2(r.position + Vector2(0, 7), Vector2(wd, 4)), Color(0, 0, 0, 0.7))
 			draw_rect(Rect2(r.position + Vector2(0, 7), Vector2(wd * q, 4)), Color("6ff2ff"))
 		if e.type == "courier":
-			_label(p + Vector2(0, -12), "$%d" % e.carried_credits, Color("ffc04d"), 17)
+			_label(p + Vector2(0, -12), "$%d" % e.carried_credits if e.carried_item == "" else "Bought: " + DB.item(e.carried_item).name, Color("ffc04d"), 17)
 	for ch in w.chests:
 		if ch.known and not ch.opened:
 			var p := c.cam.unproject_position(ch.position + Vector3(0, 2.3, 0))

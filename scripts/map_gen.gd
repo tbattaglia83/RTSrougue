@@ -122,6 +122,15 @@ func _hive() -> void:
 		var p := w.find_spot("spine", h + Vector2.from_angle(a) * randf_range(10, 13), 12, DB.ENEMY, true)
 		if p != Vector2.INF:
 			w.place_building(DB.ENEMY, "spine", p)
+	for i in data.extras.size():
+		var type: String = data.extras[i] if data.extras[i] != "?" else ["hoard", "shroud"].pick_random()
+		var h: Vector2 = hearts[i % hearts.size()]
+		var a := (World.START - h).angle()
+		# the Shroud stands in front; the Hoard lies off to one side, where a raid can reach it
+		a += randf_range(-0.7, 0.7) if type == "shroud" else randf_range(1.4, 2.2) * (1 if randf() < 0.5 else -1)
+		var p := w.find_spot(type, h + Vector2.from_angle(a) * randf_range(8, 11), 14, DB.ENEMY, true)
+		if p != Vector2.INF:
+			w.place_building(DB.ENEMY, type, p)
 	for h in w.ai.buildings("heart"):
 		for i in maxi(1, data.gatherers / data.hearts):
 			w.ai.spawn_gatherer(h)

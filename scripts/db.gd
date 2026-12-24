@@ -38,19 +38,59 @@ const UNITS := {
 const BUILDINGS := {
 	"core": {name = "Command Core", desc = "Trains Rigs, stores resources, +10 supply. If you lose every Core, the run ends.", hp = 1500, armor = 2,
 		size = 5, sight = 13, ore = 350, flux = 0, time = 60.0, supply = 10, trains = ["worker"], height = 3.4},
-	"habitat": {name = "Habitat", desc = "+8 supply.", hp = 350, armor = 1, size = 2, sight = 8, ore = 80, flux = 0, time = 16.0, supply = 8, height = 1.7},
+	"habitat": {name = "Habitat", desc = "+8 supply.", hp = 350, armor = 1, size = 2, sight = 8, ore = 80, flux = 0, time = 16.0, supply = 8, height = 1.7,
+		proj = "hit", hits_air = true},   # armed only with Porch Guns
 	"barracks": {name = "Barracks", desc = "Trains Troopers and Menders.", hp = 800, armor = 1, size = 4, sight = 9, ore = 140, flux = 0, time = 28.0,
 		trains = ["trooper", "mender"], height = 2.6},
-	"foundry": {name = "Foundry", desc = "Trains Crawlers and Gunships. Needs a Barracks.", hp = 950, armor = 1, size = 4, sight = 9, ore = 180, flux = 60, time = 36.0,
-		trains = ["crawler", "gunship"], needs = "barracks", height = 3.0},
+	"foundry": {name = "Foundry", desc = "Trains Crawlers. Needs a Barracks.", hp = 950, armor = 1, size = 4, sight = 9, ore = 180, flux = 60, time = 36.0,
+		trains = ["crawler"], needs = "barracks", height = 3.0},
 	"turret": {name = "Sentry", desc = "Automatic defence gun. Hits ground and air.", hp = 450, armor = 1, size = 2, sight = 11, ore = 90, flux = 0, time = 16.0,
 		dmg = 18, range = 8.0, rate = 0.7, proj = "hit", hits_air = true, height = 1.9},
+	"airfield": {name = "Airfield", desc = "Trains Gunships and repairs the ones that fly near it. Needs a Barracks.", hp = 850, armor = 1, size = 4, sight = 11, ore = 150, flux = 60,
+		time = 34.0, trains = ["gunship"], needs = "barracks", height = 3.0, repair = 8.0, repair_range = 7.0},
+	"workshop": {name = "Workshop", desc = "Researches weapons and armour that last the whole run. Needs a Barracks.", hp = 700, armor = 1, size = 3, sight = 8, ore = 110, flux = 25,
+		time = 26.0, trains = ["trooper_arms_1", "trooper_arms_2", "trooper_arms_3", "infantry_armour_1", "infantry_armour_2", "infantry_armour_3",
+			"crawler_arms_1", "crawler_arms_2", "crawler_arms_3", "gunship_arms_1", "gunship_arms_2", "gunship_arms_3",
+			"vehicle_armour_1", "vehicle_armour_2", "vehicle_armour_3", "defence_arms_1", "defence_arms_2", "defence_arms_3"],
+		research = true, needs = "barracks", height = 2.6},
+	"uplink": {name = "Uplink", desc = "Shows chests and hive buildings within 45, and slows Couriers there by 35%. Sales pay +10% (up to 3 Uplinks).", hp = 380, armor = 0, size = 3,
+		sight = 14, ore = 110, flux = 0, time = 22.0, height = 3.6, scan = 45.0},
+	"mortar": {name = "Mortar", desc = "Shells ground targets from far away, but can't hit anything closer than 4. Needs a Barracks.", hp = 380, armor = 1, size = 2, sight = 11,
+		ore = 130, flux = 25, time = 20.0, dmg = 42, range = 13.0, min_range = 4.0, rate = 3.2, splash = 2.0, proj = "mortar", needs = "barracks", height = 2.0},
 	# --- enemy ---
 	"heart": {name = "Hive Heart", desc = "The core of an enemy base. Drops a chest when destroyed.", hp = 1500, armor = 2, size = 5, sight = 10, height = 3.4},
 	"spawner": {name = "Brood Pit", desc = "Hatches enemy units.", hp = 650, armor = 1, size = 3, sight = 9, height = 1.8},
 	"spine": {name = "Spine", desc = "Living defence tower.", hp = 260, armor = 1, size = 2, sight = 10, dmg = 15, range = 7.5, rate = 1.4,
 		proj = "acid", hits_air = true, height = 2.2},
+	"hoard": {name = "Hoard", desc = "Couriers bring their chests here, and the hive earns 25% more. Destroy it and the hive loses the last item it got. If it has none yet, you find a free chest.",
+		hp = 600, armor = 1, size = 3, sight = 8, height = 2.2, income = 0.25},
+	"shroud": {name = "Shroud", desc = "Everything of the hive within 10 takes 35% less damage. The Shroud itself has no such cover, so kill it first.",
+		hp = 480, armor = 0, size = 2, sight = 8, height = 3.4, veil = 10.0},
 }
+
+## What the Workshop researches, three levels each. A level is an entry like "trooper_arms_2" in
+## RESEARCH and goes through a building's queue the way a unit does. Order = order on the card.
+const RESEARCH_LINES := {
+	"trooper_arms": {name = "Trooper Weapons", desc = "Troopers deal +15% damage.", ore = 100, flux = 50},
+	"infantry_armour": {name = "Infantry Armour", desc = "Troopers and Menders gain +1 armour and +8% health.", ore = 100, flux = 50},
+	"crawler_arms": {name = "Crawler Weapons", desc = "Crawlers deal +15% damage.", ore = 125, flux = 75},
+	"gunship_arms": {name = "Gunship Weapons", desc = "Gunships deal +15% damage, rockets too.", ore = 125, flux = 75},
+	"vehicle_armour": {name = "Vehicle Armour", desc = "Crawlers and Gunships gain +1 armour and +8% health.", ore = 125, flux = 75},
+	"defence_arms": {name = "Defence Weapons", desc = "Sentries and Mortars deal +15% damage and reach 0.5 further.", ore = 100, flux = 25},
+}
+const RESEARCH_TIME := [35.0, 50.0, 65.0]
+static var RESEARCH := _research()
+
+
+static func _research() -> Dictionary:
+	var out := {}
+	for line in RESEARCH_LINES:
+		var l: Dictionary = RESEARCH_LINES[line]
+		for i in 3:
+			out["%s_%d" % [line, i + 1]] = {name = "%s %d" % [l.name, i + 1], desc = l.desc, line = line, level = i + 1,
+				ore = l.ore * (i + 1), flux = l.flux * (i + 1), time = RESEARCH_TIME[i], supply = 0}
+	return out
+
 
 const ABILITIES := {
 	"overdrive": {name = "Overdrive", desc = "Spend 10 health to fire 60% faster and move 35% faster for 6s.", cd = 11.0},
@@ -75,6 +115,8 @@ const ITEMS := {
 	"turbine": {name = "Spare Turbine", tier = 0, desc = "Buildings train units 12% faster."},
 	"gyro_mount": {name = "Gyro Mount", tier = 0, desc = "Sentries fire 20% faster and gain +10% health."},
 	"scope": {name = "Glass Scope", tier = 0, desc = "All units gain 8% chance to deal double damage."},
+	"toolkit": {name = "Power Tools", tier = 0, desc = "Rigs build and repair 35% faster, and repairs cost no ore."},
+	"bond": {name = "Savings Bond", tier = 0, desc = "Every 20s your unspent credits earn 5%, up to $15."},
 	# --- uncommon ---
 	"arc_coil": {name = "Arc Coil", tier = 1, desc = "Troopers have a 15% chance to chain lightning to 3 enemies."},
 	"cluster": {name = "Cluster Shells", tier = 1, desc = "Crawler shells scatter 2 bomblets."},
@@ -83,12 +125,17 @@ const ITEMS := {
 	"capacitor": {name = "Field Capacitor", tier = 1, desc = "All abilities recharge 14% faster."},
 	"volatile": {name = "Volatile Ichor", tier = 1, desc = "Killed enemies burst for 18 damage around them."},
 	"leech": {name = "Leech Weave", tier = 1, desc = "Units heal for 6% of the damage they deal."},
+	"porch_guns": {name = "Porch Guns", tier = 1, desc = "Habitats shoot at enemies within 7 for 8 damage."},
+	"cryo": {name = "Cryo Shells", tier = 1, desc = "Hits from Crawlers and Mortars slow enemies by 35% for 2s. The Worldhive is too big for it."},
+	"airburst": {name = "Airburst Fuses", tier = 1, desc = "Mortars also hit air units, and their blast is 25% wider."},
 	# --- legendary ---
 	"second_wind": {name = "Second Wind", tier = 2, desc = "Dead units have a 20% chance to come back at your Core."},
 	"twin_barrels": {name = "Twin Barrels", tier = 2, desc = "Troopers and Sentries fire an extra shot at a second target."},
 	"orbital": {name = "Orbital Contract", tier = 2, desc = "Every 9s a strike from orbit hits an enemy in sight for 90."},
 	"gyro_treads": {name = "Gyro Treads", tier = 2, desc = "Crawlers can move at half speed in Siege Mode, and siege damage is +20%."},
 	"contagion": {name = "Contagious Courage", tier = 2, desc = "Overdrive also spreads to every friendly unit within 5, free of charge."},
+	"drop_pods": {name = "Drop Pods", tier = 2, desc = "New units drop from orbit onto the rally point, anywhere you have explored, with a 40-point shield for 10s."},
+	"glass": {name = "Glass Reactor", tier = 2, desc = "Your units deal +40% damage but have 20% less health."},
 }
 
 const ENEMY_ITEMS := {
@@ -97,9 +144,12 @@ const ENEMY_ITEMS := {
 	"mandibles": {name = "Razor Mandibles", tier = 0, desc = "Skitters deal +20% damage."},
 	"hide": {name = "Thick Hide", tier = 0, desc = "Brutes gain +1 armour."},
 	"swarm": {name = "Swarm Instinct", tier = 0, desc = "Attack waves are 12% bigger."},
+	"escort": {name = "Blood Escort", tier = 0, desc = "2 Spitters guard every Courier."},
 	"glands": {name = "Acid Glands", tier = 1, desc = "Spitter and Spine acid splashes."},
 	"regrowth": {name = "Regrowth", tier = 1, desc = "Hive units and buildings regenerate 1% health per second."},
 	"fury": {name = "Hive Fury", tier = 1, desc = "Hive units move 10% faster and deal +8% damage."},
+	"burrow": {name = "Burrowing Claws", tier = 1, desc = "25% of every attack wave tunnels and comes up right beside your base."},
+	"mimic": {name = "Mimic Larvae", tier = 1, desc = "3 Skitters jump out of every chest you buy."},
 	"broodcore": {name = "Broodcore", tier = 2, desc = "Brutes and Spitters burst into Skitters when they die."},
 }
 
@@ -111,32 +161,33 @@ const CHESTS := {
 
 # hearts/pits/spines: enemy buildings. wave: seconds between attacks. first: first attack.
 # rate: hive growth per second. cap: size of the standing army, in unit cost.
+# extras: special hive buildings, "?" = one of them at random.
 const STAGES := [
-	{name = "Rustfall", hearts = 1, pits = 1, spines = 2, gatherers = 3, first = 150.0, wave = 80.0, rate = 0.085, cap = 18, start = 7,
+	{name = "Rustfall", extras = ["hoard"], hearts = 1, pits = 1, spines = 2, gatherers = 3, first = 150.0, wave = 80.0, rate = 0.085, cap = 18, start = 7,
 		mix = {skitter = 6, spitter = 1},
 		ground = [Color("6c4f41"), Color("7e5f4c"), Color("967859")], rock = Color("b8917a"),
 		surface = {accent = 0.34, ripples = 1.0, crack = 0.28},
 		rocks = ["mesa_a", "mesa_b", "rock_b"], props = ["scrub", "cactus", "stones"],
 		sun = Color("ffe8d0"), sky = Color("7d6a66"), chests = [9, 3, 1]},
-	{name = "Coldwater Shelf", hearts = 1, pits = 2, spines = 4, gatherers = 4, first = 110.0, wave = 75.0, rate = 0.22, cap = 108, start = 92,
+	{name = "Coldwater Shelf", extras = ["shroud", "?"], hearts = 1, pits = 2, spines = 4, gatherers = 4, first = 110.0, wave = 75.0, rate = 0.22, cap = 108, start = 92,
 		mix = {skitter = 5, spitter = 3, brute = 1},
 		ground = [Color("525f6b"), Color("5f6f7c"), Color("8496a3")], rock = Color("d4e6f4"),
 		surface = {accent = 0.36, accent_soft = 0.1, crack = 0.4, accent_shine = 0.3},
 		rocks = ["ice_a", "rock_b", "ice_b"], props = ["snowdrift", "frost_grass", "ice_chip"],
 		sun = Color("eaf2ff"), sky = Color("5f7690"), chests = [8, 3, 1]},
-	{name = "Mirelight", hearts = 2, pits = 4, spines = 8, gatherers = 5, first = 100.0, wave = 72.0, rate = 0.36, cap = 138, start = 115,
+	{name = "Mirelight", extras = ["hoard", "shroud", "?"], hearts = 2, pits = 4, spines = 8, gatherers = 5, first = 100.0, wave = 72.0, rate = 0.36, cap = 138, start = 115,
 		mix = {skitter = 5, spitter = 3, brute = 2},
 		ground = [Color("454f3f"), Color("525d48"), Color("35494a")], rock = Color("c2ccb4"),
 		surface = {accent = 0.27, accent_soft = 0.03, accent_shine = 1.0, crack = 0.12, grain = 0.32},
 		rocks = ["mossy_a", "mossy_b", "mossy_b"], props = ["fern", "mushrooms", "reeds"],
 		sun = Color("f2ffe0"), sky = Color("4c6e66"), chests = [8, 3, 1]},
-	{name = "Cinder Reach", hearts = 3, pits = 5, spines = 11, gatherers = 6, first = 90.0, wave = 68.0, rate = 0.52, cap = 150, start = 130,
+	{name = "Cinder Reach", extras = ["hoard", "shroud", "?"], hearts = 3, pits = 5, spines = 11, gatherers = 6, first = 90.0, wave = 68.0, rate = 0.52, cap = 150, start = 130,
 		mix = {skitter = 4, spitter = 3, brute = 2, wasp = 2},
 		ground = [Color("4a4244"), Color("575052"), Color("675d5d")], rock = Color("a3969a"),
 		surface = {accent = 0.24, crack = 0.5, crack_glow = Color("ff6a28")},
 		rocks = ["basalt_a", "basalt_b", "rock_b"], props = ["ember", "stump", "slag"],
 		sun = Color("ffdcc0"), sky = Color("70565a"), chests = [8, 4, 1]},
-	{name = "Throat of the Hive", hearts = 3, pits = 6, spines = 14, gatherers = 7, first = 85.0, wave = 64.0, rate = 0.70, cap = 170, start = 145,
+	{name = "Throat of the Hive", extras = ["hoard", "shroud", "?", "?"], hearts = 3, pits = 6, spines = 14, gatherers = 7, first = 85.0, wave = 64.0, rate = 0.70, cap = 170, start = 145,
 		mix = {skitter = 4, spitter = 3, brute = 3, wasp = 2},
 		ground = [Color("4d4656"), Color("595164"), Color("675872")], rock = Color("b39bc8"),
 		surface = {accent = 0.3, accent_soft = 0.03, crack = 0.35, crack_glow = Color("7a2a78"), grain = 0.16},
@@ -157,7 +208,9 @@ const DIFFICULTY := [
 ]
 
 static func info(type: String) -> Dictionary:
-	return UNITS[type] if UNITS.has(type) else BUILDINGS[type]
+	if UNITS.has(type):
+		return UNITS[type]
+	return BUILDINGS[type] if BUILDINGS.has(type) else RESEARCH[type]
 
 static func item(id: String) -> Dictionary:
 	return ITEMS[id] if ITEMS.has(id) else ENEMY_ITEMS[id]

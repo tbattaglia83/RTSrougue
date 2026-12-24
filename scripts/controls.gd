@@ -309,7 +309,7 @@ func smart_order(at: Vector2, t: Variant, queue := false) -> void:
 	var bs := buildings()
 	if us.is_empty():
 		for b in bs:
-			if b.d.has("trains"):
+			if b.d.has("trains") and not b.d.has("research"):
 				b.rally = at
 				b.rally_node = t if t is ResourceNode else null
 				w.fx.ring_burst(at, 1.0, Color("7dffa0"))
@@ -436,10 +436,11 @@ func start_place(type: String) -> void:
 	r.name = "GhostRing"
 	r.position.y = 0.08
 	ghost.add_child(r)
-	if b.has("range"):
-		var rr := w.fx.make_ring((b.range + b.size * 0.5) * 2.0, Color("ffc04d"), 0.01)
-		rr.position.y = 0.07
-		ghost.add_child(rr)
+	for k in ["range", "min_range", "scan"]:
+		if b.has(k):
+			var rr := w.fx.make_ring((b[k] + (b.size * 0.5 if k != "scan" else 0.0)) * 2.0, Color("ff6a5a") if k == "min_range" else Color("ffc04d"), 0.01)
+			rr.position.y = 0.07
+			ghost.add_child(rr)
 
 
 func _update_ghost() -> void:

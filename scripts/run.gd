@@ -16,6 +16,9 @@ var flux := 0
 var credits := 0
 var items := {}          # item id -> stacks
 var enemy_items := {}
+var enemy_log: Array = []    # what the hive got, in order
+var research := {}       # finished research ids, such as "trooper_arms_1"
+var uplinks := 0         # working Uplinks on this stage
 var market := {ore = 1.0, flux = 1.0}  # price multiplier: selling floods the market, time recovers it
 var saved_buildings: Array = []
 var saved_units: Array = []
@@ -33,6 +36,9 @@ func reset(diff := 1) -> void:
 	credits = 0
 	items = {}
 	enemy_items = {}
+	enemy_log = []
+	research = {}
+	uplinks = 0
 	market = {ore = 1.0, flux = 1.0}
 	saved_buildings = []
 	saved_units = []
@@ -48,6 +54,14 @@ func n(id: String) -> int:
 
 func en(id: String) -> int:
 	return enemy_items.get(id, 0)
+
+
+## Finished levels of a research line.
+func level(line: String) -> int:
+	var n_ := 0
+	for i in 3:
+		n_ += int(research.has("%s_%d" % [line, i + 1]))
+	return n_
 
 
 func stage_data() -> Dictionary:
@@ -77,7 +91,7 @@ func chest_cost(tier: String) -> int:
 
 
 func price(kind: String) -> float:
-	return (ORE_PRICE if kind == "ore" else FLUX_PRICE) * market[kind]
+	return (ORE_PRICE if kind == "ore" else FLUX_PRICE) * market[kind] * (1.0 + 0.1 * mini(uplinks, 3))
 
 
 func sell(kind: String, amount: int) -> int:
@@ -116,7 +130,27 @@ func pay(d: Dictionary, mult := 1.0) -> void:
 func add_item(id: String, enemy := false) -> void:
 	var bag := enemy_items if enemy else items
 	bag[id] = bag.get(id, 0) + 1
+	if enemy:
+		enemy_log.append(id)
 	items_changed.emit()
+
+
+## Takes the item the hive got last. Returns its id, or "" if the hive has none.
+func take_enemy_item() -> String:
+	var id := ""
+	while id == "" and not enemy_log.is_empty():
+		var last: String = enemy_log.pop_back()
+		if en(last) > 0:
+			id = last
+	if id == "":
+		if enemy_items.is_empty():
+			return ""
+		id = enemy_items.keys()[-1]
+	enemy_items[id] -= 1
+	if enemy_items[id] <= 0:
+		enemy_items.erase(id)
+	items_changed.emit()
+	return id
 
 
 func roll_item(odds: Array, enemy := false) -> String:
