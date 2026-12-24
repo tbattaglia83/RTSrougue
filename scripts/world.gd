@@ -824,7 +824,7 @@ func _explode(at: Vector2, dmg: float, src: Variant, team: int) -> void:
 	var n := Run.count(team, "explodes")
 	if n > 0:
 		fx.burst(Vector3(at.x, 0.6, at.y), GLOW[team], 1.0, 2)
-		splash_hit(at, 1.5, dmg * 0.6 * n, src, true, team, true)
+		splash_hit(at, 1.5, dmg * 0.4 * n, src, true, team, true)
 
 
 ## A guest's side of attack(): what it looks and sounds like, without the damage.
@@ -1095,7 +1095,7 @@ func _death_items(e: Entity, src: Variant) -> void:
 		if not goals.is_empty() and projectiles.size() < MAX_EXTRA:
 			fx.ring_burst(e.pos, 1.8, GLOW[e.team])
 			for i in 3 * n:
-				homing("dagger", e.center(), e.team, goals[i % mini(3, goals.size())], grown(14.0), e, 0.07 * i)
+				homing("dagger", e.center(), e.team, goals[i % mini(3, goals.size())], grown(8.0), e, 0.07 * i)
 	if e.d.get("role", "") == "heavy" and Run.count(e.team, "broodcore") > 0:
 		fx.burst(e.center(), GLOW[e.team], 1.35, 12)     # from 1.4 on a burst smokes, and many would hide the fight
 		for i in 2 * Run.count(e.team, "broodcore"):
@@ -1120,7 +1120,7 @@ func _kill_items(e: Entity, killer: Variant, foe: int) -> void:
 		ai.money += Run.count(foe, "lucky_coin")
 	if Run.count(foe, "volatile") > 0 and _bursts.size() < MAX_EXTRA:
 		fx.burst(e.center(), Color("ff7a3c") if foe == DB.PLAYER else GLOW[foe], 1.35, 6)
-		_bursts.append({t = 0.12, p = e.pos, r = 2.6, dmg = grown(18.0 * Run.count(foe, "volatile")), team = foe})
+		_bursts.append({t = 0.12, p = e.pos, r = 2.6, dmg = grown(12.0 * Run.count(foe, "volatile")), team = foe})
 	if Run.count(foe, "flash_fuel") > 0:
 		fx.burst(e.center(), Color("ff8a3c"), 1.2, 5)
 		for x in near(e.pos, e.radius + 2.5, e.team):
