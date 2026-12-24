@@ -9,6 +9,9 @@ The game runs from this commit, start to finish. Open the folder in Godot 4.8 an
 - Tests in `tests/`: `rules`, `input_test`, `boss_test`, `autoplay` (a bot that plays whole runs), `smoke`, `shot`, `tour` and `contact` (pictures).
 - `tools/build.sh` makes Windows and Linux builds. There is no browser version: Tim decided against one on 24 December 2026.
 
+## Releases
+Push a version tag (`git tag -a v0.1.1 -m "..." && git push origin v0.1.1`) and GitHub builds the Windows zip and publishes it (`.github/workflows/release.yml`, about 2 minutes). Run all tests first. Co-op needs the same version on every PC, so copy the released file to the host's own folder too. Friends' link: https://github.com/tbattaglia83/RTSrougue/releases/latest
+
 ## Balance
 Goal on Standard: the bot wins half to two thirds of runs, 5-9 minutes a stage.
 - 24 December 2026, with everything in: Standard 10, 9 and 12 of 16 won in three batches, stage 1 about 7:30, most losses on stage 5. Batches of 16 swing a lot, so don't tune on one. Calm (6 of 6) and Brutal (1 of 8) were measured before the last changes.
