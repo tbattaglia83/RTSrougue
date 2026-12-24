@@ -3,7 +3,8 @@ extends Node
 ## xvfb-run -a -s "-screen 0 1600x900x24" godot --rendering-driver opengl3 --audio-driver Dummy \
 ##   res://tests/shot.tscn -- <out_dir> <scenario> [stage]
 ## Scenarios: menu, start, battle, boss, hive (a scouted enemy base), pause, end
-## (the end screen, with many items), card (one unit selected, with a tooltip). For another size, put
+## (the end screen, with many items), card (one unit selected, with a tooltip),
+## base (a whole base at work). For another size, put
 ## --resolution 3440x1440 before the scene.
 
 var out := "/tmp/shots"
@@ -72,6 +73,24 @@ func _ready() -> void:
 		b.mouse_entered.emit()
 		await get_tree().create_timer(0.8).timeout
 		await snap("card")
+	elif what == "base":
+		var spots := {barracks = Vector2(9, -2), foundry = Vector2(8, 5), habitat = Vector2(-1, -6), turret = Vector2(4, -7)}
+		for t in spots:
+			w.place_building(0, t, w.find_spot(t, World.START + spots[t]))
+		w.place_building(0, "habitat", w.find_spot("habitat", World.START + Vector2(-4, -6)))
+		w.place_building(0, "turret", w.find_spot("turret", World.START + Vector2(14, -5)))
+		w.place_building(0, "barracks", w.find_spot("barracks", World.START + Vector2(1, 8)), 0.55)
+		for b in w.mine():
+			if b.is_building and b.progress >= 1.0 and b.d.has("trains"):
+				b.queue = [b.d.trains[0], b.d.trains[0]]
+		var tank := w.spawn_unit(0, "crawler", World.START + Vector2(13, 0))
+		tank.toggle_siege()
+		for i in 6:
+			w.spawn_unit(0, "trooper", World.START + Vector2(13.0 + i % 3 * 1.3, 3.5 + i / 3 * 1.4))
+		c.focus = World.START + Vector2(4, 1)
+		c.zoom = 27.0
+		await get_tree().create_timer(2.5).timeout
+		await snap("base")
 	elif what == "hive":
 		for e in w.ents.duplicate():
 			if e.type == "heart":

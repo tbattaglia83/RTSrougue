@@ -88,22 +88,25 @@ static func _rest(part: Node3D) -> Vector3:
 ## Sun, ambient light and tonemapping for a stage.
 static func light(parent: Node, data: Dictionary) -> void:
 	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-50, 38, 0)
+	sun.rotation_degrees = Vector3(-43, 40, 0)     # low enough for shadows that show every shape
 	sun.light_color = data.sun
-	sun.light_energy = 0.74
+	sun.light_energy = 0.86
 	sun.shadow_enabled = true
 	sun.shadow_opacity = 0.8
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	sun.directional_shadow_split_1 = 0.45
 	sun.directional_shadow_max_distance = 90.0
-	sun.shadow_bias = 0.06
+	sun.shadow_bias = 0.1
+	sun.shadow_normal_bias = 2.0
+	if not OS.has_feature("web"):
+		RenderingServer.directional_shadow_atlas_set_size(4096, true)     # finer edges; costs little on a real card
 	parent.add_child(sun)
 	var env := Environment.new()
 	env.background_mode = Environment.BG_COLOR
 	env.background_color = data.sky.darkened(0.6)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = data.sky.lerp(Color.WHITE, 0.6)
-	env.ambient_light_energy = 0.56
+	env.ambient_light_energy = 0.5
 	# Linear: anything filmic turns the team orange red and crushes the dark bugs
 	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 	env.glow_enabled = true
