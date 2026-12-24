@@ -294,6 +294,7 @@ static func _get_building(w: World, b: StreamPeerBuffer, here: Dictionary) -> bo
 	_health(e, _share(b))
 	e.progress = b.get_u16() / 65535.0 if f & B_HALF else 1.0
 	e.queue = []
+	e.train_t = 0.0
 	if f & B_QUEUE:
 		var offers := Building.offers(type)
 		for i in b.get_u8():
