@@ -11,6 +11,7 @@ var rally_node: Variant = null
 var cd := 0.0
 var think := 0.0
 var target: Variant = null
+var aim_id := 0              # guests: number of the target
 var lift := 0.0              # height above ground while flying
 var parts := {}
 

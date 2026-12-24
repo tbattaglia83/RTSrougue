@@ -24,11 +24,15 @@ func setup(world: World, kind_: String, at: Vector2, amount_: int) -> void:
 	add_child(model)
 
 
-func take(want: int) -> int:
-	var got := mini(want, amount)
-	amount -= got
+func set_amount(n: int) -> void:
+	amount = n
 	if kind == "ore":
 		model.scale = Vector3.ONE * (0.6 + 0.55 * amount / full)
+
+
+func take(want: int) -> int:
+	var got := mini(want, amount)
+	set_amount(amount - got)
 	if amount <= 0:
 		w.remove_node3(self)
 	return got

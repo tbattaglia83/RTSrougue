@@ -5,6 +5,7 @@ const GAP := {shot = 0.05, bite = 0.07, turret = 0.07, spit = 0.08, boom = 0.09,
 
 var listener := Vector2(64, 64)
 var muted := false
+var tap := Callable()         # online host: also told about every sound the rules make, see events.gd
 var _streams := {}
 var _players: Array = []
 var _last := {}
@@ -38,6 +39,12 @@ func toggle_mute() -> void:
 
 
 func play(sound: String, db := -4.0) -> void:
+	if tap.is_valid():
+		tap.call(sound, null)
+	_play(sound, db)
+
+
+func _play(sound: String, db: float) -> void:
 	var now := Time.get_ticks_msec() / 1000.0
 	if now - _last.get(sound, -9.0) < GAP.get(sound, 0.03):
 		return
@@ -55,6 +62,8 @@ func play(sound: String, db := -4.0) -> void:
 
 ## Quieter with distance from the camera; silent when far away.
 func at(sound: String, p: Vector2) -> void:
+	if tap.is_valid():
+		tap.call(sound, p)
 	var dist := p.distance_to(listener)
 	if dist < 42.0:
-		play(sound, -6.0 - dist * 0.45)
+		_play(sound, -6.0 - dist * 0.45)
