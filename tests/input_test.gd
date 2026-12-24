@@ -393,7 +393,10 @@ func t_build() -> void:
 	check("the ghost turns red on a building", c.mode == "place" and not c.ghost_ok)
 	await click(on(w.main_core()))
 	check("a blocked spot is refused", w.mine("habitat").is_empty() and c.mode == "place")
-	var spot := World.START + Vector2(9, -4)
+	var first := World.START + Vector2(9, -4)
+	var spot := w.find_spot("habitat", first, 8.0)     # a rock may stand there on some maps
+	if spot != first:
+		print("  building at %s instead of %s: solid %s, reserved %s" % [spot, first, w.grid.is_point_solid(Vector2i(first.round())), w.blocked_build.has(Vector2i(first.round()))])
 	await move(at(spot))
 	await frames(2)
 	await snap("placing")
