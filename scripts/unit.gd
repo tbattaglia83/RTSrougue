@@ -39,6 +39,10 @@ var bank := 0.0
 var position_lift := 0.0     # height while boarding or landing
 var parts := {}
 var siege_k := 0.0           # 0..1, how far the struts are out
+var working := false         # guests: swinging its tool
+var _from := Vector2.ZERO    # guests: gliding from here to there
+var _to := Vector2.INF
+var _glide := 1.0
 var _puff_t := 0.0
 
 
@@ -426,6 +430,28 @@ func _separate() -> void:
 	var push := w.crowd_push(self)
 	if push != Vector2.ZERO:
 		_shift(push.limit_length(0.24))
+
+
+# ---------------------------------------------------------------------- guests
+## The host says it is there now. `jump`: it was out of sight, so nobody saw it walk.
+func glide_to(at: Vector2, jump := false) -> void:
+	if jump or pos.distance_to(at) > 6.0:
+		pos = at
+		prev = at
+	_from = pos
+	_to = at
+	_glide = 0.0
+
+
+## Stands in for tick() in a guest's world.
+func puppet_tick(dt: float, gap: float) -> void:
+	prev = pos
+	if _glide < 1.0:
+		_glide = minf(1.0, _glide + dt / gap)
+		pos = _from.lerp(_to, _glide)
+	ability_cd = maxf(0.0, ability_cd - dt)
+	if working:
+		recoil = maxf(recoil, 0.5 + 0.5 * sin(w.time * 13.0))
 
 
 # --------------------------------------------------------------------- visuals

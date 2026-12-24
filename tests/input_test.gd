@@ -379,6 +379,10 @@ func t_build() -> void:
 	await look(World.START + Vector2(4, 0))
 	Run.ore = 1000
 	Run.flux = 500
+	for ch in w.chests.duplicate():     # on some maps one stands where this test builds
+		if ch.pos.distance_to(World.START) < 26:
+			w.chests.erase(ch)
+			ch.queue_free()
 	var ws := w.mine("worker")
 	c.select([ws[0]])
 	await frames(12)

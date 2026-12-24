@@ -6,6 +6,7 @@ extends Node3D
 const AIR_HEIGHT := 3.4
 
 var w: World
+var id := 0               # the same number in every copy of the game, never reused within a stage
 var team := 0
 var type := ""
 var d: Dictionary        # base data from DB
