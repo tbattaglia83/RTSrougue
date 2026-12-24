@@ -1,7 +1,8 @@
 extends Node
 ## Plays the real game with real input events and checks that every control works. Usage:
-## xvfb-run -a -s "-screen 0 1600x900x24" godot --rendering-driver opengl3 --audio-driver Dummy \
-##   --resolution 1600x900 res://tests/input_test.tscn -- [out_dir for screenshots]
+## godot --headless res://tests/input_test.tscn
+## With a window it also takes pictures (add -- out_dir), but then it moves the real mouse pointer,
+## and moving the mouse yourself, or a second copy, makes checks fail.
 
 class Catcher extends Logger:
 	var errors: Array = []
@@ -176,6 +177,8 @@ func start_stage(n: int) -> void:
 
 # --------------------------------------------------------------------- tests
 func _ready() -> void:
+	if DisplayServer.get_name() == "headless":     # its window starts as a small square
+		get_window().size = Vector2i(1600, 900)
 	OS.add_logger(catcher)
 	var args := OS.get_cmdline_user_args()
 	if not args.is_empty():
