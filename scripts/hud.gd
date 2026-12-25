@@ -1031,7 +1031,17 @@ func _collect_actions() -> Dictionary:
 		if ready.any(func(b): return b.d.has("research")):
 			for line in DB.RESEARCH_LINES:
 				trains.append(w.next_research(line))
-		if ready.is_empty():
+		var mine := ready.filter(func(b): return b.type in ["wall", "gate"])
+		if not mine.is_empty() and mine.size() == ready.size():
+			var plain := mine.filter(func(b): return b.type == "wall")
+			if not plain.is_empty():
+				out[KEY_Q] = {type = "gate", tip = "[b]Make it a gate[/b]\n%s\n[color=#8a5a00]%d gold[/color]   [color=#6b3d14]%d wood[/color]" % [DB.BUILDINGS.gate.desc, DB.GATE.gold, DB.GATE.wood],
+					cost = DB.GATE, run = func():
+						if not c.order({k = "gate", u = c.ids(plain)}) and w.why != "":
+							alert(w.why)
+							Sfx.play("deny")}
+			out[KEY_V] = {icon = "tear_down", tint = UI.BAD, tip = "[b]Tear it down[/b]\nHalf the price comes back, less for a damaged piece.", run = func(): c.order({k = "tear", u = c.ids(mine)})}
+		elif ready.is_empty():
 			var b: Building = bs[0]
 			out[KEY_V] = {icon = "cancel", tint = UI.BAD, tip = "[b]Cancel building[/b]\nRefunds 75%.", run = func(): c.order({k = "cancel", u = [b.id]})}
 		elif not trains.is_empty():

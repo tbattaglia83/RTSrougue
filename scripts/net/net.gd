@@ -42,7 +42,7 @@ const NAME_LENGTH := 14
 const NAME_FILE := "user://name.txt"
 const BUILD_FILE := "res://scripts/net/build_id.gd"
 ## Raise this when the messages change, so that older copies are told instead of misunderstanding them.
-const PROTOCOL := 3
+const PROTOCOL := 4
 const SNAPSHOT_STEPS := 4       # physics steps between snapshots: 7.5 a second
 ## Commands given within this many seconds of each other travel together
 const COMMAND_EVERY := 0.1

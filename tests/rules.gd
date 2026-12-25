@@ -1,6 +1,6 @@
 extends Node
 ## Proves that the rules do what db.gd says. PASS/FAIL per case, exit code 1 on failure.
-## godot --headless --fixed-fps 30 res://tests/rules.tscn [-- items hive buildings abilities economy chests stages maps paths choices changes perf fights]
+## godot --headless --fixed-fps 30 res://tests/rules.tscn [-- items hive buildings abilities economy chests stages maps paths choices changes features perf fights]
 ## Numbers come from DB and from the item descriptions, so tuning the game does not break this.
 
 const C := Vector2(64, 64)
@@ -46,7 +46,7 @@ func _ready() -> void:
 	OS.add_logger(errors)
 	seed(7)
 	var only := OS.get_cmdline_user_args()
-	for s in ["items", "hive", "buildings", "abilities", "economy", "chests", "stages", "maps", "paths", "choices", "changes", "perf", "fights"]:
+	for s in ["items", "hive", "buildings", "abilities", "economy", "chests", "stages", "maps", "paths", "choices", "changes", "features", "perf", "fights"]:
 		if only.is_empty() or s in only:
 			print("== ", s)
 			var before := errors.list.size()
@@ -130,7 +130,8 @@ func arena(items := {}, hive := {}, stage := 1) -> void:
 			w.nodes.erase(n)
 			w.by_id.erase(n.id)
 			n.queue_free()
-	w.grid.fill_solid_region(Rect2i(4, 4, 120, 120), false)
+	for g in [w.grid, w.ways, w.rough]:
+		g.fill_solid_region(Rect2i(4, 4, 120, 120), false)
 	w.blocked_build.clear()
 	w.pockets.clear()
 	for n in w.nodes:
@@ -610,6 +611,33 @@ func _items() -> void:
 				a.ability_cd = 0
 				a.use_ability()
 				ok("Runaway Wheels: moves in Dig In the Wheels" + x, a.sieged and is_equal_approx(a.speed(), a.st.speed * 0.5))
+
+			await own(team, "good_mortar", n)
+			a = w.place_building(team, GUN[team], C)
+			near("Good Mortar health" + x, a.max_hp, a.d.hp * hp_m(team) * (1 + inum("good_mortar") / 100 * n))
+			a.hp = 50.0
+			t0 = w.time
+			await run(4.0)
+			near("Good Mortar mends" + x, (a.hp - 50.0) / (w.time - t0), inum("good_mortar", 1) * n, 0.04)
+
+			await own(team, "old_medal", n)
+			a = unit(DB.LIGHT[team], C, team)
+			near("Old Medal is only for the best" + x, a.max_hp, a.d.hp * hp_m(team))
+			a.crown("frosty", 1)
+			var plain: float = a.max_hp
+			var bite: float = a.st.dmg
+			(Run.items if team == DB.PLAYER else Run.enemy_items).clear()
+			w.recalc_stats()
+			near("Old Medal" + x, plain / a.max_hp + bite / a.st.dmg, 2 * (1 + inum("old_medal") / 100 * n))
+
+			await own(team, "cold_coffee", n)
+			a = unit("potter", C, team)
+			var b := unit("tusker", C + Vector2(20, 0), foe)
+			w.hit(b, 1.0, a)
+			near("Cold Coffee" + x, b.slow_t, inum("cold_coffee", 1) + n - 1)
+			b.slow_t = 0.0
+			w.hit(b, 1.0, unit(DB.LIGHT[team], C, team))
+			near("Cold Coffee is only for support" + x, b.slow_t, 0.0)
 
 			await own(team, "orbital", n)
 			unit("villager" if team == DB.PLAYER else "goblin", C, team).give({k = "hold"})
@@ -1960,7 +1988,7 @@ func _paths() -> void:
 		await arena()
 		for y in range(4, 124):
 			if y < 64 or y >= 64 + gap:
-				w.grid.set_point_solid(Vector2i(74, y), true)
+				w.block(Vector2i(74, y), true)
 		var us := []
 		for i in 30:
 			us.append(unit("wagon" if i % 5 == 0 else "crossbow", Vector2(56 + i % 6 * 2, 55 + i / 6 * 2)))
@@ -1983,7 +2011,7 @@ func _paths() -> void:
 	for x in range(-4, 5):
 		for y in range(-4, 5):
 			if maxi(absi(x), absi(y)) == 4:
-				w.grid.set_point_solid(Vector2i(C) + Vector2i(x, y), true)
+				w.block(Vector2i(C) + Vector2i(x, y), true)
 	a.give({k = "move", p = C + Vector2(20, 0)})
 	await run(6.0)
 	ok("Walled in: gives up at the wall", a.orders.is_empty() and a.pos.distance_to(C) < 4)
@@ -2420,16 +2448,223 @@ func _choices() -> void:
 		add_child(w)
 		var b: Dictionary = Choices.STARTS[s]
 		ok("Start: %s" % b.name, b.units.keys().all(func(x): return w.mine(x).size() == b.units[x]) and Run.gold == b.gold and Run.items.size() == int(b.has("item"))
-			and w.mine().filter(func(e): return e.is_building).size() == 1 + b.get("buildings", []).size())
+			and w.mine().filter(func(e): return e.is_building and not e.d.has("wall")).size() == 1 + b.get("buildings", []).size())
 	var was := Choices.progress_path
 	Choices.progress_path = "user://progress_test.cfg"
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(Choices.progress_path))
 	Run.reset(1)
-	ok("Locked at first", Choices.check_goals() == "" and not Choices.unlocked("guard") and Choices.unlocked("farm"))
+	ok("Locked at first", Choices.check_goals().is_empty() and not Choices.unlocked("guard") and Choices.unlocked("farm"))
 	Run.stage = 3
-	ok("Land 3 unlocks one", Choices.check_goals() == "Garrison" and Choices.unlocked("guard") and Choices.check_goals() == "")
+	ok("Land 3 unlocks one", Choices.check_goals() == ["Unlocked for your next run: start as Garrison"] and Choices.unlocked("guard") and Choices.check_goals().is_empty())
+	ok("Heroes and items too", not Choices.hero_open("ranger") and Choices.hero_open("marshal") and Choices.last_hero() == "marshal")
+	Choices.keep = true
+	ok("A locked item is in no chest", range(3000).all(func(_i): return not Choices.LOCKED_ITEMS.has(Run.roll_item([0.5, 0.5, 0.0]))))
+	Choices.keep = false
+	Run.stage = 5
+	Run.hero_xp = Choices.HERO_XP[4]
+	for i in 25:
+		Run.note("wall")
+		Run.note("wizard")
+		Run.note("champion")
+	Run.saved_buildings = range(12).map(func(_i): return {type = "cottage"}) + [{type = "wall"}]
+	ok("Everything can be earned", Choices.check_goals().size() == Choices.goals().size() - 1 - int(not Choices.open("starts", "traders")), str(Choices.goals().filter(func(g): return not Choices.open(g[0], g[1]))))
+	Choices.remember_hero("ranger")
+	ok("The choice is remembered", Choices.last_hero() == "ranger")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(Choices.progress_path))
 	Choices.progress_path = was
+
+
+## What came with 0.4.0: heroes, spells, walls, gifts, pings, a saved run.
+func _features() -> void:
+	# --- a hero
+	await arena()
+	ok("Without a hero nothing changes", w.hero() == null and Run.hero_level() == 1)
+	Run.hero = "marshal"
+	var h := unit("marshal")
+	ok("The hero is found", w.hero() == h and h.is_hero() and h.d.supply == 0)
+	var hp := h.max_hp
+	w.kill(unit("tusker", C + Vector2(3, 0), DB.ENEMY), h)
+	near("It learns from what dies nearby", Run.hero_xp, DB.UNITS.tusker.cost)
+	w.kill(unit("tusker", C + Vector2(40, 0), DB.ENEMY), null)
+	near("and half from what dies far away", Run.hero_xp, DB.UNITS.tusker.cost * 1.5)
+	Run.hero_xp = Choices.HERO_XP[0] - 0.1
+	w.kill(unit("goblin", C + Vector2(3, 0), DB.ENEMY), h)
+	ok("Level 2", Run.hero_level() == 2)
+	near("makes it stronger", h.max_hp, hp * (1 + Choices.HERO_GROWS))
+	w.kill(h, null)
+	ok("A fallen hero is gone for a while", w.hero() == null and w.hero_t > 30.0, "%.0f" % w.hero_t)
+	await run(w.hero_t + 0.2)
+	ok("and comes back at the Keep", w.hero() != null and w.hero().pos.distance_to(World.START) < 8.0)
+	h = w.hero()
+	h.pos = C
+	var f := unit("footman", C + Vector2(2, 0))
+	w._index_entities()
+	h.ability_cd = 0.0
+	ok("One for the Road", w.command(0, {k = "ability", u = [h.id], a = "rousing"}) and f.drive_t > 5.0, "%.1f" % f.drive_t)
+	for who in ["ranger", "archmage"]:
+		await arena()
+		Run.hero = who
+		h = unit(who)
+		var ds: Array = range(4).map(func(i): return dummy(C + Vector2(6, i * 4 - 6)))
+		w._index_entities()
+		h.ability_cd = 0.0
+		ok("%s casts" % DB.UNITS[who].name, w.command(0, {k = "ability", u = [h.id], a = h.ability}))
+		await run(2.5)
+		ok("and hits several", ds.filter(func(d): return d.hits.any(func(v): return v > DB.UNITS[who].dmg * 2.5)).size() >= 3, str(ds.map(func(d): return d.hits.size())))
+	# the hero flies along, also when it is dead at lift-off
+	await arena()
+	Run.hero = "marshal"
+	Run.hero_xp = 80.0
+	w.kill(w.place_building(DB.ENEMY, "great_hall", Vector2(90.5, 40.5)), null)
+	await next_stage()
+	ok("The hero comes along to the next land", w.hero() != null and Run.hero_level() == 3)
+
+	# --- spellcasters
+	await arena()
+	var yard := w.place_building(DB.PLAYER, "barracks", C + Vector2(0.5, 0.5))
+	ok("A Wizard needs a Smithy", yard.train("wizard") != "")
+	w.place_building(DB.PLAYER, "smithy", C + Vector2(8.5, 0.5))
+	w.place_building(DB.PLAYER, "cottage", C + Vector2(14, 0))
+	ok("and then comes", yard.train("wizard") == "")
+	await until(func(): return not w.mine("wizard").is_empty(), 60.0)
+	ok("out of the Barracks", w.mine("wizard").size() == 1 and Run.made.get("wizard", 0) == 1)
+	await arena()
+	var a := unit("wizard")
+	var b := unit("wizard", C + Vector2(1.5, 0))
+	var orc := unit("tusker", C + Vector2(6, 0), DB.ENEMY)
+	for e in [a, b, orc]:
+		e.give({k = "hold"})
+	await run(0.2)
+	var life := orc.hp
+	a.ability_cd = 0.0
+	b.ability_cd = 0.0
+	w.command(0, {k = "ability", u = [a.id, b.id], a = "cold"})
+	ok("One Cold Snap at a time", int(a.ability_cd > 0) + int(b.ability_cd > 0) == 1)
+	ok("It hurts and slows", orc.slow_t > 3.0 and orc.hp < life)
+	await arena()
+	var singer := unit("shaman", C, DB.ENEMY)
+	var pal := unit("tusker", C + Vector2(2, 0), DB.ENEMY)
+	dummy(C + Vector2(4, 0), DB.PLAYER, 0.6, "footman")
+	await until(func(): return pal.drive_t > 0.0, 10.0)
+	ok("A shaman's song drives the others", pal.drive_t > 0.0 and singer.casts > 0)
+
+	# --- one of three
+	await arena()
+	w.kill(w.place_building(DB.ENEMY, "great_hall", Vector2(90.5, 40.5)), null)
+	await run(0.2)
+	var g: Array = w.gifts.duplicate()
+	ok("Three different things to choose from", w.phase == World.Phase.CLEARED and g.size() == 3 and g[0] != g[1] and g[1] != g[2] and g[0] != g[2])
+	var other: String = DB.ITEMS.keys().filter(func(i): return not i in g)[0]
+	ok("Nothing else", not w.command(0, {k = "gift", p = other}) and not w.command(0, {k = "gift"}) and not w.command(0, {k = "gift", p = 3}))
+	ok("Take one", w.command(0, {k = "gift", p = g[1]}) and Run.items == {g[1]: 1} and w.gifts.is_empty())
+	ok("and only one", not w.command(0, {k = "gift", p = g[0]}))
+	await arena()
+	w.kill(w.place_building(DB.ENEMY, "great_hall", Vector2(90.5, 40.5)), null)
+	await run(0.2)
+	g = w.gifts.duplicate()
+	w.lift_off()
+	ok("Who doesn't choose gets the first", Run.items == {g[0]: 1})
+
+	# --- pings
+	await arena()
+	ok("A ping", w.command(0, {k = "ping", x = 50, y = 60, i = 1}) and w.pings.size() == 1 and w.pings[0].p == Vector2(50, 60))
+	ok("Not too many", not w.command(0, {k = "ping", x = 50, y = 60, i = 1}))
+	ok("Nor nonsense", not w.command(1, {k = "ping", x = 50, y = 60, i = 7}) and not w.command(1, {k = "ping", i = 0}))
+
+	# --- walls and gates
+	ok("A line of wall turns one corner", World.wall_line(Vector2(10, 10), Vector2(16, 14)) == [Vector2(10, 10), Vector2(12, 10), Vector2(14, 10), Vector2(16, 10), Vector2(16, 12), Vector2(16, 14)])
+	ok("One click is one piece", World.wall_line(Vector2(10, 10), Vector2(10.6, 9.5)).size() == 1)
+	await arena()
+	var v := unit("villager", C + Vector2(0, 2))
+	var v2 := unit("villager", C + Vector2(10, 2))
+	var gold := Run.gold
+	ok("Draw a wall", w.command(0, {k = "walls", u = [v.id, v2.id], x = C.x, y = C.y, x2 = C.x + 10, y2 = C.y}) and w.mine("wall").size() == 6 and w.walls == 6)
+	near("Every piece is paid", gold - Run.gold, 6 * DB.BUILDINGS.wall.gold)
+	ok("Both Villagers build", v.orders.size() == 3 and v2.orders.size() == 3)
+	await until(func(): return w.mine("wall").all(func(x): return x.progress >= 1.0), 60.0)
+	ok("It gets finished", w.mine("wall").all(func(x): return x.progress >= 1.0) and Run.made.wall == 6)
+	await ring_of_walls()
+	var inside := unit("footman", C)
+	var out_ := C + Vector2(20, 0)
+	inside.give({k = "move", p = out_})
+	await run(14.0)
+	ok("Nobody walks through a wall", inside.pos.distance_to(C) < 9.0, str(inside.pos))
+	var piece: Building = w.mine("wall").filter(func(x): return x.pos == C + Vector2(8, 0))[0]
+	gold = Run.gold
+	ok("Make a gate", w.command(0, {k = "gate", u = [piece.id]}) and w.mine("gate").size() == 1 and gold - Run.gold == DB.GATE.gold and w.walls == 32, str(w.walls))
+	inside.give({k = "move", p = out_})
+	await run(14.0)
+	ok("The own side walks out through the gate", inside.pos.distance_to(out_) < 1.0, str(inside.pos))
+	inside.give({k = "move", p = C})
+	await run(14.0)
+	ok("and back in", inside.pos.distance_to(C) < 1.0, str(inside.pos))
+	inside.give({k = "hold"})
+	var gate: Building = w.mine("gate")[0]
+	ok("For orcs a gate is a wall", w.solid(gate.pos) and not w.solid(gate.pos, DB.PLAYER))
+	var foe := unit("raider", C + Vector2(20, 0), DB.ENEMY)
+	foe.give({k = "amove", p = C})
+	await until(func(): return w.walls < 32, 90.0)
+	ok("An orc breaks through", w.walls < 32 and w.wall_between(C + Vector2(20, 0), C) == null)
+	await until(func(): return foe.dead or foe.pos.distance_to(C) < 5.0, 30.0)
+	ok("and comes in", not is_instance_valid(foe) or foe.dead or foe.pos.distance_to(C) < 5.0)
+	await ring_of_walls()
+	w.fade(w.mine("wall").filter(func(x): return x.pos == C + Vector2(0, -8))[0])
+	ok("If there is a way round, orcs take it", w.wall_between(C + Vector2(20, 0), C) == null)
+	foe = unit("goblin", C + Vector2(20, 0), DB.ENEMY)
+	foe.give({k = "amove", p = C})
+	await until(func(): return foe.pos.distance_to(C) < 3.0, 20.0)
+	ok("without touching the wall", w.mine("wall").all(func(x): return x.hp == x.max_hp) and foe.pos.distance_to(C) < 3.0, str(foe.pos))
+	piece = w.mine("wall")[0]
+	gold = Run.gold
+	ok("Tear one down for half the price", w.command(0, {k = "tear", u = [piece.id]}) and Run.gold - gold == int(DB.BUILDINGS.wall.gold * 0.5) and w.walls == 30, "%d" % w.walls)
+	ok("But no other building", not w.command(0, {k = "tear", u = [w.main_core().id]}))
+	ok("Walls are no target for an attack", w.ai.memory.targets().is_empty() or w.ai.memory.targets().all(func(t): return t.pos.distance_to(C) > 12.0))
+
+	# --- a saved run
+	var was := SaveGame.path
+	SaveGame.path = "user://run_test.sav"
+	await arena()
+	Run.hero = "marshal"
+	Run.hero_xp = 80.0
+	Run.items = {scope = 2}
+	w.place_building(DB.PLAYER, "wall", World.START + Vector2(8.5, 0.5))
+	w.place_building(DB.PLAYER, "cottage", World.START + Vector2(-7.5, 5.5))
+	w.kill(w.place_building(DB.ENEMY, "great_hall", Vector2(90.5, 40.5)), null)
+	await run(0.2)
+	w.lift_off()
+	Run.stage += 1
+	Run.map_seed = 4711
+	SaveGame.write()
+	var before := {}
+	for k in SaveGame.FIELDS:
+		before[k] = Run.get(k)
+	Run.reset(0)
+	ok("Another run doesn't touch the save", not SaveGame.has_this() and SaveGame.read().stage == 2)
+	SaveGame.forget()
+	ok("not even when it ends", not SaveGame.read().is_empty())
+	ok("Go on with the saved run", SaveGame.resume() and SaveGame.FIELDS.all(func(k): return Run.get(k) == before[k]))
+	close()
+	w = World.new()
+	add_child(w)
+	ok("on the same land", w.map_seed == 4711 and w.mine("cottage").size() == 1 and w.hero() != null and Run.hero_level() == 3)
+	ok("with the wall where it was, or its price back", w.mine("wall").size() == 1 or Run.gold > before.gold)
+	SaveGame.forget()
+	ok("When it ends its save is gone", SaveGame.read().is_empty())
+	var junk := FileAccess.open(SaveGame.path, FileAccess.WRITE)
+	junk.store_var({version = SaveGame.VERSION, stage = 3})
+	junk.close()
+	ok("A broken save is no save", SaveGame.read().is_empty())
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(SaveGame.path))
+	SaveGame.path = was
+
+
+## 32 pieces of wall in a square around C.
+func ring_of_walls() -> void:
+	await arena()
+	for i in range(-4, 5):
+		for j in range(-4, 5):
+			if maxi(absi(i), absi(j)) == 4:
+				w.place_building(DB.PLAYER, "wall", C + Vector2(i, j) * 2.0)
 
 
 func _champs() -> Array:

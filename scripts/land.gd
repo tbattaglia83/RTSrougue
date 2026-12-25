@@ -128,7 +128,7 @@ func _put(c: Vector2i, k: int) -> void:
 	if fixed.has(c.y * N + c.x):
 		return
 	kind[c.y * N + c.x] = k
-	w.grid.set_point_solid(c, k != OPEN)
+	w.block(c, k != OPEN)
 
 
 # --------------------------------------------------------------------- places

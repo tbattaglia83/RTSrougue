@@ -74,12 +74,36 @@ func update(delta: float) -> void:
 		if left > 0.0 and left <= kit.hit("attack"):
 			_strike(kit.hit("attack") - left)
 			_due = now + left
+	if b.type == "gate":
+		_mind_the_gate(delta)
 	if now >= _until:
-		var want := "work" if not b.queue.is_empty() and kit.has("work") else "idle"
+		var busy := _open if b.type == "gate" else not b.queue.is_empty()
+		var want := "work" if busy and kit.has("work") else "idle"
 		if kit.has(want) and man.playing != want:
 			man.play(want, now, 1.0, Look.dice.randf() * kit.length(want))
 	if b.lift < 0.1:
 		_smoke(delta)
+
+
+var _open := false
+var _look_t := 0.0
+
+
+## Opens for its own side and turns with the wall it stands in.
+func _mind_the_gate(delta: float) -> void:
+	_look_t -= delta
+	if _look_t > 0.0:
+		return
+	_look_t = 0.2
+	_open = b.w.near(b.pos, 2.6, DB.PLAYER).any(func(e): return not e.is_building and not e.air)
+	var beside := func(v: Vector2) -> int:
+		var n := 0
+		for e in b.w.near(b.pos + v, 1.2):
+			n += int(e.is_building and e != b)
+		return n
+	var along: int = beside.call(Vector2(2, 0)) + beside.call(Vector2(-2, 0))
+	var up: int = beside.call(Vector2(0, 2)) + beside.call(Vector2(0, -2))
+	man.face(PI + (PI / 2 if up > along else 0.0), size, 0.0)
 
 
 ## Model metres to the world.

@@ -254,7 +254,7 @@ func _shop() -> void:
 	var best: Chest = null
 	var bs := INF
 	for c in w.chests:
-		if c.free_reward or c.cost > money or not memory.chests.has(c.id):
+		if c.free_reward or c.cost > money or not memory.chests.has(c.id) or w.wall_between(hearts[0].pos, c.pos) != null:
 			continue
 		var h: Building = hearts[0]
 		# prefers near chests, but will go further for a better one

@@ -18,6 +18,8 @@ var mode := ""               # "", "attack", "place", "horn"
 var place_type := ""
 var ghost: Node3D
 var ghost_ok := false
+var wall_from := Vector2.INF     # where the line of wall that is being drawn begins
+var _line: Array = []            # its pieces after the first
 var sel_chest: Variant = null     # the Chest or Find that was clicked
 var horn_slot := 0
 var hover: Variant = null
@@ -266,6 +268,8 @@ func _mouse_button(ev: InputEventMouseButton) -> void:
 			if ev.pressed:
 				if ev.alt_pressed and mode == "" and Run.players.size() > 1:
 					ping(0)
+				elif mode == "place" and place_type == "wall":
+					wall_from = ground_at(ev.position)
 				elif mode == "place":
 					_place(ev.position, ev.shift_pressed)
 				elif mode == "horn":
@@ -278,6 +282,8 @@ func _mouse_button(ev: InputEventMouseButton) -> void:
 				else:
 					drag_from = ev.position
 					_double = ev.double_click
+			elif wall_from != Vector2.INF:
+				_place_walls(ground_at(ev.position), ev.shift_pressed)
 			elif drag_from != Vector2.INF:
 				if dragging:
 					_box_select(Rect2(drag_from, Vector2.ZERO).expand(ev.position), ev.shift_pressed)
@@ -539,12 +545,54 @@ func _update_ghost() -> void:
 		ghost.position = Vector3(p.x, 0.1, p.y)
 		ghost.get_child(0).set_instance_shader_parameter(&"color", Color("ffc04d") if w.explored(p) else Color("ff5a5a"))
 		return
+	if place_type == "wall" and wall_from != Vector2.INF:
+		_show_line(World.wall_line(wall_from, ground_at(get_viewport().get_mouse_position())))
+		return
 	var at := w.snap(place_type, ground_at(get_viewport().get_mouse_position()))
 	ghost.position = Vector3(at.x, 0.02, at.y)
 	ghost_ok = w.can_place(place_type, at)
 	var col := Color("7dffa0") if ghost_ok else Color("ff5a5a")
 	Models.set_param(Models.meshes(ghost).filter(func(m): return m.mesh is ArrayMesh), &"tint", col)
 	ghost.get_node("GhostRing").set_instance_shader_parameter(&"color", col)
+
+
+## The line of wall under the mouse: green pieces will be built, red ones have no room or no money.
+func _show_line(spots: Array) -> void:
+	while _line.size() < spots.size() - 1:
+		var m := Models.make("wall")
+		ghost.add_child(m)
+		_line.append(m)
+	var pay := mini(Run.gold / DB.BUILDINGS.wall.gold, Run.wood / DB.BUILDINGS.wall.wood)
+	ghost.position = Vector3(spots[0].x, 0.02, spots[0].y)
+	for i in _line.size() + 1:
+		var m: Node3D = ghost if i == 0 else _line[i - 1]
+		m.visible = i < spots.size()
+		if not m.visible:
+			continue
+		if i > 0:
+			m.position = m.get_parent().basis.inverse() * Vector3(spots[i].x - spots[0].x, 0, spots[i].y - spots[0].y)
+			m.basis = Basis.IDENTITY
+		var ok := w.can_place("wall", spots[i]) and pay > 0
+		pay -= int(ok)
+		var parts := Models.meshes(m).filter(func(x): return x.mesh is ArrayMesh and (i > 0 or not _line.any(func(l): return l.is_ancestor_of(x) or l == x)))
+		Models.set_param(parts, &"tint", Color("7dffa0") if ok else Color("ff5a5a"))
+	ghost.get_node("GhostRing").visible = false
+
+
+func _place_walls(to: Vector2, again: bool) -> void:
+	var from := wall_from
+	wall_from = Vector2.INF
+	var ws := workers()
+	if ws.is_empty() or not can_command():
+		cancel_mode()
+		return
+	if not order({k = "walls", u = ids(ws), x = from.x, y = from.y, x2 = to.x, y2 = to.y, q = int(again)}):
+		w.message.emit(w.why if w.why != "" else "Can't build there", Color("ff6a5a"))
+		Sfx.play("deny")
+	var type := place_type
+	cancel_mode()
+	if again and w.cannot_afford(type) == "":
+		start_place(type)
 
 
 func _place(screen: Vector2, again: bool) -> void:
@@ -566,6 +614,8 @@ func _place(screen: Vector2, again: bool) -> void:
 
 func cancel_mode() -> void:
 	mode = ""
+	wall_from = Vector2.INF
+	_line = []
 	if ghost:
 		ghost.queue_free()
 		ghost = null

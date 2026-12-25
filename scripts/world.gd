@@ -63,7 +63,10 @@ var _gap := 0.15                       # guests: seconds between reports
 var stats_vets := [{}, {}]             # Run.veterans at that time
 var ai: EnemyAI
 var boss: Unit = null
-var grid := AStarGrid2D.new()
+var grid := AStarGrid2D.new()           # what is blocked for the orcs and for builders
+var ways := AStarGrid2D.new()           # the same for the players' side: gates are open
+var rough := AStarGrid2D.new()          # the same as if no wall stood: where the orcs would like to walk
+var walls := 0                          # pieces of wall and gates on the map
 var blocked_build := {}                # cells too close to resources
 var projectiles: Array = []
 var bolts: Array = []                  # crossbow bolts and lances in the air: [time left, target, who shot, damage, team, place]
@@ -143,12 +146,13 @@ func _ready() -> void:
 	_vision.resize(FOG * FOG)
 	_fog.resize(FOG * FOG)
 	_explored.resize(FOG * FOG)
-	grid.region = Rect2i(0, 0, SIZE, SIZE)
-	grid.offset = Vector2(0.5, 0.5)
-	grid.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
-	grid.default_compute_heuristic = AStarGrid2D.HEURISTIC_OCTILE
-	grid.default_estimate_heuristic = AStarGrid2D.HEURISTIC_OCTILE
-	grid.update()
+	for g in [grid, ways, rough]:
+		g.region = Rect2i(0, 0, SIZE, SIZE)
+		g.offset = Vector2(0.5, 0.5)
+		g.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
+		g.default_compute_heuristic = AStarGrid2D.HEURISTIC_OCTILE
+		g.default_estimate_heuristic = AStarGrid2D.HEURISTIC_OCTILE
+		g.update()
 	ai = EnemyAI.new()
 	ai.w = self
 	if map_seed < 0:
@@ -484,6 +488,13 @@ func place_building(team: int, type: String, at: Vector2, progress := 1.0) -> Bu
 		b.hp = b.max_hp * (0.1 + 0.9 * progress)
 	b.cell = Vector2i((at - Vector2.ONE * b.size * 0.5).round())
 	set_cells(b.cell, b.size, true)
+	if b.d.has("wall"):
+		walls += 1
+		for x in b.size:
+			for y in b.size:
+				rough.set_point_solid(b.cell + Vector2i(x, y), false)
+				if type == "gate":
+					ways.set_point_solid(b.cell + Vector2i(x, y), false)
 	enlist(b)
 	ents.append(b)
 	if team == DB.ENEMY:
@@ -497,10 +508,17 @@ func _count_beacons() -> void:
 	Run.beacons = ents.filter(func(e): return e.team == DB.PLAYER and e.type == "beacon" and e.progress >= 1.0).size()
 
 
+## Nothing else may write to the three grids.
+func block(c: Vector2i, on: bool) -> void:
+	grid.set_point_solid(c, on)
+	ways.set_point_solid(c, on)
+	rough.set_point_solid(c, on)
+
+
 func set_cells(c: Vector2i, size: int, on: bool) -> void:
 	for x in size:
 		for y in size:
-			grid.set_point_solid(c + Vector2i(x, y), on)
+			block(c + Vector2i(x, y), on)
 
 
 func snap(type: String, at: Vector2) -> Vector2:
@@ -568,6 +586,100 @@ func order_building(type: String, at: Vector2, workers: Array, queue := false) -
 	return true
 
 
+# ---------------------------------------------------------------------- walls
+const MAX_WALLS := 90
+const WALL_LINE := 30                  # pieces in one order
+
+
+## The pieces of a wall from a to b: first along the longer side, then round the corner.
+static func wall_line(a: Vector2, b: Vector2) -> Array:
+	var from := (a - Vector2.ONE).round() + Vector2.ONE
+	var n := Vector2i(((b - from) / 2.0).round())
+	var across := absi(n.x) >= absi(n.y)
+	var out := []
+	for i in (absi(n.x) if across else absi(n.y)) + 1:
+		out.append(from + (Vector2(i * signi(n.x), 0) if across else Vector2(0, i * signi(n.y))) * 2.0)
+	var corner: Vector2 = out[-1]
+	for i in absi(n.y) if across else absi(n.x):
+		out.append(corner + (Vector2(0, (i + 1) * signi(n.y)) if across else Vector2((i + 1) * signi(n.x), 0)) * 2.0)
+	return out.slice(0, WALL_LINE)
+
+
+## Every Villager gets a stretch of its own. What doesn't fit or can't be paid is left out.
+func order_walls(a: Vector2, b: Vector2, workers: Array, queue := false) -> bool:
+	var spots := wall_line(a, b).filter(func(p): return can_place("wall", p))
+	var room := MAX_WALLS - walls
+	if room <= 0:
+		why = "That is enough wall for one kingdom"
+		return false
+	spots = spots.slice(0, mini(room, mini(Run.gold / DB.BUILDINGS.wall.gold, Run.wood / DB.BUILDINGS.wall.wood)))
+	if spots.is_empty():
+		why = cannot_afford("wall")
+		if why == "":
+			why = "Can't build there"
+		return false
+	workers.sort_custom(func(x, y): return x.pos.distance_to(spots[0]) < y.pos.distance_to(spots[0]))
+	var hands := mini(workers.size(), ceili(spots.size() / 2.0))
+	var last := -1
+	for i in spots.size():
+		var k := i * hands / spots.size()
+		order_building("wall", spots[i], [workers[k]], queue or k == last)
+		last = k
+	return true
+
+
+func make_gate(b: Building) -> bool:
+	if b.type != "wall" or not b.ready_to_use():
+		return false
+	if not Run.can_afford(DB.GATE):
+		why = "Not enough gold" if Run.gold < DB.GATE.gold else "Not enough wood"
+		return false
+	Run.pay(DB.GATE)
+	var part := b.hp / b.max_hp
+	var at := b.pos
+	fade(b)
+	var g := place_building(DB.PLAYER, "gate", at)
+	g.hp = g.max_hp * part
+	Sfx.at("finished", at)
+	return true
+
+
+## Half of the price comes back, less for a damaged piece.
+func tear_down(b: Building) -> bool:
+	if not b.d.has("wall") or b.summon or b.team != DB.PLAYER:
+		return false
+	if b.progress < 1.0:
+		cancel_building(b)
+		return true
+	for k in ["gold", "wood"]:
+		var paid: int = DB.BUILDINGS.wall[k] + (DB.GATE[k] if b.type == "gate" else 0)
+		Run.set(k, Run.get(k) + int(paid * 0.5 * b.hp / b.max_hp))
+	Sfx.at("place", b.pos)
+	fade(b)
+	return true
+
+
+## The piece of wall that stands between an orc and where it wants to go, or null when there is a decent way round.
+func wall_between(from: Vector2, to: Vector2) -> Building:
+	if walls == 0:
+		return null
+	var raw := rough.get_point_path(Vector2i(nearest_free(from)), Vector2i(to.clamp(Vector2.ONE, Vector2.ONE * (SIZE - 1))), true)
+	var hit := Vector2.INF
+	for p in raw:
+		if grid.is_point_solid(Vector2i(p)) and not rough.is_point_solid(Vector2i(p)):
+			hit = p
+			break
+	if hit == Vector2.INF:
+		return null
+	var round_ := grid.get_point_path(Vector2i(nearest_free(from)), Vector2i(to.clamp(Vector2.ONE, Vector2.ONE * (SIZE - 1))), true)
+	if round_.size() > 0 and round_[-1].distance_to(raw[-1]) < 2.0 and round_.size() < raw.size() * 2.5 + 15:
+		return null
+	for e in near(hit, 1.6, DB.PLAYER):
+		if e.is_building and e.d.has("wall") and Rect2(Vector2(e.cell), Vector2.ONE * e.size).has_point(hit):
+			return e
+	return null
+
+
 ## The lowest level of a research line that is neither done nor in any queue, or "".
 func next_research(line: String) -> String:
 	for i in 3:
@@ -601,6 +713,11 @@ func research_done(id: String, b: Building) -> void:
 
 
 func building_finished(b: Building) -> void:
+	if b.d.has("wall"):
+		Run.note("wall")
+		_check_goals()
+		Sfx.at("finished", b.pos)
+		return
 	if Run.count(b.team, "rally_flag") > 0:
 		_plant_flag(b.team, b.pos)
 	_count_beacons()
@@ -841,6 +958,8 @@ func find_target(u: Entity, reach: float) -> Variant:
 					var s := p.distance_to(e.pos) - e.radius
 					if s > most:
 						continue
+					if e.is_building and e.d.has("wall") and not e.summon:
+						continue             # only when it is in the way, see Unit.breach
 					if s >= best_s or (mine and not e.seen) or not u.can_hit(e):
 						continue
 					if too_close > 0 and u.dist_to(e) < too_close:
@@ -1031,7 +1150,7 @@ func remove_node3(n: ResourceNode, show := false) -> void:
 	nodes.erase(n)
 	by_id.erase(n.id)
 	for c in _disc(n.pos, ResourceNode.MINE_R if n.kind == "gold" else 0.6):
-		grid.set_point_solid(c, false)
+		block(c, false)
 	# the ground behind it is open now
 	var open: Array = [Vector2i(floori(n.pos.x), floori(n.pos.y))]
 	while not open.is_empty():
@@ -1039,7 +1158,7 @@ func remove_node3(n: ResourceNode, show := false) -> void:
 		for d in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
 			if pockets.has(c + d):
 				pockets.erase(c + d)
-				grid.set_point_solid(c + d, false)
+				block(c + d, false)
 				open.append(c + d)
 	if n.kind == "gold":
 		blocked_build.clear()
@@ -1074,7 +1193,7 @@ func seal_pockets(from: Vector2) -> void:
 		for y in SIZE:
 			var c := Vector2i(x, y)
 			if not seen.has(c) and not grid.is_point_solid(c):
-				grid.set_point_solid(c, true)
+				block(c, true)
 				pockets[c] = true
 
 
@@ -1090,22 +1209,23 @@ func _disc(p: Vector2, r: float) -> Array:
 
 func block_disc(p: Vector2, r: float) -> void:
 	for c in _disc(p, r):
-		grid.set_point_solid(c, true)
+		block(c, true)
 
 
-func solid(p: Vector2) -> bool:
+## Is this place blocked? With `team` = DB.PLAYER gates are open.
+func solid(p: Vector2, team := DB.ENEMY) -> bool:
 	var c := Vector2i(floori(p.x), floori(p.y))
-	return not grid.is_in_boundsv(c) or grid.is_point_solid(c)
+	return not grid.is_in_boundsv(c) or (ways if team == DB.PLAYER else grid).is_point_solid(c)
 
 
-func nearest_free(p: Vector2) -> Vector2:
-	if not solid(p):
+func nearest_free(p: Vector2, team := DB.ENEMY) -> Vector2:
+	if not solid(p, team):
 		return p
 	for r in range(1, 14):
 		var best := Vector2.INF
 		for i in r * 8:
 			var q := p + Vector2.from_angle(TAU * i / (r * 8.0)) * r * 0.7
-			if not solid(q) and (best == Vector2.INF or q.distance_squared_to(p) < best.distance_squared_to(p)):
+			if not solid(q, team) and (best == Vector2.INF or q.distance_squared_to(p) < best.distance_squared_to(p)):
 				best = q
 		if best != Vector2.INF:
 			return best
@@ -1117,7 +1237,7 @@ func take_path_budget() -> bool:
 	return _path_budget >= 0
 
 
-func clear_line(a: Vector2, b: Vector2) -> bool:
+func clear_line(a: Vector2, b: Vector2, team := DB.ENEMY) -> bool:
 	var v := b - a
 	var l := v.length()
 	if l < 0.01:
@@ -1126,27 +1246,27 @@ func clear_line(a: Vector2, b: Vector2) -> bool:
 	var n := int(l / 0.5) + 1
 	for i in n + 1:
 		var p := a + v * (float(i) / n)
-		if solid(p + side) or solid(p - side):
+		if solid(p + side, team) or solid(p - side, team):
 			return false
 	return true
 
 
-func find_path(from: Vector2, to: Vector2) -> PackedVector2Array:
+func find_path(from: Vector2, to: Vector2, team := DB.ENEMY) -> PackedVector2Array:
 	var goal := to
-	if solid(goal):
+	if solid(goal, team):
 		# walk back from the target towards us until there is open ground
 		var dir := (from - to).normalized()
 		var l := from.distance_to(to)
 		var k := 0.0
-		while k < l and solid(goal):
+		while k < l and solid(goal, team):
 			k += 0.4
 			goal = to + dir * k
-		if solid(goal):
-			goal = nearest_free(to)
-	var start := nearest_free(from)
-	if clear_line(start, goal):
+		if solid(goal, team):
+			goal = nearest_free(to, team)
+	var start := nearest_free(from, team)
+	if clear_line(start, goal, team):
 		return PackedVector2Array([goal])
-	var raw := grid.get_point_path(Vector2i(start), Vector2i(goal), true)
+	var raw := (ways if team == DB.PLAYER else grid).get_point_path(Vector2i(start), Vector2i(goal), true)
 	if raw.size() < 2:
 		return PackedVector2Array([goal]) if raw.size() == 1 else PackedVector2Array()
 	# pull the string tight: keep only the corners we need
@@ -1156,7 +1276,7 @@ func find_path(from: Vector2, to: Vector2) -> PackedVector2Array:
 	while i < raw.size() - 1:
 		var j := mini(i + 1, raw.size() - 1)
 		var hop := 2
-		while i + hop < raw.size() and hop <= 32 and clear_line(at, raw[i + hop]):
+		while i + hop < raw.size() and hop <= 32 and clear_line(at, raw[i + hop], team):
 			j = i + hop
 			hop += 3
 		out.append(raw[j])
@@ -1829,6 +1949,8 @@ func _forget(e: Entity) -> void:
 	e.dead = true
 	ents.erase(e)
 	by_id.erase(e.id)
+	if e.is_building and e.d.has("wall"):
+		walls -= 1
 	if e.hkey >= 0:
 		_cells[e.team][e.hkey].erase(e)
 	e.crowd_cell.erase(e)
@@ -2262,24 +2384,33 @@ func _land() -> void:
 				i += 1
 		if Run.hero != "":
 			spawn_unit(DB.PLAYER, Run.hero, nearest_free(START + Vector2(4.5, 4.0)))
+		if begin.has("walls"):
+			_first_walls()
 		for t in begin.get("buildings", []):
 			place_building(DB.PLAYER, t, find_spot(t, START + Vector2(8, -7), 12.0))
 	else:
 		# The main Keep first, then the biggest, so that anything that no longer fits is
 		# small and easy to move
 		var list := Run.saved_buildings.duplicate()
-		var order := func(s): return 1000.0 if s.type == "keep" and s.off == Vector2.ZERO else DB.BUILDINGS[s.type].size * 100.0 - minf(s.off.length(), 99.0)
+		var order := func(s): return 1000.0 if s.type == "keep" and s.off == Vector2.ZERO else (0.0 if DB.BUILDINGS[s.type].has("wall") else DB.BUILDINGS[s.type].size * 100.0) - minf(s.off.length(), 99.0)
 		list.sort_custom(func(a, b): return order.call(a) > order.call(b))
 		var rallies := []
+		var unfit := 0
 		for s in list:
 			var at := _landing_spot(s.type, START + s.off)
 			if at == Vector2.INF:
+				if s.type in ["wall", "gate"]:
+					Run.gold += DB.BUILDINGS.wall.gold + (DB.GATE.gold if s.type == "gate" else 0)
+					Run.wood += DB.BUILDINGS.wall.wood + (DB.GATE.wood if s.type == "gate" else 0)
+					unfit += 1
 				continue
 			var b := place_building(DB.PLAYER, s.type, at, s.progress)
 			b.hp = b.max_hp * minf(1.0, s.hp + 0.35)
 			came[s.get("was", 0)] = b.id
 			if s.has("rally"):
 				rallies.append([b, s])
+		if unfit > 0:
+			message.emit.call_deferred("%d pieces of wall don't fit on this land. You get their price back" % unfit, Color("ffc04d"))
 		for x in rallies:
 			_carry_rally(x[0], x[1])
 		var i := 0
@@ -2288,7 +2419,7 @@ func _land() -> void:
 		var ahead := (Vector2(SIZE, SIZE) / 2 - START).normalized()
 		var edge := 8.0
 		for b in ents:
-			if b.team == DB.PLAYER and b.is_building:
+			if b.team == DB.PLAYER and b.is_building and not b.d.has("wall"):
 				edge = maxf(edge, (b.pos - START).dot(ahead) + b.size * 0.7)
 		var front := START + ahead * (minf(edge, 20.0) + 6.0)
 		var foes := ents.filter(func(e): return e.team == DB.ENEMY)
@@ -2319,6 +2450,17 @@ func _land() -> void:
 				e.lift = 45.0
 			else:
 				e.position_lift = 45.0
+
+
+## The Masons bring a corner of wall towards the middle of the land, with a gate in each half.
+func _first_walls() -> void:
+	var out := (Vector2(SIZE, SIZE) / 2 - START).sign()
+	for side in 2:
+		for i in 7:
+			var off := Vector2(11.5, 11.5 - 2.0 * i) if side == 0 else Vector2(11.5 - 2.0 * i, 11.5)
+			var at := _landing_spot("wall", START + off * out)
+			if at != Vector2.INF and (side == 0 or i > 0):
+				place_building(DB.PLAYER, "gate" if i == 4 else "wall", at)
 
 
 ## A rally point keeps its place beside the building. One on a mine or a tree looks for another of its kind.
@@ -2381,6 +2523,13 @@ func _parking(u: Unit, home: Vector2, parked: Array, foes: Array) -> Vector2:
 ## Where a carried building comes down: its old place if that is free, on the map and
 ## away from the hive, otherwise the nearest place towards home.
 func _landing_spot(type: String, want: Vector2) -> Vector2:
+	if DB.BUILDINGS[type].has("wall"):         # a wall somewhere else is no use to anybody
+		var place := snap(type, want)
+		for n in nodes.duplicate():
+			var v: Vector2 = (n.pos - place).abs()
+			if n.kind == "wood" and maxf(v.x, v.y) < 1.5:
+				remove_node3(n)
+		return place if can_place(type, place) else Vector2.INF
 	want = want.clamp(Vector2(8, 8), Vector2(SIZE - 8, SIZE - 8))
 	var hive := ents.filter(func(e): return e.team == DB.ENEMY)
 	while want.distance_to(START) > 2.0 and hive.any(func(e): return e.pos.distance_to(want) < 17.0):

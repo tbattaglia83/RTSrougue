@@ -17,6 +17,9 @@ extends RefCounted
 ##       "cancel"   u unfinished buildings: takes the first one down for a 75% refund
 ##       "lift"     no fields. The host's counts at once, guests need more than half of all players
 ##       "fly"      i 0 or 1: which of the two lands comes next (see World.decide)
+##       "walls"    u Villagers, x y to x2 y2, q     a line of wall round one corner
+##       "gate"     u pieces of wall                 turns them into gates
+##       "tear"     u pieces of wall and gates       half the price comes back
 ##       "gift"     p one of the items to choose from after a land
 ##       "ping"     x y, i 0 = attack here, 1 = help
 ##       "learn"    p a power the horn can learn now
@@ -111,6 +114,21 @@ static func run(w: World, player: int, cmd: Variant) -> bool:
 			bs.sort_custom(func(a, b): return a.queue.size() > b.queue.size())
 			bs[0].cancel_last()
 			return true
+		"walls":
+			var a: Variant = point(cmd)
+			var b: Variant = point({x = cmd.get("x2"), y = cmd.get("y2")})
+			var q: Variant = _whole(cmd.get("q", 0), 0, 1)
+			var ws := units(w, cmd).filter(func(u): return u.is_worker() and u.orders.size() < MAX_QUEUE)
+			return a != null and b != null and q != null and not ws.is_empty() and w.order_walls(a, b, ws, q == 1)
+		"gate", "tear":
+			var any := false
+			for b in buildings(w, cmd):
+				if not (w.make_gate(b) if cmd.k == "gate" else w.tear_down(b)):
+					if cmd.k == "gate" and b.type == "wall":
+						break
+					continue
+				any = true
+			return any
 		"cancel":
 			for b in buildings(w, cmd):
 				if b.progress < 1.0:

@@ -738,7 +738,7 @@ static func finish(w: World, bytes: PackedByteArray) -> bool:
 		w.came[was] = b.get_u16()
 	var ok := _unpack(w, b)
 	for i in World.SIZE * World.SIZE:
-		w.grid.set_point_solid(Vector2i(i % World.SIZE, i / World.SIZE), (solid[i >> 3] >> (i & 7)) & 1 == 1)
+		w.block(Vector2i(i % World.SIZE, i / World.SIZE), (solid[i >> 3] >> (i & 7)) & 1 == 1)
 	return ok
 
 

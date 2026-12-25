@@ -69,7 +69,7 @@ func _square(p: Vector2) -> Vector2i:
 
 ## Has it found something to attack?
 func found() -> bool:
-	return known.values().any(func(k): return k.building or k.type == "villager")
+	return known.values().any(func(k): return (k.building and not DB.BUILDINGS[k.type].has("wall")) or k.type == "villager")
 
 
 ## Where a scout at `from` should go next: long unseen, not far, and with some luck. Squares with a known
@@ -155,7 +155,7 @@ func targets(only_rigs := false) -> Array:
 		if k.type == "villager":
 			worth = 1.5
 		elif k.building and not only_rigs:
-			worth = 3.0 if k.type == "keep" else (2.0 if DB.BUILDINGS[k.type].has("trains") else 1.0)
+			worth = 3.0 if k.type == "keep" else 0.0 if DB.BUILDINGS[k.type].has("wall") else (2.0 if DB.BUILDINGS[k.type].has("trains") else 1.0)
 		if worth > 0.0:
 			out.append({pos = k.pos, score = worth / (4.0 + guard(k.pos))})
 	out.sort_custom(func(a, b): return a.score > b.score)

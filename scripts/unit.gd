@@ -530,7 +530,7 @@ func _walk_round(t: Entity, p: Vector2, dt: float) -> bool:
 		return false
 	var far := t.radius + radius * 3.0 + attack_range() * 0.6      # behind the backs of those who stand there already
 	var next := t.pos + Vector2.from_angle(here + clampf(left, -0.5, 0.5)) * far
-	if not w.clear_line(pos, next):
+	if not w.clear_line(pos, next, team):
 		return false
 	var v := next - pos
 	moving = true
@@ -886,6 +886,32 @@ func face(p: Vector2) -> void:
 				facing = aim
 
 
+var breach: Variant = null       # the piece of wall that an orc has to get through
+var breach_t := 0.0
+
+
+## Knocks on the wall. Any piece within reach will do, so that a crowd doesn't queue at one.
+func _break_in(dt: float) -> void:
+	breach_t += dt
+	if breach_t > 6.0:               # maybe there is another way by now
+		breach_t = 0.0
+		breach = null
+		path_goal = Vector2.INF
+		return
+	var t: Entity = breach
+	for e in w.near(pos, attack_range() + 2.0, DB.PLAYER):
+		if e.is_building and e.d.has("wall") and dist_to(e) < dist_to(t):
+			t = e
+	if dist_to(t) <= attack_range() and can_hit(t):
+		face(t.pos)
+		if cd <= 0:
+			cd = maxf(cd, -dt) + st.rate / haste()
+			recoil = 1.0
+			w.attack(self, t)
+	else:
+		step_to(breach.pos, attack_range() + radius + breach.radius - 0.1, dt)
+
+
 ## Walks towards goal. Returns true once within `stop` of it (or as near as it can get).
 func step_to(goal: Vector2, stop: float, dt: float) -> bool:
 	var dist := pos.distance_to(goal)
@@ -894,11 +920,24 @@ func step_to(goal: Vector2, stop: float, dt: float) -> bool:
 	var spd := speed()
 	if spd <= 0:
 		return false
+	if breach != null and not Entity.ok(breach):
+		breach = null
+		path_goal = Vector2.INF
+	if breach != null and goal != breach.pos:
+		_break_in(dt)
+		return false
 	var next := goal
 	if not air:
 		if path_goal == Vector2.INF or (path_goal.distance_to(goal) > maxf(1.0, dist * 0.15) and repath_t <= 0):
 			if w.take_path_budget():
-				path = w.find_path(pos, goal)
+				if team == DB.ENEMY and w.walls > 0 and breach == null and not is_worker():
+					breach = w.wall_between(pos, goal)
+					if breach != null and st.dmg <= 0:      # it can't knock: it goes back to where it came from
+						breach = null
+						if orders.size() > 1:
+							orders.pop_front()
+							return false
+				path = w.find_path(pos, goal, team)
 				path_i = 0
 				path_goal = goal
 				repath_t = 0.4 + randf() * 0.2
@@ -919,7 +958,7 @@ func step_to(goal: Vector2, stop: float, dt: float) -> bool:
 	aim = facing
 	_shift(dir * step)
 	# a long way to go: the next steps are the same, without thinking
-	if v.length() > step * 6.0 and dist - stop > step * 6.0 and (air or not w.solid(pos + dir * step * 3.0)):
+	if v.length() > step * 6.0 and dist - stop > step * 6.0 and (air or not w.solid(pos + dir * step * 3.0, team)):
 		stride = dir * step
 	# stuck: repath, or give up when already close
 	stuck_t += dt * (4.0 if stride != Vector2.ZERO else 1.0)
@@ -937,17 +976,17 @@ func _shift(v: Vector2) -> void:
 	var to := pos + v
 	if air:
 		pos = to.clamp(Vector2(2, 2), Vector2(World.SIZE - 2, World.SIZE - 2))
-	elif not w.solid(to) or w.solid(pos):
+	elif not w.solid(to, team) or w.solid(pos, team):
 		pos = to
-	elif not w.solid(Vector2(to.x, pos.y)):
+	elif not w.solid(Vector2(to.x, pos.y), team):
 		pos.x = to.x
-	elif not w.solid(Vector2(pos.x, to.y)):
+	elif not w.solid(Vector2(pos.x, to.y), team):
 		pos.y = to.y
 
 
 func _separate() -> void:
-	if not air and w.solid(pos):
-		pos = pos.move_toward(w.nearest_free(pos), 0.25)
+	if not air and w.solid(pos, team):
+		pos = pos.move_toward(w.nearest_free(pos, team), 0.25)
 		return
 	if sieged or inside or (order_kind() == "gather" and not in_line):
 		return

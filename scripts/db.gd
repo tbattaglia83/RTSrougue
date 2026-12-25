@@ -72,7 +72,10 @@ const BUILDINGS := {
 		sight = 14, gold = 90, wood = 30, time = 22.0, height = 3.6, scan = 45.0},
 	"catapult": {name = "Catapult post", role = "defence", desc = "Lobs rocks at ground targets far away, but can't hit anything closer than 4. Needs a Barracks.", hp = 380, armor = 1, size = 2, sight = 11,
 		gold = 110, wood = 45, time = 20.0, dmg = 42, range = 13.0, min_range = 4.0, rate = 3.2, splash = 2.0, proj = "mortar", needs = "barracks", height = 2.0},
-	"barricade": {name = "Barricade", desc = "Planks, spite and a horn call. Falls over by itself after a while.", hp = 420, armor = 2, size = 2, sight = 5, height = 1.8},
+	"wall": {name = "Wall", desc = "Keeps orcs out and opinions in. Drag to place a line. A piece can be made into a gate.", hp = 520, armor = 3, size = 2, sight = 4,
+		gold = 15, wood = 10, time = 5.0, height = 1.9, wall = true},
+	"gate": {name = "Gate", desc = "Opens for your side only. The orcs have to knock, and they knock with axes.", hp = 460, armor = 3, size = 2, sight = 5, height = 2.2, wall = true},
+	"barricade": {name = "Barricade", wall = true, desc = "Planks, spite and a horn call. Falls over by itself after a while.", hp = 420, armor = 2, size = 2, sight = 5, height = 1.8},
 	# --- enemy ---
 	"great_hall": {name = "Great hall", role = "producer", desc = "Where the warlord eats, shouts and keeps his best chest. It is yours when the hall falls.", hp = 1500, armor = 2, size = 5, sight = 10, height = 3.4},
 	"war_tent": {name = "War tent", role = "producer", desc = "Orcs walk out of it. Nobody has seen that many walk in.", hp = 650, armor = 1, size = 3, sight = 9, height = 1.8},
@@ -182,6 +185,10 @@ const ITEMS := {
 	"orbital": {name = "Angry Weather", tier = 2, grows = true, desc = "Every 12s lightning hits an enemy in sight for 85 damage. A circle warns a second ahead, which is only polite."},
 	"contagion": {name = "Showing Off", tier = 2, roles = ["light"], desc = "When a light unit kills something, friends within 5 attack 60% faster and move 35% faster for 4s."},
 }
+
+## What it costs to turn a piece of wall into a gate, on top of the wall. `gold` is not in the entry above,
+## because a Villager can't build one directly.
+const GATE := {gold = 40, wood = 20}
 
 const CHESTS := {
 	"small": {name = "Village Chest", model = "chest_small", cost = 60, odds = [0.8, 0.19, 0.01], color = Color("e8b878")},

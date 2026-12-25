@@ -22,7 +22,7 @@ func build(world: World) -> void:
 	for i in World.SIZE:
 		for e in 4:
 			for c in [Vector2i(i, e), Vector2i(i, World.SIZE - 1 - e), Vector2i(e, i), Vector2i(World.SIZE - 1 - e, i)]:
-				w.grid.set_point_solid(c, true)
+				w.block(c, true)
 	if w.fx.enabled:
 		Models.light(w, w.stage)
 	# at home everything has its fixed place, so that a base that flies in always fits
