@@ -204,7 +204,7 @@ func _ready() -> void:
 
 func _new(w: World, c: Controls, hud: Hud) -> void:
 	Run.hero = "marshal"
-	Run.hero_xp = 100.0
+	Run.hero_xp = 150.0
 	var h := w.spawn_unit(0, "marshal", w.nearest_free(World.START + Vector2(13, 6)))
 	for i in 4:
 		w.spawn_unit(0, "wizard", w.nearest_free(World.START + Vector2(16, 7)))
@@ -244,3 +244,19 @@ func _new(w: World, c: Controls, hud: Hud) -> void:
 			w.kill(e, null)
 	await wait(5.0)
 	await snap("new_gift")
+	# everyone new in one fight, close by, in front of a wall that runs north to south
+	c.focus = World.START + Vector2(16, -8)
+	c.zoom = 20.0
+	Run.hero_xp = 900.0
+	for t in [["marshal", 0, 13, -8], ["ranger", 0, 12, -5], ["archmage", 0, 12, -10], ["wizard", 0, 13, -4], ["shaman", 1, 20, -8], ["shaman", 1, 20, -5], ["tusker", 1, 18, -7], ["raider", 1, 18, -9], ["goblin", 1, 18, -5]]:
+		var u := w.spawn_unit(t[1], t[0], World.START + Vector2(t[2], t[3]))
+		if u.ability != "":
+			u.ability_cd = 0.0
+	w.reveal_all()
+	hud.visible = false
+	for i in 6:
+		await wait(0.45)
+		if i == 1:
+			for u in w.mine().filter(func(e): return not e.is_building and e.ability in ["cold", "storm", "volley", "rousing"]):
+				u.use_ability()
+		await snap("new_fight_%d" % i)

@@ -324,12 +324,14 @@ func _workers() -> void:
 			r.orders = []
 		if r.orders.is_empty():
 			var keep := w.main_core()
+			if keep == null:            # the last one has fallen
+				return
 			var n := w.nearest_node(keep.pos, "gold", 24.0)
 			if n == null:
 				n = w.nearest_node(keep.pos, "gold", 60.0)
 			if n:
 				r.give({k = "gather", n = n, kind = "gold", at = n.pos})
-		elif on_flux < want_flux and r.order_kind() == "gather" and r.orders[0].kind == "gold" and r.cargo == 0:
+		elif w.main_core() != null and on_flux < want_flux and r.order_kind() == "gather" and r.orders[0].kind == "gold" and r.cargo == 0:
 			var f := w.nearest_node(w.main_core().pos, "wood", 24.0)
 			if f:
 				r.give({k = "gather", n = f, kind = "wood", at = f.pos})

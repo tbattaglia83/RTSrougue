@@ -1967,7 +1967,8 @@ func _maps() -> void:
 					note.call("landmarks", "%s no %s" % [tag, m])
 			for b in w.land.bridges:
 				for k in range(-4, 5):
-					if w.grid.is_point_solid(Vector2i(b.p + Vector2.from_angle(b.a) * k)):
+					var step: Vector2 = b.p + Vector2.from_angle(b.a) * k
+					if Rect2(4, 4, 120, 120).has_point(step) and w.grid.is_point_solid(Vector2i(step)):      # the rim is always shut
 						note.call("bridges", tag)
 						break
 			if sd < 3:
@@ -2517,7 +2518,7 @@ func _features() -> void:
 	# the hero flies along, also when it is dead at lift-off
 	await arena()
 	Run.hero = "marshal"
-	Run.hero_xp = 80.0
+	Run.hero_xp = 120.0
 	w.kill(w.place_building(DB.ENEMY, "great_hall", Vector2(90.5, 40.5)), null)
 	await next_stage()
 	ok("The hero comes along to the next land", w.hero() != null and Run.hero_level() == 3)
@@ -2628,7 +2629,7 @@ func _features() -> void:
 	SaveGame.path = "user://run_test.sav"
 	await arena()
 	Run.hero = "marshal"
-	Run.hero_xp = 80.0
+	Run.hero_xp = 120.0
 	Run.items = {scope = 2}
 	w.place_building(DB.PLAYER, "wall", World.START + Vector2(8.5, 0.5))
 	w.place_building(DB.PLAYER, "cottage", World.START + Vector2(-7.5, 5.5))
