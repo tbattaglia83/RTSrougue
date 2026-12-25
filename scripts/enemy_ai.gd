@@ -10,7 +10,7 @@ const COURIER_GAP := 70.0
 const SCOUT_GAP := 50.0     # between scouts once the player is found
 const SEARCH_GAP := 14.0    # and before that
 const PATIENT_SEARCH := 90.0 # after waiting this long the whole wave goes looking
-const PATIENCE := 720.0    # seconds on one stage before the hive boils over
+const PATIENCE := 600.0    # seconds on one stage before the hive boils over
 
 var w: World
 var memory := HiveMemory.new()

@@ -30,6 +30,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # the part of CHANGES.md about this version, then how to start the game
+          awk -v v="## $GITHUB_REF_NAME" '$0 == v {on = 1; next} /^## / {on = 0} on' CHANGES.md > notes.md
+          echo "**How to play:** download RTSRougue-windows.zip, unzip it and start RTSRougue.exe. Windows may warn about an unknown publisher: choose More info, then Run anyway. Everyone in a co-op game needs the same version." >> notes.md
           gh release create "$GITHUB_REF_NAME" build/RTSRougue-windows.zip --verify-tag \
             --title "RTSRougue $GITHUB_REF_NAME" \
-            --notes "Download RTSRougue-windows.zip, unzip it and start RTSRougue.exe. Windows may warn about an unknown publisher: choose More info, then Run anyway. Everyone in a co-op game needs the same version."
+            --notes-file notes.md

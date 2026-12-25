@@ -33,13 +33,15 @@ func _ready() -> void:
 	add_child(main)
 	# sizes from small to large: Windows may keep the size of a window that covered the whole screen
 	for s in sizes:
-		for scene in ["fight", "boss"] if what == "all" else ["fight" if what == "hud" else what]:
+		for scene in ["fight", "boss"] if what == "all" else ["fight" if what in ["hud", "lines"] else what]:
 			await _setup(scene)
 			get_window().size = Vector2i(int(s.get_slice("x", 0)), int(s.get_slice("x", 1)))
 			# off the screen, out of the way of whoever is using the PC; PERF_HERE=1 shows it
 			get_window().position = DisplayServer.screen_get_position() if OS.has_environment("PERF_HERE") else Vector2i(9000, 9000)
 			await get_tree().create_timer(WARM).timeout
-			if what == "hud":
+			if what == "lines":
+				await _lines()
+			elif what == "hud":
 				await _compare()
 			else:
 				await _measure(scene)
@@ -95,6 +97,22 @@ func _process(delta: float) -> void:
 	var keep: Variant = w.main_core()
 	if keep:
 		keep.hp = keep.max_hp
+
+
+## What the dark lines around soldiers cost, switched on and off by turns.
+func _lines() -> void:
+	var rid := get_viewport().get_viewport_rid()
+	var t := [[], []]
+	for turn in 24:
+		Look.outline(turn % 2 == 1)
+		for i in 5:
+			await RenderingServer.frame_post_draw
+		for i in 12:
+			await RenderingServer.frame_post_draw
+			t[turn % 2].append(RenderingServer.viewport_get_measured_render_time_gpu(rid))
+	for x in t:
+		x.sort()
+	print("lines, graphics card: off %.2f ms, on %.2f ms (fastest tenth %.2f and %.2f)" % [t[0][t[0].size() / 2], t[1][t[1].size() / 2], t[0][t[0].size() / 10], t[1][t[1].size() / 10]])
 
 
 func _compare() -> void:

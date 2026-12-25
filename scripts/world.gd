@@ -1757,7 +1757,7 @@ func _enemy_died(e: Entity) -> void:
 
 ## A champion always leaves something: a chest or a purse.
 func _champion_died(e: Unit) -> void:
-	if e.bandit or twist == "fair" or randf() < 0.5:
+	if e.bandit or twist == "fair" or randf() < 0.25:
 		_free_chest("small", nearest_free(e.pos)).known = true
 		message.emit("%s is no more, and left a chest" % e.title(), Color("ffc04d"))
 	else:

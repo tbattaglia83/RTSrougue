@@ -1,7 +1,7 @@
 extends Node
 ## Pictures of the interface in the states that matter: godot --audio-driver Dummy --resolution 1920x1080
 ##   res://tests/ui_shot.tscn -- <out_dir> [name ...]
-## Names: chest, item, many, one, train, attack, advice, tips, news, south, settings, cleared, lift, lost, won; lobby only by itself
+## Names: queues, keep, chest, item, many, one, train, attack, advice, tips, news, south, settings, cleared, lift, lost, won; lobby only by itself
 
 var out := ""
 var main: Node
@@ -86,6 +86,26 @@ func _ready() -> void:
 		c.select([b])
 		await wait(1.5)
 		await snap("train")
+	if want.call("queues"):     # several buildings at once, with each size of the map
+		for i in 2:
+			w.building_finished(w.place_building(0, "barracks", w.find_spot("barracks", World.START + Vector2(-9, 9))))
+		var makers: Array = w.mine("barracks") + w.mine("keep") + w.mine("smithy")
+		Run.gold = 3000
+		Run.wood = 900
+		for b in w.mine("barracks"):
+			for t in ["crossbow", "footman", "friar"]:
+				b.train(t)
+		w.main_core().train("villager")
+		c.select(makers)
+		for i in 3:
+			Settings.change("map", i)
+			await wait(0.6)
+			await snap("queues_%d" % i)
+		c.select(w.mine("barracks"))
+		await wait(0.4)
+		Settings.change("map", 1)
+		await wait(0.4)
+		await snap("queues_few")
 	if want.call("attack"):
 		hud.banner("The horde is attacking", "They come from the north. Follow the red arrow.")
 		hud.alert("Not enough gold")
@@ -121,6 +141,9 @@ func _ready() -> void:
 		hud.toggle_pause()
 		await wait(0.3)
 		await snap("pause")
+		hud.ask_to_quit(true)
+		await wait(0.2)
+		await snap("quit")
 		hud.open_settings()
 		await wait(0.3)
 		await snap("settings")
@@ -143,6 +166,11 @@ func _ready() -> void:
 			await wait(9.0)
 			await snap("landing")
 			w = main.world
+	if want.call("keep"):
+		w.building_finished(w.main_core())
+		w.kill(w.main_core(), null)
+		await wait(1.5)
+		await snap("keep")
 	if "won" in names:
 		main._run_over(true)
 		await wait(3.2)

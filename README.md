@@ -12,7 +12,7 @@ Made with Godot 4.8. The art and icons are made by scripts in `tools/`. The soun
 - **Watch the orcs.** They earn gold too, and send Loot runners to buy the same chests. Kill a Loot runner to take its gold.
 - **Look around.** The lands hold a travelling merchant, a hungry shrine, prisoners in cages, a broken catapult, a bandit camp and a lost treasure cart. Named champions lead the orcs.
 - **Clear the stage.** Destroy every Great hall and War tent, choose which of two lands comes next, then press LIFT OFF. Buildings, units, resources and items come with you.
-- **Don't lose your last Keep.** That ends the run.
+- **Don't lose your last Keep.** You then have 60 seconds to finish another one, or the run ends.
 
 | Control | What it does |
 | --- | --- |

@@ -1,4 +1,4 @@
-# Handoff, 24 December 2026
+# Handoff, 25 December 2026
 
 The game runs from this commit, start to finish. Open the folder in Godot 4.8 and press play. `CLAUDE.md` explains the code, `README.md` the tools and builds.
 
@@ -15,6 +15,7 @@ Push a version tag (`git tag -a v0.1.1 -m "..." && git push origin v0.1.1`) and 
 
 ## Balance
 Goal on Standard: the bot wins half to two thirds of runs, 5-9 minutes a stage.
+- 25 December 2026, version 0.3.0: Standard 5 of 6 won (seeds 301-306). Lands 3 to 5 now fight back: they start with more orcs and gold, and orc patience ends after 10 minutes. They last 3 to 14 minutes for the bot, before that often 1 to 2. Fewer chests (about 45 to 60 items at the end), every item about half as strong again.
 - 24 December 2026, evening, with calls for help and the smoother curve: Standard 10 of 16 won (seeds 151-166), stage 1 about 6:54, lost on stage 4 (3), stage 5 (1) and at the boss (2), no stall. Calm 7 of 8, Brutal 1 of 8. On Calm stages 3 to 5 are over in about 3 minutes. The joined version 0.2.0 the same night: 9 of 12 (seeds 201-212), no crash, a won run takes 24 to 31 minutes. `boss_test`'s scripted armies lose nearly always, because they have few items; whole runs usually beat the boss. Batches of 16 swing a lot (4 to 10 wins with similar numbers), so don't tune on one.
 - What decides a run is the race for chests, not the size of the orc army: a fifth fewer orcs changed nothing while chests cost 2 gold for each old credit. `Run.CHEST_GOLD` (now 1.5) and `EnemyAI.MONEY_PER_GOLD` are the strong levers.
 - Idle units within `World.HELP_R` (12) of a friend that is hit join in and go back afterwards, on both sides; hold position, workers and dug-in wagons stay. Orcs only go for an attacker one of them can see.
@@ -22,7 +23,7 @@ Goal on Standard: the bot wins half to two thirds of runs, 5-9 minutes a stage.
 - Crash found: `AudioServer.set_bus_send()` while sounds play crashes Godot 4.8 (proven alone, 3 of 3). `sfx.gd` called it for every sound. Probably the cause of 3 crashes in 48 bot runs; none in the 56 runs after the fix.
 - The hive plays under its own fog of war (`scripts/hive_memory.gd`): it scouts, leans its unit mix against the army it has seen and attacks the weakest place it knows. Tim wants it on the same footing as the player, so it is not told where the ship landed or where chests are: scouts search the map, and attacks wait until it has found something (at most 90 s, then the wave goes looking). It finds the base after 20 to 140 s (`tests/find_time.tscn -- <stage>`). The exception is the boss, which walks to your Keep.
 - Decided by Tim: the enemy's timer starts over every stage. One that climbs over the whole run may come later.
-- A mined-out stage used to freeze for ever. Two things stop that: a gold mine that has run dry still gives a trickle, and after 12 minutes on a stage the hive boils over (`EnemyAI.PATIENCE`, `rage()`). No freeze in 21 runs since.
+- A mined-out stage used to freeze for ever. Two things stop that: a gold mine that has run dry still gives a trickle, and after 10 minutes on a stage the hive boils over (`EnemyAI.PATIENCE`, `rage()`). No freeze in 21 runs since.
 - Still a guess: difficulty for three players (`DB.PER_FRIEND`), and anything a person would feel.
 - Run: `godot --headless --fixed-fps 30 --path . res://tests/autoplay.tscn -- seed=11 diff=1 runs=8`
 

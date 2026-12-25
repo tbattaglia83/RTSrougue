@@ -442,6 +442,7 @@ func _fight() -> void:
 	# losing
 	said = [[], []]
 	host.events.open()
+	Run.items.erase("second_wind")       # nobody walks home from this
 	for b in host.mine("villager") + host.mine("keep"):
 		host.kill(b, null)
 	host.events.close()
