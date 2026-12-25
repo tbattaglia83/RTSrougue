@@ -80,7 +80,7 @@ var look: UnitLook           # moves a sculpted model; the old ones move their p
 func setup(world: World, team_: int, type_: String, at: Vector2) -> void:
 	super(world, team_, type_, at)
 	radius = d.radius
-	room = d.get("room", radius)
+	room = d.get("room", radius if is_worker() else minf(radius * 1.25, World.SMALL))
 	height = 1.5 if radius < 0.9 else 2.0
 	home = at
 	stuck_pos = at
@@ -339,7 +339,7 @@ func tick(dt: float) -> void:
 	still_t = 0.0 if moving else still_t + all
 	moving = false
 	if still_t > 2.0 and hp < max_hp:
-		hp = minf(max_hp, hp + max_hp * 0.015 * Run.count(team, "dig_in") * all)
+		hp = minf(max_hp, hp + max_hp * 0.025 * Run.count(team, "dig_in") * all)
 	if summon:
 		life -= all
 		if life <= 0:
@@ -510,7 +510,8 @@ func _aid(dt: float) -> void:
 		if e != self and not e.is_building and e.shield <= e.st.shield and w.time - e.last_hit < 3.0 and (best == null or e.pos.distance_to(pos) < best.pos.distance_to(pos)):
 			best = e
 	if best != null:
-		best.shield = best.st.shield + 15.0 * Run.count(team, "emitter")
+		best.shield = best.st.shield + 25.0 * Run.count(team, "emitter")
+		w.show_item("emitter", best, team)
 		best.shield_t = 7.0
 		aid_t = 6.0
 		w.fx.tracer(center(), best.center(), Color("ffe08a"), 0.12, Fx.RIBBON)
@@ -781,7 +782,7 @@ func use_ability() -> bool:
 			for i in 6:
 				var t: Entity = foes[i % foes.size()]
 				w.rocket(self, t, 0.08 * i)
-	ability_cd = DB.ABILITIES[ability].cd * pow(0.86, Run.count(team, "capacitor"))
+	ability_cd = DB.ABILITIES[ability].cd * pow(0.8, Run.count(team, "capacitor"))
 	Sfx.ability(self)
 	return true
 

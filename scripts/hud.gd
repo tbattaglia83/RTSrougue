@@ -915,7 +915,7 @@ func _collect_actions() -> Dictionary:
 			for i in seen.size():
 				var id: String = seen[i]
 				var ab: Dictionary = DB.ABILITIES[id]
-				out[keys[i]] = {icon = id, tint = UI.GOLD, tip = "[b]%s[/b]\n%s\n[color=#6f4f2f]Recharge: %.1fs[/color]" % [ab.name, ab.desc, ab.cd * pow(0.86, Run.count(DB.PLAYER, "capacitor"))], ability = id, run = c.use_ability.bind(id)}
+				out[keys[i]] = {icon = id, tint = UI.GOLD, tip = "[b]%s[/b]\n%s\n[color=#6f4f2f]Recharge: %.1fs[/color]" % [ab.name, ab.desc, ab.cd * pow(0.8, Run.count(DB.PLAYER, "capacitor"))], ability = id, run = c.use_ability.bind(id)}
 	elif not bs.is_empty():
 		var ready := bs.filter(func(b): return b.progress >= 1.0)
 		var trains := []
@@ -1870,6 +1870,7 @@ func _on_run_over(_won: bool) -> void:
 
 
 func _on_item(id: String, enemy: bool) -> void:
+	w.show_who(id, int(enemy))
 	if enemy:
 		_flash_hive(id)
 		return

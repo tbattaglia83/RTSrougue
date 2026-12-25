@@ -25,7 +25,7 @@ func _draw() -> void:
 			continue
 		var hurt: bool = e.hp < e.max_hp - 0.5
 		var building: bool = e.is_building and (e.progress < 1.0 or not e.queue.is_empty()) and e.team == DB.PLAYER
-		if not (hurt or e.selected or building or is_instance_valid(c.hover) and c.hover == e or e.type == "runner" or (e is Unit and e.champ != "")):
+		if not (hurt or building or is_instance_valid(c.hover) and c.hover == e or e.type == "runner" or (e is Unit and e.champ != "")):
 			continue
 		var p := cam.unproject_position(e.position + Vector3(0, e.height + 0.6, 0))
 		if not view.has_point(p):

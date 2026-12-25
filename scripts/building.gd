@@ -96,7 +96,7 @@ func cancel_at(i: int) -> void:
 func train_time() -> float:
 	if queue.is_empty():
 		return 1.0
-	return DB.info(queue[0]).time * (pow(0.88, Run.count(team, "turbine")) if DB.UNITS.has(queue[0]) else 1.0)
+	return DB.info(queue[0]).time * (pow(0.82, Run.count(team, "turbine")) if DB.UNITS.has(queue[0]) else 1.0)
 
 
 func tick(dt: float) -> void:
@@ -119,7 +119,10 @@ func tick(dt: float) -> void:
 			if DB.RESEARCH.has(got):
 				w.research_done(got, self)
 			else:
-				for i in 2 if w.comes_as_pair(team, got) else 1:
+				var pair := w.comes_as_pair(team, got)
+				if pair:
+					w.show_item("two_for_one", self, team)
+				for i in 2 if pair else 1:
 					_finish_unit(got)
 	pulse_t -= dt
 	if pulse_t <= 0:

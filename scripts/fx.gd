@@ -967,6 +967,24 @@ func cue(item: String, at: Vector3, team: int) -> void:
 	if not _room(1.0, rare):
 		return
 	match item:
+		"scope":                 # a weak spot
+			glyph(STAR, at + Vector3(0, 0.4, 0), 1.0, 0.28, Color("ffe23c"))
+		"salvo":
+			glyph(CLANG, at + Vector3(0, 0.3, 0), 0.85, 0.24, Color("ffa04a"))
+		"lucky_coin":
+			for i in 3:
+				glyph(TWINKLE, at + _around(0.4, 0.3), 0.3, 0.7, Color("ffcf3c"), 0.0, Vector3(0, 2.6, 0), 0.07 * i)
+		"leech":
+			for i in 2:
+				glyph(TWINKLE, at + _around(0.4, 0.2), 0.26, 0.6, Color("ff4a50"), 0.0, Vector3(0, 1.6, 0), 0.08 * i)
+		"emitter":
+			glyph(BUBBLE, at, 1.3, 0.5, Color("ffe08a"))
+		"veteran":
+			glyph(PILLAR, Vector3(at.x, 2.6, at.z), 2.6, 0.7, Color(Color("ffd060"), 0.6))
+			text(at + Vector3(0, 1.0, 0), "Tougher", Color("ffd060"))
+		"two_for_one":
+			glyph(STAR, at + Vector3(0, 0.6, 0), 1.2, 0.4, Color("ff9ad0"))
+			text(at + Vector3(0, 1.0, 0), "Twins!", Color("ffb0d8"))
 		"explodes":              # black powder: often, so small
 			for i in 2:
 				puff(true, Vector3(at.x, 0.5, at.z), _around(1.6, 1.4), 0.14, 0.4, 0.5, Color(0.14, 0.13, 0.14, 0.6))
@@ -991,6 +1009,13 @@ func cue(item: String, at: Vector3, team: int) -> void:
 		icons.append({p = at + Vector3(0, 0.8, 0), id = item, team = team, t = 0.0})
 
 
+## Someone has just got something from a new item.
+func gift(e: Entity) -> void:
+	mark(WAVE, e.pos, e.radius * 1.4 + 0.5, 0.7, World.GLOW[e.team])
+	for i in 3:
+		glyph(TWINKLE, e.position + _around(e.radius * 0.8, 0.4) + Vector3(0, 0.5, 0), 0.34, 0.9, Color("ffe27a"), 0.0, Vector3(0, 2.2, 0), 0.1 * i)
+
+
 ## Looks over everybody in sight once a frame: the one thing that stays with a unit (a flame on its back, a shield's
 ## rim or a thin ring at its feet, in this order), dust under a charge, and pieces that break off a building.
 ## Reads only what guests know too.
@@ -1008,6 +1033,8 @@ func _watch(delta: float) -> void:
 	var rings := 0
 	var g := _stay_glyphs.multimesh
 	var m := _stay_marks.multimesh
+	var lunch := [Run.count(0, "dig_in") > 0, Run.count(1, "dig_in") > 0]
+	var paste := [Run.count(0, "dressing") > 0, Run.count(1, "dressing") > 0]
 	var wheels := [Run.count(0, "gyro_treads") > 0, Run.count(1, "gyro_treads") > 0]
 	var fresh := 0
 	var fresh_at := Vector2.ZERO
@@ -1057,6 +1084,8 @@ func _watch(delta: float) -> void:
 			puff(true, e.position + Vector3(_dice.randf_range(-0.2, 0.2), 1.7, 0), _around(1.2, 2.6), 0.07, 0.05, 0.5, Color("fff6dc"), 9.0, 0.1)
 		if e.slow_t > 0.0 and e.moving and _dice.randf() < 0.5 * few:
 			puff(true, e.position + Vector3(0, 0.1, 0), _around(1.6, 2.2), 0.14, 0.12, 0.5, Color("5a3d22"), 11.0, 0.3)
+		if e.hp < e.max_hp - 1.0 and (paste[e.team] or lunch[e.team] and not e.moving) and _dice.randf() < 0.12 * few:      # it heals
+			glyph(TWINKLE, e.position + _around(0.4, 0.2) + Vector3(0, 0.9, 0), 0.24, 0.8, Color("7dff8a"), 0.0, Vector3(0, 1.4, 0))
 		if e.summon and _dice.randf() < 0.4 * few:
 			puff(false, e.position + _around(0.4, 0.5), Vector3(0, 2.2, 0), 0.25, 0.05, 0.8, World.GLOW[e.team])
 		if e.moving and not e.air:

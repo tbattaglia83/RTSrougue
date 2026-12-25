@@ -87,7 +87,7 @@ func tick(dt: float) -> void:
 		w.message.emit("The orcs have run out of patience. They get stronger every minute now, but they leave their base open", Color("ff6a5a"))
 		Sfx.play("war_shout")
 	_errands()
-	growth += (1.0 + 0.25 * rage()) * w.stage.rate * Run.diff().growth * Run.crowd() * 0.5 / pow(0.88, Run.count(DB.ENEMY, "turbine")) * (1.0 + w.time / 60.0 * 0.05)
+	growth += (1.0 + 0.25 * rage()) * w.stage.rate * Run.diff().growth * Run.crowd() * 0.5 / pow(0.82, Run.count(DB.ENEMY, "turbine")) * (1.0 + w.time / 60.0 * 0.05)
 	_grow()
 	_mine()
 	_shop()

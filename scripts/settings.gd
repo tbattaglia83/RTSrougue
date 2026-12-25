@@ -51,6 +51,7 @@ static func apply(key := "") -> void:
 	if key in ["", "quality"]:
 		var tree := Engine.get_main_loop() as SceneTree
 		tree.call_group("stage_light", "set_quality", value("quality"))
+		Look.outline(value("quality") > 0)
 	if key == "map":
 		(Engine.get_main_loop() as SceneTree).call_group("hud", "fit_map")
 

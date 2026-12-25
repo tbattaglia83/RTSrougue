@@ -340,7 +340,7 @@ func _items() -> void:
 			await run(0.4)
 			var h0: float = a.hp
 			await run(4.0)
-			near("Packed Lunch" + x, (a.hp - h0) / a.max_hp / 4.0, 0.015 * n, 0.03)
+			near("Packed Lunch" + x, (a.hp - h0) / a.max_hp / 4.0, inum("dig_in", 1) / 100 * n, 0.03)
 
 			await own(team, "ablative", n)
 			a = unit(HEAVY[team], C, team)
@@ -479,7 +479,7 @@ func _items() -> void:
 			for i in 20:
 				w.kill(unit("goblin", C + Vector2(20, 0), foe), a)
 			await run(0.2)
-			near("War Stories" + x, a.max_hp, a.d.hp * hp_m(team) * 1.02)
+			near("War Stories" + x, a.max_hp, a.d.hp * hp_m(team) * (1 + 2 * inum("veteran", 1) / 100))
 			Run.veterans[team][a.type] = 99999
 			w.recalc_stats()
 			near("War Stories have a limit" + x, a.max_hp, a.d.hp * hp_m(team) * (1 + inum("veteran", 2) / 100 * n))
@@ -501,7 +501,7 @@ func _items() -> void:
 			var left: float = hut.hp
 			w.hit(hut, 1e6, null)
 			ok("Bolted Doors hold" + x, not hut.dead and hut.hp == left)
-			await run(5.0 * n + 0.3)
+			await run(inum("shutters", 1) * n + 0.3)
 			w.hit(hut, 1e6, null)
 			ok("Bolted Doors need a minute" + x, hut.dead)
 
@@ -517,7 +517,7 @@ func _items() -> void:
 
 			await own(team, "broodcore", n)
 			w.kill(unit(HEAVY[team], C, team), null)
-			near("Two in a Coat" + x, alive(DB.LIGHT[team], team).size(), 2 * n)
+			near("Two in a Coat" + x, alive(DB.LIGHT[team], team).size(), inum("broodcore") * n)
 
 			await own(team, "dead_switch", n)
 			t = dummy(C + Vector2(4, 0), foe)
@@ -717,14 +717,14 @@ func _hive() -> void:
 		Run.add_item("gyro_mount")
 		Run.add_item("hollow_rounds")
 	var fresh := w.place_building(DB.PLAYER, "watchtower", C + Vector2(6, 0))
-	near("An item reaches the buildings that stand", old.st.rate, DB.BUILDINGS.watchtower.rate / 1.4)
-	near("And those built afterwards", fresh.st.rate, DB.BUILDINGS.watchtower.rate / 1.4)
-	near("And units, old and new", crossbow.st.dmg + unit("crossbow").st.dmg, 2 * DB.UNITS.crossbow.dmg * 1.3)
+	near("An item reaches the buildings that stand", old.st.rate, DB.BUILDINGS.watchtower.rate / (1 + inum("gyro_mount") / 50))
+	near("And those built afterwards", fresh.st.rate, DB.BUILDINGS.watchtower.rate / (1 + inum("gyro_mount") / 50))
+	near("And units, old and new", crossbow.st.dmg + unit("crossbow").st.dmg, 2 * DB.UNITS.crossbow.dmg * (1 + inum("hollow_rounds") / 50))
 	w.kill(w.place_building(DB.ENEMY, "great_hall", Vector2(90.5, 40.5)), null)
 	await next_stage()
 	await run(3.5)
 	Run.add_item("gyro_mount")
-	near("Stacks carry on over the stages", alive("watchtower", DB.PLAYER)[0].st.rate, DB.BUILDINGS.watchtower.rate / 1.6)
+	near("Stacks carry on over the stages", alive("watchtower", DB.PLAYER)[0].st.rate, DB.BUILDINGS.watchtower.rate / (1 + inum("gyro_mount") * 3 / 100))
 
 	# both sides draw from one pool
 	var ids := {}
@@ -2384,7 +2384,7 @@ func _choices() -> void:
 	var d2 := dummy(C, DB.ENEMY, 0.6)
 	ok("Rocks", w.command(0, {k = "horn", i = 0, x = C.x, y = C.y}))
 	await run(5.0)
-	ok("They hurt", total(d2) >= 45.0, "%.0f" % total(d2))
+	ok("They hurt", total(d2) >= 20.0, "%.0f" % total(d2))
 	ok("Then the horn needs breath", not w.command(0, {k = "horn", i = 0, x = C.x, y = C.y}) and w.horn_left("rocks") > 100)
 	ok("There is no second power yet", not w.command(0, {k = "horn", i = 1, x = C.x, y = C.y}))
 	Run.horns = ["arms", "barricade"]

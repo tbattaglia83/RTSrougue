@@ -244,7 +244,7 @@ func _power(list: Array) -> float:
 	var p := 0.0
 	for u in list:
 		p += u.d.get("supply", 1) * (0.4 + 0.6 * u.hp / u.max_hp)
-	return p * (1.0 + 0.04 * _items())
+	return p * (1.0 + 0.06 * _items())
 
 
 ## What this bot thinks it takes to beat the hive of this stage.

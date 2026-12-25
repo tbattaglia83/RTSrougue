@@ -154,10 +154,21 @@ static func has(model: String) -> bool:
 
 
 ## Once a frame, from the world: the clock of all clips, and how much detail is worth it.
+static var _lines := []          # [material, its outline]
+static var _lined := true
+
+
 static func advance(delta: float, distance: float, crowd: int) -> void:
 	tick(clock + delta)
 	var most := 50.0 if crowd < 300 else 32.0
 	close = distance < (most + 2.0 if close else most)
+
+
+## Dark lines around soldiers, on Medium and High.
+static func outline(on: bool) -> void:
+	_lined = on
+	for x in _lines:
+		x[0].next_pass = x[1] if on else null
 
 
 ## Snow on the roofs of this land, 0..1. Only buildings and gold mines take it.
@@ -226,7 +237,18 @@ static func kit(model: String) -> Kit:
 	elif sk and sk.find_bone("head") >= 0 and sk.find_bone("pelvis") >= 0:
 		bits = _bits(sk, k.info.get("head", ["head"]))      # with what hangs on it: ears, braids
 		at = sk.get_bone_global_rest(sk.find_bone("head")).origin
-	for m: ShaderMaterial in [k.mat, k.part, k.multi]:
+	var lines := []
+	if not _bare and DB.UNITS.has(model) and model != "boss":
+		for x in [[k.mat, preload("res://shaders/troop_line.gdshader")], [k.multi, preload("res://shaders/troop_line_multi.gdshader")]]:
+			var l := ShaderMaterial.new()
+			l.shader = x[1]
+			if model in Models.HIVE:
+				l.set_shader_parameter(&"ink", Color("3a0a06"))
+			lines.append(l)
+			_lines.append([x[0], l])
+			if _lined:
+				x[0].next_pass = l
+	for m: ShaderMaterial in [k.mat, k.part, k.multi] + lines:
 		m.set_shader_parameter(&"bone_tex", tex)
 		m.set_shader_parameter(&"turn_bones", bits)
 		m.set_shader_parameter(&"turn_at", at)

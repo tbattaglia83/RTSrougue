@@ -64,7 +64,7 @@ void surface(mat4 to_view, vec2 uv, vec3 view, vec3 normal, out vec3 albedo, out
 	vec3 up = normalize((to_view * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
 	if (snow > 0.0) c.rgb = mix(c.rgb, vec3(0.62, 0.72, 0.84), snow * lit * (1.0 - smoothstep(0.3, 0.5, c.r - c.b)) * smoothstep(0.55, 0.9, dot(normal, up) + (orm.r - 0.7) * 0.3 + (c.g - 0.2) * 0.5));
 	albedo = c.rgb * v_tint.rgb * lit;
-	emission = c.rgb * (1.0 - lit) * glow + albedo * lift + rim_col * edge * edge * edge * rim_amount * RIM * lit * orm.r * (0.25 + c.rgb) + (albedo * 0.6 + vec3(0.07, 0.05, 0.03)) * v_flash;
+	emission = c.rgb * (1.0 - lit) * glow + albedo * lift + rim_col * (edge * edge * edge * orm.r * (0.25 + c.rgb) + smoothstep(0.6, 0.84, edge) * 0.42) * rim_amount * RIM * lit + (albedo * 0.6 + vec3(0.07, 0.05, 0.03)) * v_flash;
 	// metal has no sky to mirror: a bright band where it would catch one
 	float sky = dot(reflect(-view, normal), up);
 	emission += albedo * smoothstep(0.06, 0.3, orm.b) * (smoothstep(0.55, 0.95, sky) * 0.55 + smoothstep(-0.2, -0.7, sky) * 0.1);
