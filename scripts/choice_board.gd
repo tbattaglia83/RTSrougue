@@ -5,6 +5,7 @@ extends VBoxContainer
 ## right edge, out of the way. One question at a time. It only asks: World.command decides.
 
 const CARD_W := 268.0
+const GIFT_W := 204.0         # three of them fit beside the summary
 const SLIM_W := 336.0
 
 var hud: Hud
@@ -54,6 +55,8 @@ func _process(delta: float) -> void:
 	_t = 0.15
 	var cards := _question()
 	visible = not cards.is_empty()
+	if not _slim:
+		_row.add_theme_constant_override("separation", 8 if asking == "gift" else 14)
 	if _slim and hud._hints and w.phase == World.Phase.PLAY:
 		hud._hints.visible = not visible      # they share the corner
 	if not visible:
@@ -158,8 +161,9 @@ func ask_again(what: String) -> void:
 func _card(x: Dictionary) -> Control:
 	var can: bool = x.get("can", true)
 	var on: bool = x.get("on", false)
-	var wide := SLIM_W if _slim else CARD_W
-	var side := 46 if _slim else 62
+	var gift := asking == "gift"
+	var wide := SLIM_W if _slim else GIFT_W if gift else CARD_W
+	var side := 46 if _slim or gift else 62
 	var p := UI.board("paper", 9 if _slim else 14)
 	p.custom_minimum_size.x = wide
 	p.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
@@ -200,7 +204,7 @@ func _card(x: Dictionary) -> Control:
 	top.add_child(names)
 	if x.kicker != "" and not _slim:
 		names.add_child(UI.label(x.kicker, 16, UI.INK_DIM, true))
-	var title := UI.label(x.name, 20 if _slim else 24, UI.INK, true)
+	var title := UI.label(x.name, 20 if _slim or gift else 24, UI.INK, true)
 	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	title.custom_minimum_size.x = wide - side - 40 - (92 if _slim and x.get("price", "") != "" else 0)
 	title.add_theme_constant_override("line_spacing", -6)

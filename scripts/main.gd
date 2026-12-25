@@ -288,6 +288,7 @@ func show_menu() -> void:
 	for i in 3:
 		var b := UI.button("Play: %s" % DB.DIFFICULTY[i].name, 22, "blue" if i == 1 else "wood")
 		b.custom_minimum_size = Vector2(172, 60)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.pressed.connect(start_run.bind(i))
 		var about: String = ["Calm: the orcs are few and sleepy.", "Standard: the way it's meant to be played.", "Brutal: the orcs are many and cross."][i]
 		b.mouse_entered.connect(func(): how.text = about)
@@ -393,6 +394,7 @@ func _pick(text: String, pic: Texture2D, group: ButtonGroup, open: bool, on: boo
 	b.expand_icon = true
 	b.add_theme_constant_override("icon_max_width", 28)
 	b.custom_minimum_size = Vector2(172, 44)
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	b.toggle_mode = true
 	b.button_group = group
 	b.add_theme_stylebox_override("pressed", UI.box("btn_blue"))

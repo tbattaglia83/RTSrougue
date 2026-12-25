@@ -218,10 +218,9 @@ func _build_pace() -> Control:
 	row.add_theme_constant_override("separation", 2)
 	for x in PACES:
 		var b := UI.button("", 14)
-		b.icon = UI.icon(x[1])
-		b.expand_icon = true
-		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		b.add_theme_constant_override("icon_max_width", 24)
+		var pic := UI.image(UI.icon(x[1]), 24)
+		b.add_child(pic)
+		pic.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 		b.custom_minimum_size = Vector2(42, 38)
 		b.pressed.connect(set_pace.bind(x[0]))
 		row.add_child(b)

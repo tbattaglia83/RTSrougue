@@ -194,6 +194,7 @@ func _ready() -> void:
 	await wait(1.0)
 	await t_menu()
 	hud.board.later["learn"] = true    # t_choices asks it again
+	await t_hero()
 	await t_select()
 	await t_orders()
 	await t_card()
@@ -204,6 +205,8 @@ func _ready() -> void:
 	await t_minimap_camera()
 	await t_panels()
 	await t_pause()
+	await t_still()
+	await t_walls()
 	await t_deaths()
 	await t_choices()
 	await t_lift_off()
@@ -524,7 +527,7 @@ func t_train() -> void:
 	var t := w.mine("crossbow")
 	check("the Crossbowman arrives and walks to the rally point", t.size() >= 1 and t[0].order_kind() in ["move", "idle"])
 	c.select([b, f])
-	await key(KEY_R)       # after the three of the Barracks
+	await key(KEY_A)       # after the four of the Barracks
 	check("two building types: both can train", f.queue == ["wagon"], str(f.queue))
 	Run.gold = 0
 	b.queue = []
@@ -836,19 +839,19 @@ func t_pause() -> void:
 	await click(Vector2(600, 60))
 	await wait(0.2)
 	check("the game stands still while paused", w.time == t and Run.gold == gold)
-	await key(KEY_P)
-	check("P resumes", not get_tree().paused and not hud._pause.visible)
+	await key(KEY_ESCAPE)
+	check("Esc resumes", not get_tree().paused and not hud._pause.visible)
 	check("and the titles are back after it", hud.show.visible)
-	await key(KEY_P)
+	await key(KEY_ESCAPE)
 	await click(mid(find_button(hud._pause, "Resume")))
 	check("the Resume button works", not get_tree().paused)
-	await key(KEY_P)
+	await key(KEY_ESCAPE)
 	var m := Sfx.muted
 	await click(mid(find_button(hud._pause, "Sound")))
 	check("the sound button works", Sfx.muted != m)
 	await key(KEY_M)
 	check("M turns sound on and off", Sfx.muted == m)
-	await key(KEY_P)
+	await key(KEY_ESCAPE)
 
 
 func t_deaths() -> void:
@@ -938,6 +941,13 @@ func t_lift_off() -> void:
 	check("then the summary shows what this stage brought", hud._summary.visible and hud._summary.find_children("*", "Label", true, false).any(func(l): return l.text == w.stage.name + " is yours"))
 	check("LIFT OFF stays clear of it", not hud._summary.get_global_rect().intersects(hud._lift.get_global_rect()))
 	var cards: Array = hud.board._row.get_children()
+	check("three things to choose from, clear of the summary", hud.board.is_visible_in_tree() and cards.size() == 3 and not hud.board.get_global_rect().intersects(hud._summary.get_global_rect()), "%s %s" % [hud.board.get_global_rect(), hud._summary.get_global_rect()])
+	var second: String = w.gifts[1]
+	var had: int = Run.items.get(second, 0)
+	await click(mid(cards[1]))
+	check("a click takes the second", Run.items.get(second, 0) == had + 1 and w.gifts.is_empty())
+	await wait(0.6)
+	cards = hud.board._row.get_children()
 	check("two flights to choose from, clear of the button and the summary", hud.board.is_visible_in_tree() and cards.size() == 2 and not hud.board.get_global_rect().intersects(hud._lift.get_global_rect())
 		and not hud.board.get_global_rect().intersects(hud._summary.get_global_rect()), "%s %s" % [cards.size(), hud._summary.get_global_rect()])
 	check("the summary stays off the command bar", hud._summary.get_global_rect().end.y <= hud._sel_panel.get_global_rect().position.y - 40, str(hud._summary.get_global_rect()))
@@ -1047,3 +1057,88 @@ func t_steps() -> void:
 	await frames(2)
 	await snap("steps_done")
 	check("the list won't come back once it is done", Hud.tips_off())
+
+
+## The hero's portrait and key. Afterwards there is none, because the other tests count units.
+func t_hero() -> void:
+	var h := w.hero()
+	check("a run begins with a hero", h != null and hud.hero_slot.visible)
+	await key(KEY_H)
+	check("H selects it", c.sel == [h])
+	await key(KEY_H)
+	await wait(0.6)
+	check("twice goes there", c.focus.distance_to(h.pos) < 3.0, "%s %s" % [c.focus, h.pos])
+	c.select([])
+	await click(mid(hud.hero_slot))
+	check("a click on the portrait selects it", c.sel == [h])
+	c.select([])
+	w.drop(h, false)
+	Run.hero = ""
+	await frames(3)
+	check("no hero, no portrait", not hud.hero_slot.visible)
+
+
+func t_still() -> void:
+	c.cancel_mode()
+	await key(KEY_P)
+	var t := w.time
+	await wait(0.4)
+	check("P stops time", w.time == t and hud.frozen and hud._still.is_visible_in_tree() and not get_tree().paused)
+	var v: Unit = w.mine("villager")[0]
+	c.select([v])
+	await frames(3)
+	await key(KEY_S)
+	await click(at(v.pos + Vector2(3, 2)), RIGHT)
+	check("orders still count", v.order_kind() == "move", v.order_kind())
+	var f := c.focus
+	c.focus += Vector2(5, 0)
+	await wait(0.3)
+	check("and the camera moves", c.focus != f)
+	await key(KEY_P)
+	await wait(0.3)
+	check("P lets it go on", w.time > t and not hud.frozen)
+	await key(KEY_EQUAL)
+	await frames(3)
+	check("+ is double speed", Engine.time_scale == 2.0, str(Engine.time_scale))
+	await key(KEY_MINUS)
+	await key(KEY_MINUS)
+	await frames(3)
+	check("- twice is half speed", Engine.time_scale == 0.5, str(Engine.time_scale))
+	await click(mid(hud._pace_buttons[1.0]))
+	await frames(3)
+	check("the button brings it back to normal", Engine.time_scale == 1.0, str(Engine.time_scale))
+	await key(KEY_P)
+	await key(KEY_ESCAPE)
+	check("the pause menu opens over it", get_tree().paused)
+	await key(KEY_ESCAPE)
+	check("and leaves time as it was", not get_tree().paused and hud.frozen)
+	await key(KEY_P)
+
+
+func t_walls() -> void:
+	await clear_units()
+	Run.gold = 2000
+	Run.wood = 2000
+	var v := w.spawn_unit(0, "villager", w.nearest_free(World.START + Vector2(8, 6)))
+	var a := w.find_spot("keep", World.START + Vector2(10, 2), 24.0, DB.PLAYER, true)
+	await look(a)
+	c.select([v])
+	await frames(3)
+	await key(KEY_D)
+	check("D starts a wall", c.mode == "place" and c.place_type == "wall")
+	await drag(at(a - Vector2(1, 0)), at(a + Vector2(2.6, 0)))
+	var n := w.mine("wall").size()
+	check("dragging draws a line of it", n >= 2 and c.mode == "", str(n))
+	for b in w.mine("wall"):
+		b.progress = 1.0
+		b.hp = b.max_hp
+	v.orders.clear()
+	c.select([w.mine("wall")[0]])
+	await wait(0.4)
+	await key(KEY_Q)
+	check("Q makes a gate of a piece", w.mine("gate").size() == 1 and w.mine("wall").size() == n - 1)
+	c.select(w.mine("wall") + w.mine("gate"))
+	await wait(0.4)
+	await key(KEY_V)
+	check("V tears them down", w.walls == 0, str(w.walls))
+	await clear_units()

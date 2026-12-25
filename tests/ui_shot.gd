@@ -1,7 +1,7 @@
 extends Node
 ## Pictures of the interface in the states that matter: godot --audio-driver Dummy --resolution 1920x1080
 ##   res://tests/ui_shot.tscn -- <out_dir> [name ...]
-## Names: queues, keep, chest, item, many, one, train, attack, advice, tips, news, south, settings, cleared, lift, lost, won; lobby only by itself
+## Names: queues, keep, chest, item, many, one, train, attack, advice, tips, news, south, settings, cleared, lift, lost, won; menu, lobby and new (what 0.4.0 brought) only by themselves
 
 var out := ""
 var main: Node
@@ -28,8 +28,23 @@ func _ready() -> void:
 	main = load("res://scenes/main.tscn").instantiate()
 	add_child(main)
 	await wait(1.0)
+	Choices.progress_path = "user://progress_shot.cfg"       # never the player's own
+	SaveGame.path = "user://run_shot.sav"
 	if "menu" in names:
+		Run.reset(1)
+		Run.stage = 3
+		Run.saved_buildings = [{type = "keep", off = Vector2.ZERO}]
+		SaveGame.write()
+		Choices._save("heroes", "ranger", true)
+		main.show_menu()
+		await wait(1.0)
 		await snap("menu")
+		main.earned.visible = true
+		await wait(0.3)
+		await snap("unlocks")
+		main.open_lobby()
+		await wait(0.5)
+		SaveGame.forget()
 		get_tree().quit()
 		return
 	if "lobby" in names:
@@ -53,6 +68,10 @@ func _ready() -> void:
 		for i in {crossbow = 9, friar = 2, wagon = 2, owl = 1}[t]:
 			w.spawn_unit(0, t, w.nearest_free(World.START + Vector2(14, 4)))
 	c.focus = World.START + Vector2(8, 0)
+	if "new" in names:
+		await _new(w, c, hud)
+		get_tree().quit()
+		return
 	if want.call("chest"):
 		w.reveal_all()
 		c.focus = w.chests[0].pos
@@ -181,3 +200,47 @@ func _ready() -> void:
 		await wait(4.5)
 		await snap("lost")
 	get_tree().quit()
+
+
+func _new(w: World, c: Controls, hud: Hud) -> void:
+	Run.hero = "marshal"
+	Run.hero_xp = 100.0
+	var h := w.spawn_unit(0, "marshal", w.nearest_free(World.START + Vector2(13, 6)))
+	for i in 4:
+		w.spawn_unit(0, "wizard", w.nearest_free(World.START + Vector2(16, 7)))
+	w.reveal_all()
+	Run.gold = 2000
+	Run.wood = 1000
+	w._first_walls()
+	var at := World.START + Vector2(14, -14)
+	c.focus = at
+	c.select([h])
+	await wait(1.5)
+	await snap("new_hero")
+	w.kill(h, null)
+	c.select(w.mine("wall").slice(0, 1))
+	await wait(1.0)
+	await snap("new_wall")
+	c.select(w.mine("villager"))
+	c.start_place("wall")
+	c.wall_from = at + Vector2(6, -4)
+	await wait(0.3)
+	c._show_line(World.wall_line(at + Vector2(3, -8), at + Vector2(16, 3)))
+	c.set_process(false)
+	await wait(0.3)
+	await snap("new_line")
+	c.set_process(true)
+	c.cancel_mode()
+	hud.set_pace(0.0)
+	await wait(0.5)
+	await snap("new_still")
+	hud.set_pace(0.0)
+	w.ping(0, at + Vector2(5, 5), 0)
+	w.ping(1, Vector2(100, 30), 1)
+	await wait(0.6)
+	await snap("new_ping")
+	for e in w.ents.duplicate():
+		if e.type in ["great_hall", "war_tent"]:
+			w.kill(e, null)
+	await wait(5.0)
+	await snap("new_gift")

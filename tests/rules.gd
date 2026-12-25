@@ -787,7 +787,7 @@ func _buildings() -> void:
 	var keys := Hud.BUILD_LIST.map(func(x): return x[1])
 	var all: Array = B.keys().filter(func(t): return B[t].has("gold"))
 	ok("Every building is on the card, each with its own key", all.all(func(t): return Hud.BUILD_LIST.any(func(x): return x[0] == t))
-		and keys.all(func(k): return keys.count(k) == 1 and k in Hud.CARD_KEYS and not k in [KEY_A, KEY_S, KEY_D]))
+		and keys.all(func(k): return keys.count(k) == 1 and k in Hud.CARD_KEYS and not k in [KEY_A, KEY_S]))
 
 	# Owl roost
 	await arena()
@@ -1548,6 +1548,8 @@ func _chests() -> void:
 
 # --------------------------------------------------------------- stage change
 func next_stage() -> void:
+	w.gifts = []                   # or an item comes along that no test expects, or a land with towers of its own
+	w.offers = []
 	w.lift_off()
 	var left := [false]
 	w.stage_done.connect(func(): left[0] = true)
@@ -1620,6 +1622,7 @@ func _stages() -> void:
 		h = w.place_building(DB.ENEMY, "great_hall", Vector2(90.5, 50.5))
 		w.kill(h, null)
 		var gold := Run.gold
+		w.gifts = []
 		w.lift_off()
 		near("Lift-off refunds the queue and banks cargo", Run.gold, gold + DB.UNITS.villager.gold + 5)
 		w.phase = World.Phase.CLEARED
