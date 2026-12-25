@@ -30,6 +30,8 @@ var errand_t := Choices.ERRAND_GAP
 var errand: Variant = null    # the unit on its way to something it has found
 var stood := {}            # Great halls that have called for help already
 var runner: Variant = null
+var raid: Array = []       # who marches in the attack that was announced last
+var told := Vector2.INF    # guests: where the host says it is
 var _t := 0.0
 
 
@@ -295,25 +297,41 @@ func _attack_wave() -> void:
 		return
 	var goal := pick_goal()
 	# from the third wave on, a few fast ones slip off to the Villagers it knows of, if those are somewhere else
-	var raid := goal
+	var side := goal
 	var raiders := 0
 	if wave_no >= 3:
 		for t in memory.targets(true):
 			if t.pos.distance_to(goal) > 12.0:
-				raid = t.pos
+				side = t.pos
 				raiders = n / 5
 				break
 	wave_sizes.append(0)
+	raid = []
 	for i in n:
 		var to := goal
 		if raiders > 0 and list[i].type in ["goblin", "vulture"]:
 			raiders -= 1
-			to = raid
+			to = side
+		elif memory.found():
+			raid.append(list[i])
 		list[i].give({k = "amove", p = to + Vector2(randf_range(-3, 3), randf_range(-3, 3))})
 		list[i].home = to
 		wave_sizes[-1] += list[i].worth()
 	w.message.emit("The orcs are attacking", Color("ff6a5a"))
 	Sfx.play("attack_horn")
+
+
+## The middle of the announced attack while it is on its way, INF when there is none.
+func front() -> Vector2:
+	if w.puppet:
+		return told
+	raid = raid.filter(func(u): return Entity.ok(u) and u.order_kind() == "amove")
+	if raid.is_empty():
+		return Vector2.INF
+	var sum := Vector2.ZERO
+	for u in raid:
+		sum += u.pos
+	return sum / raid.size()
 
 
 func pick_goal() -> Vector2:

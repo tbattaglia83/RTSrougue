@@ -78,10 +78,19 @@ static func offers(type_: String) -> Array:
 
 
 func cancel_last() -> void:
-	if not queue.is_empty():
-		Run.pay(DB.info(queue.pop_back()), -1.0)
-		if queue.is_empty():
-			train_t = 0.0
+	cancel_at(queue.size() - 1)
+
+
+## Takes one out of the queue and pays it back in full.
+func cancel_at(i: int) -> void:
+	if i < 0 or i >= queue.size():
+		return
+	var id: String = queue.pop_at(i)
+	Run.pay(DB.info(id), -1.0)
+	if i == 0:
+		train_t = 0.0
+	if DB.RESEARCH.has(id):
+		w.drop_research_after(id)
 
 
 func train_time() -> float:
@@ -103,8 +112,8 @@ func tick(dt: float) -> void:
 			w.fade(self)
 			return
 	if not queue.is_empty():
-		train_t += dt
-		if train_t >= train_time():
+		train_t = minf(train_t + dt, train_time())
+		if train_t >= train_time() and not w.research_waits(queue[0]):
 			train_t = 0.0
 			var got: String = queue.pop_front()
 			if DB.RESEARCH.has(got):

@@ -21,6 +21,10 @@ var champ_no := 0            # its name in Choices.NAMES, or in FRIENDS for one 
 var call_t := 0.0            # until a loud one calls again
 var bandit := false          # belongs to nobody's army: guards a camp or a cage
 var arms_until := -99.0      # a Villager with a pitchfork, until then
+var resume: Array = []       # what a Villager was doing before it ran
+var work_at := Vector2.ZERO  # and where
+var flee_ready := -99.0      # it doesn't turn round for every blow, nor right after an order
+var kept: Array = []         # what it was building when the horn called
 var facing := 0.0
 var aim := 0.0
 var moving := false
@@ -189,8 +193,46 @@ static func _cloth(col: Color) -> StandardMaterial3D:
 
 ## Drops the bucket and takes the pitchfork, or the other way round.
 func take_arms(sec: float) -> void:
+	if not armed():
+		kept = orders.filter(func(o): return o.k == "build")
 	arms_until = w.time + sec
 	refresh_stats()
+
+
+## A Villager under attack runs for the Keep or a tower and goes back to its work when it is quiet there.
+## Whoever has just been sent somewhere by hand does as told.
+func flee(from: Vector2) -> void:
+	if not is_worker() or inside or w.time < flee_ready or not order_kind() in ["idle", "gather", "build", "flee"]:
+		return
+	var to := w.refuge(self, from)
+	if to == Vector2.INF:
+		return
+	flee_ready = w.time + 2.0
+	if order_kind() != "flee":
+		resume = orders.duplicate()
+		work_at = pos
+	give({k = "flee", p = to, until = w.time + 25.0, calm = 0.0})
+
+
+func _tick_flee(dt: float) -> void:
+	var o: Dictionary = orders[0]
+	if not step_to(o.p, 1.0, dt):
+		return
+	if cargo > 0:
+		var c := w.nearest_dropoff(self)
+		if c != null and dist_to(c) < 2.5:
+			w.deposit(self)
+	o.calm += dt
+	if o.calm < 2.0:
+		return
+	if w.time < o.until and not (w.foes_in(pos, 9.0, team).is_empty() and w.foes_in(work_at, 9.0, team).is_empty()):
+		o.calm = 1.0
+		return
+	orders = resume
+	resume = []
+	_begin()
+	if orders.is_empty() and pos.distance_to(work_at) > 2.0:
+		give({k = "move", p = work_at})
 
 
 func _lay_down_arms() -> void:
@@ -198,6 +240,12 @@ func _lay_down_arms() -> void:
 	refresh_stats()
 	orders = []
 	_begin()
+	kept = kept.filter(func(o): return Entity.ok(o.b) and (o.b.progress < 1.0 or o.b.hp < o.b.max_hp))
+	if not kept.is_empty():
+		for o in kept:
+			give(o, true)
+		kept = []
+		return
 	if cargo > 0 or not is_instance_valid(gather_node):
 		w._send_mining(self)
 	else:
@@ -248,7 +296,7 @@ func _begin() -> void:
 	mine_t = 0.0
 	if orders.is_empty():
 		home = pos
-	elif sieged and orders[0].k in ["move", "buy"] and Run.count(team, "gyro_treads") == 0:
+	elif sieged and orders[0].k in ["move", "amove", "buy"] and Run.count(team, "gyro_treads") == 0:
 		toggle_siege()
 
 
@@ -275,7 +323,7 @@ func speed() -> float:
 	if slow_t > 0:
 		s *= SLOW
 	if w.time < flag_until:
-		s *= 1.2
+		s *= World.banner_k(team)
 	if order_kind() == "amove" and target == null:
 		s *= pace
 	if sieged:
@@ -336,16 +384,22 @@ func tick(dt: float) -> void:
 		"amove": _tick_amove(dt)
 		"hold": _fight(dt, false)
 		"attack":
-			if Entity.ok(orders[0].t):
-				engage(orders[0].t, dt)
-			else:
+			if not Entity.ok(orders[0].t):
 				done()
+			elif team == DB.ENEMY or orders[0].t.seen:
+				orders[0].last = orders[0].t.pos
+				if sieged and dist_to(orders[0].t) > attack_range() and Run.count(team, "gyro_treads") == 0:
+					toggle_siege()
+				engage(orders[0].t, dt)
+			elif step_to(orders[0].get("last", orders[0].t.pos), 1.0, dt):
+				done()               # it was last seen here
 		"gather":
 			_tick_gather(all if inside else dt)
 			if inside:
 				_doze(1.0, dt)
 		"build": _tick_build(dt)
 		"buy": _tick_buy(dt)
+		"flee": _tick_flee(dt)
 	_separate()
 	if stride != Vector2.ZERO:
 		nap = 3 if burn_t <= 0 else 0
@@ -686,6 +740,10 @@ func _tick_buy(dt: float) -> void:
 	if pos.distance_to(c.pos) > radius + off:
 		step_to(c.pos, radius + off - 0.3, dt)
 		return
+	if c is Chest and team == DB.PLAYER and Run.gold < c.cost:      # waits for the gold, and keeps its eyes open
+		if is_worker() or not _fight(dt, false):
+			face(c.pos)
+		return
 	face(c.pos)
 	done()
 	if c is Find:
@@ -769,7 +827,7 @@ func step_to(goal: Vector2, stop: float, dt: float) -> bool:
 		if path_i >= path.size():
 			if repath_t <= -1.0:
 				path_goal = Vector2.INF
-			return order_kind() in ["move", "amove"]
+			return order_kind() in ["move", "amove", "flee"]
 		next = path[path_i]
 	var v := next - pos
 	var step := minf(spd * dt, v.length())
@@ -785,7 +843,7 @@ func step_to(goal: Vector2, stop: float, dt: float) -> bool:
 	stuck_t += dt * (4.0 if stride != Vector2.ZERO else 1.0)
 	if stuck_t > 0.9:
 		if pos.distance_to(stuck_pos) < 0.35:
-			if dist < 7.0 and order_kind() in ["move", "amove"]:
+			if dist < 7.0 and order_kind() in ["move", "amove", "flee"]:
 				return true
 			path_goal = Vector2.INF
 		stuck_t = 0.0

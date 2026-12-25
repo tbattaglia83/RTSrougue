@@ -23,6 +23,7 @@ extends RefCounted
 ##   i32 gold, wood, kills   u16 chests, hive chests
 ##   u8 count, then (u8 item, u8 how many)      the players' items, in the order they were found
 ##   u8 count, then (u8 item, u8 how many)      the hive's
+##   u8 x, u8 y of the raid that is coming, 0 0 = none   u16 tenths of a second to finish a Keep, 0 = no hurry
 ##   u32 finished research, one bit for each level in DB.RESEARCH
 ##   twice (players, hive): u8 count, then (u8 type, u16 kills)   War Stories, as of the last work on the stats
 ##   u16 first number, u16 how many, then one bit each: which mines and trees are still there
@@ -39,11 +40,12 @@ extends RefCounted
 ##   u8  'F'   u8 VERSION   u32 fingerprint of db.gd   u8 stage   u8 difficulty   u8 land + 1   i64 map seed
 ##   512 bytes explored fog, one bit a cell   2048 bytes blocked cells of the map, one bit each
 ##   u16 count, then per mine or tree: u16 id, u8 kind (1 = wood), pos, u16 amount, u16 amount at the start, u8 way in
+##   u16 count, then per unit and building that flew in: u16 its number on the land before, u16 its number here
 ##   an UPDATE without events
 ## The guest builds the same map from stage and seed (scenery included), then the lists above settle
 ## every difference, such as rocks one PC rounded differently or things that died before it joined.
 
-const VERSION := 7
+const VERSION := 8
 
 # unit flags
 const ENEMY := 1
@@ -71,7 +73,7 @@ const B_RALLY := 16
 const B_TARGET := 32
 const B_SUMMON := 64     # a Flat-Packed Tower
 
-const KINDS := ["", "move", "amove", "attack", "buy", "build", "gather", "hold"]
+const KINDS := ["", "move", "amove", "attack", "buy", "build", "gather", "hold", "flee"]
 
 static var _types: Array = DB.UNITS.keys() + DB.BUILDINGS.keys()
 static var _items: Array = []
@@ -197,7 +199,7 @@ static func _put_unit(b: StreamPeerBuffer, u: Unit) -> void:
 				if v is Vector2:
 					to = v
 				elif is_instance_valid(v):
-					to = v.pos
+					to = v.pos if not v is Entity or v.seen else o.get("last", u.pos)
 		b.put_u8(maxi(0, KINDS.find(kind)) + 16 * mini(15, u.orders.size() - 1))
 		b.put_u8(clampi(roundi(to.x), 0, 255))
 		b.put_u8(clampi(roundi(to.y), 0, 255))
@@ -257,7 +259,7 @@ static func _get_unit(w: World, b: StreamPeerBuffer, here: Dictionary) -> bool:
 		var v := b.get_u8()
 		var to := Vector2(b.get_u8(), 0)
 		to.y = b.get_u8()
-		var kind: String = KINDS[v & 7]
+		var kind: String = KINDS[mini(v & 15, KINDS.size() - 1)]
 		u.orders.append({k = kind, p = to} if kind in ["move", "amove", "attack", "buy"] else {k = kind})
 		for i in v >> 4:
 			u.orders.append({k = ""})
@@ -389,6 +391,10 @@ static func _pack(w: World, with_events: bool) -> StreamPeerBuffer:
 	var levels := DB.RESEARCH.keys()
 	for i in levels.size():
 		done |= int(Run.research.has(levels[i])) << i
+	var front := w.ai.front()
+	b.put_u8(0 if front == Vector2.INF else clampi(roundi(front.x), 1, 255))
+	b.put_u8(0 if front == Vector2.INF else clampi(roundi(front.y), 1, 255))
+	b.put_u16(clampi(ceili(w.keep_t * 10.0), 0, 65535))
 	b.put_u32(done)
 	for ranks: Dictionary in w.stats_vets:
 		b.put_u8(ranks.size())
@@ -559,6 +565,10 @@ static func _unpack(w: World, b: StreamPeerBuffer) -> bool:
 	Run.enemy_chests = b.get_u16()
 	var bag := _bag(b)
 	var hive_bag := _bag(b)
+	var front := Vector2(b.get_u8(), 0)
+	front.y = b.get_u8()
+	w.ai.told = front if front != Vector2.ZERO else Vector2.INF
+	w.keep_t = b.get_u16() / 10.0
 	var done := b.get_u32()
 	var levels := DB.RESEARCH.keys()
 	Run.research = {}
@@ -648,6 +658,10 @@ static func full(w: World) -> PackedByteArray:
 		b.put_u16(n.amount)
 		b.put_u16(n.full)
 		_put_angle(b, n.way.angle())
+	b.put_u16(w.came.size())
+	for was in w.came:
+		b.put_u16(was)
+		b.put_u16(w.came[was])
 	b.put_data(_pack(w, false).data_array)
 	return b.data_array
 
@@ -699,6 +713,9 @@ static func finish(w: World, bytes: PackedByteArray) -> bool:
 	for n in w.nodes.duplicate():
 		if not keep.has(n.id):
 			w.remove_node3(n)
+	for i in b.get_u16():
+		var was := b.get_u16()
+		w.came[was] = b.get_u16()
 	var ok := _unpack(w, b)
 	for i in World.SIZE * World.SIZE:
 		w.grid.set_point_solid(Vector2i(i % World.SIZE, i / World.SIZE), (solid[i >> 3] >> (i & 7)) & 1 == 1)

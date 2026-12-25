@@ -48,6 +48,7 @@ var votes := {}                        # what is decided -> {player: choice}
 var map_seed := -1                     # stage + this number give the same map in every copy; -1 = pick one
 var stage_no := 1
 var by_id := {}                        # number -> entity, resource node or chest
+var came := {}                         # number on the land before -> number here, for all that flew in
 var _next_id := 1
 var fx: Fx
 var events: Events                     # what guests have to be told; only while hosting
@@ -63,6 +64,7 @@ var grid := AStarGrid2D.new()
 var blocked_build := {}                # cells too close to resources
 var projectiles: Array = []
 var bolts: Array = []                  # crossbow bolts and lances in the air: [time left, target, who shot, damage, team, place]
+var keep_t := 0.0                      # the last Keep has fallen: seconds left to finish another, else 0
 var under_attack_t := -99.0
 var under_attack_pos := Vector2.ZERO
 var enemy_seen := {}                   # enemy buildings scouted so far
@@ -460,6 +462,21 @@ func next_research(line: String) -> String:
 	return ""
 
 
+## A level that is called off takes the higher ones with it, in whichever Smithy they are.
+func drop_research_after(id: String) -> void:
+	var r: Dictionary = DB.RESEARCH[id]
+	for b in mine("smithy"):
+		for i in range(b.queue.size() - 1, -1, -1):
+			var q: Dictionary = DB.RESEARCH[b.queue[i]] if i < b.queue.size() else {}
+			if q.get("line", "") == r.line and q.level > r.level:
+				b.cancel_at(i)
+
+
+## A second Smithy may be done with a level before the first one is with the level below.
+func research_waits(id: String) -> bool:
+	return DB.RESEARCH.has(id) and DB.RESEARCH[id].level > 1 and not Run.research.has("%s_%d" % [DB.RESEARCH[id].line, DB.RESEARCH[id].level - 1])
+
+
 func research_done(id: String, b: Building) -> void:
 	Run.research[id] = true
 	recalc_stats()
@@ -481,7 +498,7 @@ func cancel_building(b: Building) -> void:
 	if b.dead or b.progress >= 1.0:
 		return
 	Run.pay(b.d, -0.75)
-	kill(b, null)
+	kill(b, null, true)
 
 
 # -------------------------------------------------------------------- queries
@@ -1370,6 +1387,10 @@ func hit(t: Entity, dmg: float, src: Variant, extra := false) -> void:
 			src.hp = minf(src.max_hp, src.hp + dealt * src.st.leech)
 		if not t.is_building:
 			t.alert(src)
+			if t.team == DB.PLAYER and src.team != t.team and t.is_worker():
+				for e in near(t.pos, 5.0, t.team):
+					if not e.is_building:
+						e.flee(src.pos)
 		if time - t.help_t > 0.5:
 			t.help_t = time
 			_call_help(t, src)
@@ -1485,7 +1506,8 @@ func show_heal(src: Entity, t: Entity) -> void:
 		src.recoil = 1.0
 
 
-func kill(e: Entity, src: Variant) -> void:
+## `own`: its owner's choice, such as a building called off or a gift to the shrine. No item of either side acts on it.
+func kill(e: Entity, src: Variant, own := false) -> void:
 	if e.dead:
 		return
 	if events:
@@ -1497,7 +1519,7 @@ func kill(e: Entity, src: Variant) -> void:
 	if e.is_building:
 		set_cells(e.cell, e.size, false)
 		_count_beacons()
-	if phase == Phase.PLAY and not e.summon:
+	if phase == Phase.PLAY and not e.summon and not own:
 		_death_items(e, src)
 	if e.team == DB.ENEMY:
 		_enemy_died(e)
@@ -1533,13 +1555,15 @@ func _death_items(e: Entity, src: Variant) -> void:
 		var at := home_of(e.team, e.pos)
 		if at != Vector2.INF:
 			var u := spawn_unit(e.team, e.type, nearest_free(at + Vector2(4, 4)))
+			if e.champ != "":
+				u.crown(e.champ, e.champ_no)
 			u.hp = u.max_hp * 0.5
 			if u.is_worker():
 				_send_mining(u)
 			fx.cue("second_wind", e.center(), e.team)
 			fx.cue("second_wind", u.center(), e.team)
 			if e.team == DB.PLAYER:
-				message.emit("Long Walk Home: %s is back" % u.d.name, Color("7dffa0"))
+				message.emit("Long Walk Home: %s is back" % u.title(), Color("7dffa0"))
 
 
 func _kill_items(e: Entity, killer: Variant, foe: int) -> void:
@@ -1582,6 +1606,11 @@ func _kill_items(e: Entity, killer: Variant, foe: int) -> void:
 			g.life = 30.0
 			g.give({k = "amove", p = e.pos + Vector2(0, 0.5)})
 			fx.cue("ghosts", e.center(), foe)
+
+
+## Victory Banner: how much faster friends near one are. The first gives 20%, every further one 10%.
+static func banner_k(team: int) -> float:
+	return 1.1 + 0.1 * maxi(1, Run.count(team, "rally_flag"))
 
 
 ## Victory Banner: 20 seconds of haste for friends around it.
@@ -1708,10 +1737,50 @@ func _champion_died(e: Unit) -> void:
 
 
 func _friend_died(e: Entity) -> void:
-	if e.type == "keep" and main_core() == null and phase != Phase.OVER:
-		phase = Phase.OVER
-		Sfx.play("defeat")
-		run_over.emit(false)
+	if e.type == "keep" and e.progress >= 1.0 and keep_t <= 0.0 and main_core() == null and phase in [Phase.PLAY, Phase.CLEARED]:
+		keep_t = DB.KEEP_GRACE
+		if mine("villager").is_empty():
+			_lose()
+			return
+		message.emit("Your last Keep has fallen! Finish another within %d s" % DB.KEEP_GRACE, Color("ff6a5a"))
+		Sfx.play("alarm")
+
+
+## Without a finished Keep the run is over after a while, or at once when nobody is left to build one.
+func _tick_keep(dt: float) -> void:
+	if keep_t <= 0.0:
+		return
+	if main_core() != null:
+		keep_t = 0.0
+		message.emit("A Keep stands again. That was close.", Color("7dffa0"))
+		return
+	if phase == Phase.PLAY:
+		keep_t = maxf(0.0, keep_t - dt)
+	if keep_t <= 0.0 or mine("villager").is_empty():
+		_lose()
+
+
+func _lose() -> void:
+	keep_t = 0.0
+	phase = Phase.OVER
+	Sfx.play("defeat")
+	run_over.emit(false)
+
+
+## Where a Villager runs from an attacker: behind the closest Keep or Watchtower. INF when there is none.
+func refuge(u: Unit, from: Vector2) -> Vector2:
+	var best: Entity = null
+	var least := INF
+	for e in ents:
+		if e.team == u.team and e.is_building and e.type in ["keep", "watchtower"] and e.progress >= 1.0:
+			var s: float = e.pos.distance_to(u.pos) + (12.0 if e.pos.distance_to(from) + 2.0 < e.pos.distance_to(u.pos) else 0.0)
+			if s < least:
+				least = s
+				best = e
+	if best == null:
+		return Vector2.INF
+	var way := (best.pos - from).normalized() if best.pos.distance_to(from) > 0.5 else Vector2.DOWN
+	return nearest_free(best.pos + way * (best.radius * 1.2 + 1.2) + way.orthogonal() * (u.turn % 5 - 2) * 0.9)
 
 
 func _clear_stage() -> void:
@@ -1918,7 +1987,7 @@ func trade(f: Find, i: int) -> bool:
 			return false
 		for u in men.slice(0, Choices.LIVES):
 			fx.cue("ghosts", u.center(), DB.PLAYER)
-			kill(u, null)
+			kill(u, null, true)
 		id = Run.roll_item(Choices.SHRINE_ODDS)
 	else:
 		return false
@@ -2037,12 +2106,18 @@ func _land() -> void:
 		var list := Run.saved_buildings.duplicate()
 		var order := func(s): return 1000.0 if s.type == "keep" and s.off == Vector2.ZERO else DB.BUILDINGS[s.type].size * 100.0 - minf(s.off.length(), 99.0)
 		list.sort_custom(func(a, b): return order.call(a) > order.call(b))
+		var rallies := []
 		for s in list:
 			var at := _landing_spot(s.type, START + s.off)
 			if at == Vector2.INF:
 				continue
 			var b := place_building(DB.PLAYER, s.type, at, s.progress)
 			b.hp = b.max_hp * minf(1.0, s.hp + 0.35)
+			came[s.get("was", 0)] = b.id
+			if s.has("rally"):
+				rallies.append([b, s])
+		for x in rallies:
+			_carry_rally(x[0], x[1])
 		var i := 0
 		var parked: Array = []
 		# Villagers stay at the Keep; the army stands in the open, just outside the base, on the side the orcs come from
@@ -2068,7 +2143,9 @@ func _land() -> void:
 			if s.get("champ", "") != "":
 				u.crown(s.champ, s.no)
 			u.hp = u.max_hp * minf(1.0, s.hp + 0.35)
+			came[s.get("was", 0)] = u.id
 			i += 1
+		came.erase(0)
 	_welcome()
 	for e in ents:
 		if e.team == DB.PLAYER:
@@ -2076,6 +2153,17 @@ func _land() -> void:
 				e.lift = 45.0
 			else:
 				e.position_lift = 45.0
+
+
+## A rally point keeps its place beside the building. One on a mine or a tree looks for another of its kind.
+func _carry_rally(b: Building, s: Dictionary) -> void:
+	if s.has("rally_kind"):
+		var n := nearest_node(b.pos, s.rally_kind, 26.0)
+		if n:
+			b.rally = n.pos
+			b.rally_node = n
+		return
+	b.rally = nearest_free((b.pos + s.rally).clamp(Vector2(4, 4), Vector2(SIZE - 4, SIZE - 4)))
 
 
 ## Who or what the twist of this land has waiting for the base.
@@ -2171,7 +2259,7 @@ func _landed() -> void:
 
 
 func can_lift_off() -> bool:
-	return phase == Phase.CLEARED
+	return phase == Phase.CLEARED and main_core() != null
 
 
 func lift_off() -> void:
@@ -2194,11 +2282,16 @@ func lift_off() -> void:
 		if e.is_building:
 			while not e.queue.is_empty():
 				e.cancel_last()
-			Run.saved_buildings.append({type = e.type, off = e.pos - c.pos, hp = e.hp / e.max_hp, progress = e.progress})
+			var s := {type = e.type, off = e.pos - c.pos, hp = e.hp / e.max_hp, progress = e.progress, was = e.id}
+			if e.rally != Vector2.INF:
+				s.rally = e.rally - e.pos
+				if typeof(e.rally_node) == TYPE_OBJECT:       # a tree that is gone was still a tree
+					s.rally_kind = e.rally_node.kind if is_instance_valid(e.rally_node) else "wood"
+			Run.saved_buildings.append(s)
 		else:
 			if e.cargo > 0:
 				deposit(e)
-			Run.saved_units.append({type = e.type, hp = e.hp / e.max_hp, champ = e.champ, no = e.champ_no})
+			Run.saved_units.append({type = e.type, hp = e.hp / e.max_hp, champ = e.champ, no = e.champ_no, was = e.id})
 	Sfx.play("uproot")
 
 
@@ -2382,9 +2475,11 @@ func _step(dt: float) -> void:
 			return
 		Phase.CLEARED:
 			phase_t -= dt
-			if phase_t <= 0:
+			if phase_t <= 0 and can_lift_off():
 				lift_off()
 				return
+			phase_t = maxf(phase_t, 0.0)
+	_tick_keep(dt)
 	_path_budget = 14
 	_indexed -= 1
 	if _indexed <= 0:

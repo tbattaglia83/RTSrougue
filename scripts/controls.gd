@@ -39,6 +39,9 @@ func setup(world: World) -> void:
 		# further back and towards the hive's side, so the boss fits under the interface
 		zoom = 42.0
 		focus += Vector2(4, -4)
+	for k in Run.groups:           # the control groups flew along; everyone in them has a new number
+		groups[k] = Run.groups[k].map(func(id): return w.find(w.came.get(id, 0))).filter(func(e): return Entity.ok(e))
+	Run.groups = {}
 	cam = Camera3D.new()
 	cam.fov = 40
 	cam.near = 1.0
@@ -66,6 +69,9 @@ func _process(delta: float) -> void:
 	if is_instance_valid(w) and w.fx:
 		shake = maxf(shake, w.fx.shaking)
 		w.fx.shaking = 0.0
+	if w.phase == World.Phase.LIFTOFF and Run.groups.is_empty():
+		for k in groups:
+			Run.groups[k] = ids(groups[k].filter(func(e): return Entity.ok(e)))
 	var v := Vector2.ZERO
 	var here := get_window().has_focus() or focus_for_tests
 	_hold_mouse(here and Settings.value("edge"))
@@ -386,6 +392,8 @@ func smart_order(at: Vector2, t: Variant, queue := false) -> void:
 		if not bs.is_empty() and order({k = "rally", u = ids(bs), x = at.x, y = at.y, t = t.id if t is ResourceNode else 0}):
 			w.fx.ring_burst(at, 1.0, Color("7dffa0"))
 		return
+	if t is Chest and Run.gold < t.cost:
+		w.message.emit("This chest costs %d gold and you have %d. They will wait there for the rest." % [t.cost, Run.gold], Color("ff6a5a"))
 	Sfx.play("order")
 	Sfx.answer(us, 1.4)
 	_order_ring(us, at, t)

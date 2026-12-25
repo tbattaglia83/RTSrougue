@@ -99,7 +99,7 @@ static func _research() -> Dictionary:
 
 const ABILITIES := {
 	"overdrive": {name = "Down in One", desc = "Spend 10 health on a strong drink: shoot 60% faster and move 35% faster for 6s.", cd = 11.0},
-	"pulse": {name = "Blessing", desc = "Give nearby friends a 35-point shield for 7s. Heretics too, if they stand close.", cd = 18.0},
+	"pulse": {name = "Blessing", desc = "Give nearby friends a 35-point shield for 7s. Heretics too, if they stand close. One Friar speaks it at a time.", cd = 18.0},
 	"siege": {name = "Dig In the Wheels", desc = "Lock the Siege wagon in place: much longer range and bigger splash, but it can't move.", cd = 1.5},
 	"barrage": {name = "Firework Barrage", desc = "Fire 6 rockets at enemies within 11. Not only for holidays.", cd = 14.0},
 }
@@ -134,7 +134,7 @@ const ITEMS := {
 	"flash_fuel": {name = "Lamp Oil", tier = 0, grows = true, desc = "Kills set enemies within 2.5 of the body on fire: 5 damage a second for 3s, whatever their armour."},
 	"dig_in": {name = "Packed Lunch", tier = 0, desc = "Units that stand still for 2s have a bite and heal 1.5% of their health per second."},
 	"ablative": {name = "Straw Padding", tier = 0, desc = "Units get a shield worth 8% of their health. It comes back after 6s without a hit. The Walking Stronghold gets none: there isn't that much straw."},
-	"rally_flag": {name = "Victory Banner", tier = 0, desc = "Finishing or destroying a building plants a banner for 20s. Friends within 8 move and attack 20% faster."},
+	"rally_flag": {name = "Victory Banner", tier = 0, desc = "Finishing or destroying a building plants a banner for 20s. Friends within 8 move and attack 20% faster, and 10% more for every further one of these you have."},
 	"two_for_one": {name = "Twins", tier = 0, roles = ["producer", "light"], desc = "Light units have an 8% chance to come out of a producer with their twin, free of charge."},
 	# --- uncommon ---
 	"arc_coil": {name = "Bottled Storm", tier = 1, roles = ["light"], desc = "Light units have a 15% chance to let out lightning that jumps to 3 more enemies."},
@@ -223,6 +223,9 @@ const DIFFICULTY := [
 	{name = "Standard", hp = 1.0, dmg = 1.0, growth = 1.0, lull = 1.0},
 	{name = "Brutal", hp = 1.15, dmg = 1.12, growth = 1.2, lull = 1.0},
 ]
+
+## So many seconds to finish another Keep after the last one has fallen.
+const KEEP_GRACE := 60.0
 
 ## Each friend beyond the first adds this much to the hive's health and growth.
 const PER_FRIEND := 0.12

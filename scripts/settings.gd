@@ -5,8 +5,9 @@ extends PanelContainer
 
 signal closed
 
-const DEFAULTS := {quality = 2, master = 0.8, effects = 0.9, music = 0.7, fullscreen = true, edge = true, hints = true}
+const DEFAULTS := {quality = 2, master = 0.8, effects = 0.9, music = 0.7, fullscreen = true, edge = true, hints = true, map = 1}
 const QUALITY := ["Low", "Medium", "High"]
+const MAP := ["Small", "Medium", "Large"]
 
 static var values := DEFAULTS.duplicate()
 static var _seen := ""             # the file `values` came from
@@ -50,6 +51,8 @@ static func apply(key := "") -> void:
 	if key in ["", "quality"]:
 		var tree := Engine.get_main_loop() as SceneTree
 		tree.call_group("stage_light", "set_quality", value("quality"))
+	if key == "map":
+		(Engine.get_main_loop() as SceneTree).call_group("hud", "fit_map")
 
 
 func _init() -> void:
@@ -64,17 +67,18 @@ func _init() -> void:
 	grid.add_theme_constant_override("h_separation", 30)
 	grid.add_theme_constant_override("v_separation", 14)
 	v.add_child(grid)
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 8)
-	var picks := []
-	for i in 3:
-		var b := UI.button(QUALITY[i], 18)
-		b.custom_minimum_size.x = 96
-		picks.append(b)
-		row.add_child(b)
-		b.pressed.connect(func(): change("quality", i); _mark(picks))
-	_mark(picks)
-	_line(grid, "Graphics", "Lower it if the game stutters in big fights", row)
+	for s in [["quality", QUALITY, "Graphics", "Lower it if the game stutters in big fights"], ["map", MAP, "Map", "How big the map at the bottom left is"]]:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		var picks := []
+		for i in 3:
+			var b := UI.button(s[1][i], 18)
+			b.custom_minimum_size.x = 96
+			picks.append(b)
+			row.add_child(b)
+			b.pressed.connect(func(): change(s[0], i); _mark(picks, s[0]))
+		_mark(picks, s[0])
+		_line(grid, s[2], s[3], row)
 	for s in [["master", "Volume", ""], ["effects", "Effects", ""], ["music", "Music", ""]]:
 		var bar := HSlider.new()
 		bar.custom_minimum_size = Vector2(304, 28)
@@ -127,9 +131,9 @@ static func open(over: Control) -> Settings:
 	return s
 
 
-func _mark(picks: Array) -> void:
+func _mark(picks: Array, key: String) -> void:
 	for i in picks.size():
-		var on: bool = i == value("quality")
+		var on: bool = i == value(key)
 		UI.dress(picks[i], "blue" if on else "wood")
 
 

@@ -968,6 +968,8 @@ func t_lift_off() -> void:
 
 
 func t_end_screens() -> void:
+	for v in w.mine("villager"):
+		w.kill(v, null)
 	w.kill(w.main_core(), null)
 	for b in w.mine("keep"):
 		w.kill(b, null)
@@ -988,6 +990,8 @@ func t_end_screens() -> void:
 	grab()
 	skip(5)
 	# quit right after losing: the old end screen must not follow into the next run
+	for v in w.mine("villager"):
+		w.kill(v, null)
 	w.kill(w.main_core(), null)
 	await frames(2)
 	main.start_run(1)

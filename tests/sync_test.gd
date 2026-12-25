@@ -442,7 +442,7 @@ func _fight() -> void:
 	# losing
 	said = [[], []]
 	host.events.open()
-	for b in host.mine("keep"):
+	for b in host.mine("villager") + host.mine("keep"):
 		host.kill(b, null)
 	host.events.close()
 	var end := Snapshot.update(host)

@@ -82,7 +82,7 @@ func _draw() -> void:
 		var key := ""
 		for o in e.orders:
 			var to: Variant = o.get("p", null)
-			if o.has("t") and Entity.ok(o.t): to = o.t.pos
+			if o.has("t") and Entity.ok(o.t): to = o.t.pos if o.t.seen else o.get("last", e.pos)
 			if o.has("c") and is_instance_valid(o.c): to = o.c.pos
 			if to == null:
 				continue

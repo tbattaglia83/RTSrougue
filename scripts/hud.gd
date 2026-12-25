@@ -7,9 +7,10 @@ const CARD_KEYS := [KEY_Q, KEY_W, KEY_E, KEY_R, KEY_A, KEY_S, KEY_D, KEY_F, KEY_
 const BUILD_LIST := [["cottage", KEY_Q], ["barracks", KEY_W], ["siege_yard", KEY_E], ["watchtower", KEY_R], ["keep", KEY_F],
 	["roost", KEY_Z], ["smithy", KEY_X], ["beacon", KEY_C], ["catapult", KEY_V]]
 
-const BAR_W := 1180.0           # the whole bar; at 3440 x 1440 that leaves a quarter of the screen open on each side
+const MID_W := 644.0            # the part between the map and the commands
+const MAP_SIDE := [236.0, 300.0, 380.0]     # the map with its frame, see Settings
 const MID_H := 194.0            # its height between the map and the commands
-const END_H := 236.0            # and at both ends
+const END_H := 236.0            # and at the end with the commands
 const CARD_W := 300.0           # width of the end with the commands
 
 var w: World
@@ -60,7 +61,14 @@ var _boss_name: Label
 var _idle: Button
 var board: ChoiceBoard         # cards to choose from
 var horn: Array = []           # the two slots of the horn of command
+var _bar: Control
+var _mid: Control
+var _map_frame: Control
+var _news: Control
+var _words: Control
 var _pause: Control
+var _ask: Control               # "end this run?"
+var _pause_row: Control
 var _pause_title: Label
 var _sound: Button
 var _t := 0.0
@@ -94,6 +102,7 @@ func setup(world: World, controls: Controls) -> void:
 	w = world
 	c = controls
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	add_to_group("hud")
 	root = Control.new()
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -433,6 +442,9 @@ func step_done(id: String) -> void:
 func _check_steps() -> void:
 	if _hints == null:
 		return
+	for u in w.mine("villager"):       # they start working by themselves
+		if u.cargo > 0 and u.cargo_kind == "wood":
+			step_done("wood")
 	for t in ["cottage", "barracks"]:
 		if w.has_ready(t):
 			step_done(t)
@@ -450,13 +462,15 @@ func _check_steps() -> void:
 func _build_bottom() -> void:
 	var bar := Control.new()
 	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	bar.custom_minimum_size = Vector2(BAR_W, END_H)
+	bar.custom_minimum_size = Vector2(map_side() + MID_W + CARD_W, END_H)
+	_bar = bar
 	_place(bar, Control.PRESET_CENTER_BOTTOM, Vector2.ZERO)
 	var mid := Panel.new()
 	mid.add_theme_stylebox_override("panel", UI.box("bar_mid"))
 	bar.add_child(mid)
 	mid.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	mid.offset_left = END_H - 14
+	_mid = mid
+	mid.offset_left = map_side() - 14
 	mid.offset_right = -CARD_W + 14
 	mid.offset_top = END_H - MID_H
 	_items_row = Control.new()
@@ -491,13 +505,11 @@ func _build_bottom() -> void:
 	minimap.setup(w, c)
 	minimap.hud = self
 	mp.add_child(minimap)
-	minimap.position = Vector2(21, 21)
-	minimap.size = Vector2(END_H - 42, END_H - 42)
 	var rim := UI.image(UI.art("bar_left"), 0)
 	mp.add_child(rim)
 	rim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	bar.add_child(mp)
-	mp.size = Vector2(END_H, END_H)
+	_map_frame = mp
 
 	# news at the left edge, ending above the bar, so it never touches it on a narrow screen either
 	var news := VBoxContainer.new()
@@ -515,7 +527,8 @@ func _build_bottom() -> void:
 	_idle.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	_idle.pressed.connect(c.next_idle)
 	news.add_child(_idle)
-	_place(news, Control.PRESET_BOTTOM_LEFT, Vector2(8, -END_H - 10))
+	_place(news, Control.PRESET_BOTTOM_LEFT, Vector2(8, -map_side() - 10))
+	_news = news
 	_tooltip(_idle, func(): return "[b]Idle Villagers[/b]  %s\nJump to one with nothing to do." % _key("Tab"))
 
 	var words := VBoxContainer.new()
@@ -532,7 +545,8 @@ func _build_bottom() -> void:
 	_alert = UI.loose(UI.label("", 21, UI.BAD, true), 9)
 	_alert.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	words.add_child(_alert)
-	_place(words, Control.PRESET_CENTER_BOTTOM, Vector2((END_H - CARD_W) / 2, -MID_H - 4))
+	_place(words, Control.PRESET_CENTER_BOTTOM, Vector2((map_side() - CARD_W) / 2, -MID_H - 4))
+	_words = words
 
 	var cp := UI.board("bar_right", 27)
 	cp.get_theme_stylebox("panel").zoom = 0.9
@@ -574,8 +588,8 @@ func _build_bottom() -> void:
 		var h := HornSlot.new()
 		bar.add_child(h)
 		h.setup(self, i)
-		h.position = Vector2(BAR_W + 6, END_H - (HornSlot.SIDE + 4) * (i + 1))
 		horn.append(h)
+	fit_map()
 
 	_tip = UI.board("paper")
 	_tip.visible = false
@@ -591,6 +605,32 @@ func _build_bottom() -> void:
 	_tip_text.add_theme_font_size_override("bold_font_size", 20)
 	_tip_text.add_theme_color_override("default_color", UI.INK)
 	_tip.add_child(_tip_text)
+
+
+static func map_side() -> float:
+	return MAP_SIDE[clampi(Settings.value("map"), 0, 2)]
+
+
+## Lays the bar out around the map, whose size is a setting.
+func fit_map() -> void:
+	var side := map_side()
+	var wide := side + MID_W + CARD_W
+	_bar.custom_minimum_size.x = wide
+	_bar.offset_left = -wide / 2
+	_bar.offset_right = wide / 2
+	_mid.offset_left = side - 14
+	_map_frame.position = Vector2(0, END_H - side)
+	_map_frame.size = Vector2(side, side)
+	var rim := side * 21.0 / 236.0
+	minimap.position = Vector2(rim, rim)
+	minimap.size = Vector2.ONE * (side - rim * 2)
+	_news.offset_bottom = -side - 10
+	_news.offset_top = _news.offset_bottom - _news.get_combined_minimum_size().y
+	var half := _words.get_combined_minimum_size().x / 2
+	_words.offset_left = (side - CARD_W) / 2 - half
+	_words.offset_right = (side - CARD_W) / 2 + half
+	for i in horn.size():
+		horn[i].position = Vector2(wide + 6, END_H - (HornSlot.SIDE + 4) * (i + 1))
 
 
 ## A key, as tooltips write it.
@@ -698,6 +738,7 @@ func _build_pause() -> void:
 	v.add_child(_pause_title)
 	v.add_child(help_text())
 	var h := HBoxContainer.new()
+	_pause_row = h
 	h.alignment = BoxContainer.ALIGNMENT_CENTER
 	h.add_theme_constant_override("separation", 10)
 	v.add_child(h)
@@ -712,8 +753,38 @@ func _build_pause() -> void:
 	set_.pressed.connect(open_settings)
 	h.add_child(set_)
 	var q := UI.button("Quit to menu", 21, "red")
-	q.pressed.connect(func(): get_tree().paused = false; quit_to_menu.emit())
+	q.pressed.connect(ask_to_quit.bind(true))
 	h.add_child(q)
+	_ask = VBoxContainer.new()
+	_ask.visible = false
+	_ask.add_theme_constant_override("separation", 10)
+	v.add_child(_ask)
+	var sure := UI.label("Leave now? This run is lost if you do.", 21, UI.GOLD, true)
+	sure.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_ask.add_child(sure)
+	var two := HBoxContainer.new()
+	two.alignment = BoxContainer.ALIGNMENT_CENTER
+	two.add_theme_constant_override("separation", 10)
+	_ask.add_child(two)
+	var stay := UI.button("Keep playing", 21, "blue")
+	stay.pressed.connect(ask_to_quit.bind(false))
+	two.add_child(stay)
+	var go := UI.button("Leave", 21, "red")
+	go.pressed.connect(func(): get_tree().paused = false; quit_to_menu.emit())
+	two.add_child(go)
+
+
+## Leaving throws the run away, so it takes two clicks.
+func ask_to_quit(on: bool) -> void:
+	_ask.visible = on
+	_pause_row.visible = not on
+
+
+## Playing alone, the game waits while you look at another window.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and is_instance_valid(w) and is_inside_tree() and (Settings.owns_screen() or Controls.focus_for_tests) \
+			and Run.players.size() == 1 and w.paused_by < 0 and not over and w.phase != World.Phase.OVER and w.process_mode != Node.PROCESS_MODE_DISABLED:
+		toggle_pause()
 
 
 static func help_text() -> RichTextLabel:
@@ -779,6 +850,7 @@ func _on_pause(on: bool, player: int) -> void:
 	if is_instance_valid(_settings):
 		_settings.close()
 	_pause.visible = on
+	ask_to_quit(false)
 	if show:
 		show.visible = not on       # its big words would lie over the panel
 	_pause_title.text = "Paused" if player == Run.me else "%s paused the game" % Run.player_name(player)
@@ -797,6 +869,8 @@ func _unhandled_key_input(ev: InputEvent) -> void:
 		KEY_ESCAPE, KEY_P:
 			if is_instance_valid(_settings):
 				_settings.close()
+			elif _ask.visible and _pause.visible:
+				ask_to_quit(false)
 			elif ev.keycode == KEY_ESCAPE and c.mode != "" and not get_tree().paused:
 				c.cancel_mode()
 				_t = 0.0
@@ -981,7 +1055,8 @@ func _process(delta: float) -> void:
 	for b in _slots:
 		b.tick(self)
 	if _lift.visible:
-		_lift.text = "LIFT OFF [L]   %d s" % ceili(w.phase_t)
+		_lift.disabled = w.main_core() == null
+		_lift.text = "LIFT OFF [L]   %d s" % ceili(w.phase_t) if not _lift.disabled else "Finish a Keep first"
 		if w.phase != World.Phase.CLEARED:
 			_lift.visible = false
 	if Entity.ok(w.boss):
@@ -1106,6 +1181,8 @@ func _refresh_objectives() -> void:
 	var rows := [["", "Land %d of 6" % Run.stage, 15, UI.INK_RED], ["", w.stage.name, 27, UI.INK]]
 	if w.twist != "":
 		rows.append([Choices.LANDS[w.twist].icon, Choices.LANDS[w.twist].name, 18, UI.INK_RED])
+	if w.keep_t > 0.0:
+		rows.append(["keep", "Finish a Keep: %d s left" % ceili(w.keep_t), 21, UI.INK_RED])
 	match w.phase:
 		World.Phase.CLEARED:
 			rows.append(["done", "Spend what you can, then lift off", 17, UI.INK_GREEN])
@@ -1375,6 +1452,8 @@ func _selection_one(e: Entity) -> void:
 			note.text = "Going up: %d%%" % int(e.progress * 100)
 		elif mine and e.d.has("research"):
 			note.text = "%d of %d levels researched" % [Run.research.size(), DB.RESEARCH.size()]
+		elif mine and e is Unit and e.order_kind() == "buy" and e.orders[0].get("c") is Chest and e.orders[0].c.cost > Run.gold:
+			note.text = "Waiting for %d more gold" % (e.orders[0].c.cost - Run.gold)
 		elif e is Unit and e.is_worker() and e.cargo > 0:
 			note.text = "Carrying %d %s" % [e.cargo, e.cargo_kind]
 		if trains:       # while something is being trained, the queue takes the right half
@@ -1385,7 +1464,7 @@ func _selection_one(e: Entity) -> void:
 			helps.visible = not busy and not have.is_empty()
 			desc.visible = not busy)
 	if trains:
-		_queue_view(e)
+		_queue_view(e, _sel_box, 58, 42, true)
 
 
 ## The items that change something for this one: those for its role, and those for everybody.
@@ -1402,13 +1481,17 @@ func _items_for(e: Entity) -> Array:
 
 
 ## Units in training: the current one with its progress, then the rest.
-func _queue_view(e: Building) -> void:
+## A click on a picture calls that one off.
+func _queue_view(e: Building, into: Control, first: float, rest: float, titled := false) -> void:
 	var box := VBoxContainer.new()
 	box.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_sel_box.add_child(box)
+	box.add_theme_constant_override("separation", 4 if titled else 0)
+	into.add_child(box)
 	var title := UI.label("", 16, UI.TEXT, true)
+	title.visible = titled
 	box.add_child(title)
-	var bar := UI.gauge(UI.GOLD, Vector2(240, 18))
+	var bar := UI.gauge(UI.GOLD, Vector2(240, 18) if titled else Vector2(first + 4.0 * (rest + 3.0), 7))
+	bar.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	box.add_child(bar)
 	var q := HBoxContainer.new()
 	q.add_theme_constant_override("separation", 3)
@@ -1417,8 +1500,13 @@ func _queue_view(e: Building) -> void:
 	_live.append(func():
 		if not Entity.ok(e):
 			return
-		box.visible = not e.queue.is_empty()
+		box.visible = not e.queue.is_empty() or not titled
+		bar.modulate.a = 0.0 if e.queue.is_empty() else 1.0
 		if e.queue.is_empty():
+			if state.key != "":
+				state.key = ""
+				for n in q.get_children():
+					n.queue_free()
 			return
 		bar.value = e.train_t / e.train_time()
 		title.text = "%s, %d s" % [DB.info(e.queue[0]).name, ceili(e.train_time() - e.train_t)]
@@ -1430,12 +1518,49 @@ func _queue_view(e: Building) -> void:
 			n.queue_free()
 		for i in e.queue.size():
 			var t: String = e.queue[i]
-			var big := 58 if i == 0 else 42
-			q.add_child(_portrait(t, big) if not DB.RESEARCH.has(t) else UI.picture(UI.icon(DB.RESEARCH[t].line), big, "gold")))
+			var big := first if i == 0 else rest
+			var pic := _portrait(t, big) if not DB.RESEARCH.has(t) else UI.picture(UI.icon(DB.RESEARCH[t].line), big, "gold")
+			pic.mouse_filter = Control.MOUSE_FILTER_STOP
+			pic.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+			pic.mouse_entered.connect(func(): pic.modulate = Color(1.3, 0.75, 0.65))
+			pic.mouse_exited.connect(func(): pic.modulate = Color.WHITE)
+			pic.gui_input.connect(func(ev):
+				if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
+					Sfx.play("click")
+					c.order({k = "untrain", u = [e.id], i = i, b = t}))
+			_tooltip(pic, func(): return "[b]%s[/b]\nClick to call it off. Full refund." % DB.info(t).name)
+			q.add_child(pic))
+
+
+## Several buildings that train or research: each with its own queue beside it.
+func _producers(list: Array) -> void:
+	var n := list.size()
+	var sizes: Array = [2, 58.0, 44.0, 36.0] if n <= 4 else ([3, 38.0, 32.0, 26.0] if n <= 9 else [4, 28.0, 24.0, 20.0])
+	var grid := GridContainer.new()
+	grid.columns = sizes[0]
+	grid.add_theme_constant_override("h_separation", 14)
+	grid.add_theme_constant_override("v_separation", 3)
+	grid.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_sel_box.add_child(grid)
+	for e in list:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 6)
+		row.custom_minimum_size.x = sizes[1] + sizes[2] + 4.0 * (sizes[3] + 3.0) + 6.0
+		grid.add_child(row)
+		var pic := _portrait(e.type, sizes[1])
+		pic.mouse_filter = Control.MOUSE_FILTER_STOP
+		pic.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		pic.gui_input.connect(func(ev): if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT: c.select([e]))
+		_tooltip(pic, func(): return "[b]%s[/b]\nClick to select only this one." % e.d.name if Entity.ok(e) else "")
+		row.add_child(pic)
+		_queue_view(e, row, sizes[2], sizes[3])
 
 
 ## Up to 12: one picture each, with its health. More than that: one picture per kind.
 func _selection_many(list: Array) -> void:
+	if list.size() <= 16 and list.all(func(e): return e is Building and e.team == DB.PLAYER and e.d.has("trains")):
+		_producers(list)
+		return
 	var by := {}
 	for e in list:
 		by.get_or_add(e.type, []).append(e)
@@ -1512,9 +1637,11 @@ func _on_message(s: String, col: Color) -> void:
 	if s.begins_with("Loot runner down"):
 		step_done("runner")
 	if s.ends_with("is attacking") or s.ends_with("are attacking"):
-		_wave_from = _hive_side()
-		_wave_until = w.time + 50.0
+		_wave_from = w.ai.front() if w.ai.front() != Vector2.INF else _hive_side()
+		_wave_until = w.time + 90.0
 		banner(s, "They come from the %s. Follow the red arrow." % compass(_wave_from - World.START))
+	elif s.begins_with("Your last Keep"):
+		banner(s, "Any Villager can do it: press F and pick a place, or help with one that is going up.")
 	elif s == "Your base is under attack":
 		banner(s, "Press Space to go there")
 	elif s.begins_with("Stage %d:" % Run.stage) or s.begins_with("The horde is broken!"):
@@ -1564,21 +1691,16 @@ func incoming() -> Vector2:
 ## Follows an announced attack, and sets the music. Once it has reached the base, the fight speaks for itself.
 func _watch_attack() -> void:
 	_hot = 0
-	var sum := Vector2.ZERO        # the middle of everything on the move, so that one stray doesn't turn the arrow
-	var n := 0
-	var close := INF
 	for e in w.ents:
 		if e.seen and w.time - e.last_hit < 2.5:
 			_hot += 1
-		if e.team == DB.ENEMY and not e.is_building and e.moving and e.d.get("cost", 0) > 0:
-			sum += e.pos
-			n += 1
-			close = minf(close, e.pos.distance_to(World.START))
 	Sfx.heat(1.0 if w.phase == World.Phase.PLAY and (_hot >= 4 or Entity.ok(w.boss)) else 0.0)
-	if w.time < _wave_until and n > 0:
-		_wave_from = sum / n
-		if close < 17.0:
-			_wave_until = -1.0
+	if _wave_until > 0.0:
+		var at := w.ai.front()
+		if at == Vector2.INF or w.time > _wave_until or w.mine().any(func(e): return e.is_building and e.pos.distance_to(at) < 15.0):
+			_wave_until = -1.0        # beaten on the way, or here
+		else:
+			_wave_from = at
 
 
 ## Hints about what this player leaves undone. Each comes once in a while, never two at a time.

@@ -12,7 +12,8 @@ extends RefCounted
 ##       "build"    u Villagers (the nearest one goes), b building type, x y, q
 ##       "rally"    u buildings, x y, t resource node or 0
 ##       "train"    u buildings (the shortest queue takes it), b any id listed in their DB entry, n how many, 1 to 5
-##       "untrain"  u buildings: takes the last unit off the longest queue
+##       "untrain"  u buildings: takes the last unit off the longest queue; or, with i and b, the i-th one of the
+##                  first building, if that is a b
 ##       "cancel"   u unfinished buildings: takes the first one down for a 75% refund
 ##       "lift"     no fields. The host's counts at once, guests need more than half of all players
 ##       "fly"      i 0 or 1: which of the two lands comes next (see World.decide)
@@ -72,6 +73,10 @@ static func run(w: World, player: int, cmd: Variant) -> bool:
 		"ability":
 			var any := false
 			var a: Variant = cmd.get("a")
+			if a is String and a == "siege":
+				return _dig_in(units(w, cmd).filter(func(u): return u.ability == a))
+			if a is String and a == "pulse":
+				return _bless(units(w, cmd).filter(func(u): return u.ability == a and u.ability_cd <= 0))
 			for u in units(w, cmd):
 				if a is String and u.ability == a and u.use_ability():
 					any = true
@@ -86,6 +91,12 @@ static func run(w: World, player: int, cmd: Variant) -> bool:
 			var bs := buildings(w, cmd).filter(func(b): return not b.queue.is_empty())
 			if bs.is_empty():
 				return false
+			if cmd.has("i"):
+				var i: Variant = whole(cmd, "i", 0, bs[0].queue.size() - 1)
+				if i == null or not cmd.get("b") is String or bs[0].queue[i] != cmd.b:
+					return false           # the queue has moved on meanwhile
+				bs[0].cancel_at(i)
+				return true
 			bs.sort_custom(func(a, b): return a.queue.size() > b.queue.size())
 			bs[0].cancel_last()
 			return true
@@ -167,7 +178,35 @@ static func _target(w: World, cmd: Dictionary) -> Variant:
 
 
 # ------------------------------------------------------------------- orders
+## One Friar a press: the one with the most friends around who need it.
+static func _bless(friars: Array) -> bool:
+	var best: Variant = null
+	var most := -1
+	for u in friars:
+		var n := 0
+		for e in u.w.near(u.pos, 6.0, u.team):
+			if not e.is_building and e.shield < 20.0:
+				n += 5 if u.w.time - e.last_hit < 3.0 else 1
+		if n > most:
+			most = n
+			best = u
+	return best != null and best.use_ability()
+
+
+## A mixed group ends up the same: all dug in, or if they all were already, all rolling.
+static func _dig_in(ws: Array) -> bool:
+	var down := ws.any(func(u): return not u.sieged)
+	var turn := ws.filter(func(u): return u.sieged != down)
+	if turn.is_empty() or turn.all(func(u): return u.ability_cd > 0):
+		return false
+	for u in turn:
+		u.ability_cd = 0.0
+		u.use_ability()
+	return true
+
+
 static func _give(u: Unit, o: Dictionary, queue: bool) -> void:
+	u.flee_ready = maxf(u.flee_ready, u.w.time + 8.0)
 	if not queue or u.orders.size() < MAX_QUEUE:
 		u.give(o, queue)
 
@@ -208,7 +247,7 @@ static func _go(w: World, cmd: Dictionary, fight: bool) -> bool:
 	elif t is Entity and t.team == DB.ENEMY:
 		for u in us:
 			if u.can_hit(t):
-				_give(u, {k = "attack", t = t}, queue)
+				_give(u, {k = "attack", t = t, last = t.pos}, queue)
 			else:
 				_give(u, {k = "amove", p = t.pos}, queue)
 		return true

@@ -1,6 +1,6 @@
 extends Node
 ## Proves that the rules do what db.gd says. PASS/FAIL per case, exit code 1 on failure.
-## godot --headless --fixed-fps 30 res://tests/rules.tscn [-- items hive buildings abilities economy chests stages maps paths perf fights]
+## godot --headless --fixed-fps 30 res://tests/rules.tscn [-- items hive buildings abilities economy chests stages maps paths choices changes perf fights]
 ## Numbers come from DB and from the item descriptions, so tuning the game does not break this.
 
 const C := Vector2(64, 64)
@@ -46,7 +46,7 @@ func _ready() -> void:
 	OS.add_logger(errors)
 	seed(7)
 	var only := OS.get_cmdline_user_args()
-	for s in ["items", "hive", "buildings", "abilities", "economy", "chests", "stages", "maps", "paths", "choices", "perf", "fights"]:
+	for s in ["items", "hive", "buildings", "abilities", "economy", "chests", "stages", "maps", "paths", "choices", "changes", "perf", "fights"]:
 		if only.is_empty() or s in only:
 			print("== ", s)
 			var before := errors.list.size()
@@ -357,8 +357,8 @@ func _items() -> void:
 			w.place_building(DB.ENEMY, "great_hall", Vector2(100.5, 30.5))
 			w.kill(w.place_building(foe, "cottage", C), null)
 			await run(0.6)
-			near("Victory Banner" + x, a.haste(), 1 + inum("rally_flag", 2) / 100)
-			near("Victory Banner speed" + x, a.speed(), a.st.speed * 1.2)
+			near("Victory Banner" + x, a.haste(), 1 + (inum("rally_flag", 2) + inum("rally_flag", 3) * (n - 1)) / 100)
+			near("Victory Banner speed" + x, a.speed(), a.st.speed * (1 + (inum("rally_flag", 2) + inum("rally_flag", 3) * (n - 1)) / 100))
 			await run(21.0)
 			near("Victory Banner ends" + x, a.haste(), 1)
 			if team == DB.PLAYER:
@@ -1431,7 +1431,7 @@ func _chests() -> void:
 	var c := w.add_chest("small", C + Vector2(3, 0))
 	u.give({k = "buy", c = c})
 	await run(3.0)
-	ok("Too little gold: nothing happens", not c.opened and Run.gold == 1 and Run.items.is_empty() and w.chests.has(c) and u.orders.is_empty())
+	ok("Too little gold: it stays shut", not c.opened and Run.gold == 1 and Run.items.is_empty() and w.chests.has(c))
 	# race
 	Run.gold = 1000
 	var u2 := unit("crossbow", C + Vector2(6, 0))
@@ -1639,6 +1639,10 @@ func _stages() -> void:
 	w.run_over.connect(func(v): over[0] += 1 if not v else 10)
 	await run(3.5)
 	w.hit(w.main_core(), 1e6, null)
+	ok("With Villagers left there is a minute to finish another Keep", w.phase == World.Phase.PLAY and over[0] == 0 and w.keep_t == DB.KEEP_GRACE)
+	for u in alive("villager", DB.PLAYER):
+		w.kill(u, null)
+	await run(0.2)
 	ok("Losing the last Keep ends the run once", w.phase == World.Phase.OVER and over[0] == 1)
 	await run(1.0)
 	# a foundation is not a Keep: it can't hold off defeat
@@ -1663,6 +1667,196 @@ func _stages() -> void:
 		await next_stage()
 		ok("Main Keep stays put, landing %d" % (i + 1), w.main_core().pos == World.START and alive("keep", DB.PLAYER).size() == 2)
 		await run(3.4)
+
+
+# ------------------------------------------------------------ what 0.3.0 changed
+func order(k: String, us: Array, more := {}) -> bool:
+	var c := {k = k, u = us.map(func(u): return u.id)}
+	c.merge(more)
+	return w.command(0, c)
+
+
+func _changes() -> void:
+	# --- what flies along
+	await arena()
+	Run.items = {}
+	var a := unit("footman", World.START + Vector2(5, 5))
+	var b := unit("crossbow", World.START + Vector2(6, 5))
+	var bk := w.place_building(DB.PLAYER, "barracks", World.START + Vector2(9.5, 0.5))
+	bk.rally = bk.pos + Vector2(3, 6)
+	var keep := w.main_core()
+	var node := w.nearest_node(keep.pos, "gold", 26.0)
+	keep.rally = node.pos
+	keep.rally_node = node
+	var old := [a.id, b.id, bk.id]
+	a.crown("quick" if Choices.TRAITS.has("quick") else Choices.TRAITS.keys()[0], 1)
+	w.phase = World.Phase.CLEARED
+	w.offers = []
+	await next_stage()
+	await run(3.4)
+	var here := old.map(func(id): return w.find(w.came.get(id, 0)))
+	ok("Everyone who flies along can be told apart afterwards", here.all(func(e): return Entity.ok(e)) and here[0].type == "footman" and here[0].champ != "" and here[1].type == "crossbow" and here[2].type == "barracks", str(w.came))
+	ok("A rally point comes along with its building", here[2].rally.distance_to(here[2].pos + Vector2(3, 6)) < 3.0, "%s from %s" % [here[2].rally, here[2].pos])
+	ok("A rally point on a mine finds the new mine", Entity.ok(w.main_core()) and is_instance_valid(w.main_core().rally_node) and w.main_core().rally_node.kind == "gold")
+
+	# --- own choices are nobody's kill
+	await arena({}, {scrap_magnet = 3, volatile = 3, ghosts = 3, cluster = 3})
+	for id in DB.ITEMS:
+		Run.enemy_items[id] = 3
+	unit("raider", C + Vector2(4, 0), DB.ENEMY)
+	var man := unit("footman", C + Vector2(1, 0))
+	man.give({k = "hold"})
+	var hut := w.place_building(DB.PLAYER, "cottage", C + Vector2(0, 4), 0.5)
+	var hp := man.hp
+	var money := w.ai.money
+	w.cancel_building(hut)
+	ok("Calling off a building sets off no item", w._bursts.is_empty() and w.ai.money == money and man.hp == hp and w._flags.is_empty() and alive("raider").size() == 1)
+
+	# --- wagons
+	await arena()
+	var ws := [unit("wagon"), unit("wagon", C + Vector2(3, 0)), unit("wagon", C + Vector2(6, 0))]
+	ws[1].use_ability()
+	ok("Dig In with a mixed group digs all in", order("ability", ws, {a = "siege"}) and ws.all(func(u): return u.sieged))
+	await run(DB.ABILITIES.siege.cd + 0.1)
+	ok("and once more packs all up", order("ability", ws, {a = "siege"}) and ws.all(func(u): return not u.sieged))
+	await run(DB.ABILITIES.siege.cd + 0.1)
+	order("ability", ws, {a = "siege"})
+	var x0: float = ws[0].pos.x
+	order("attack", ws, {x = C.x + 20, y = C.y, t = 0, q = 0})
+	await run(6.0)
+	ok("Attack-move packs dug-in wagons up", ws[0].pos.x > x0 + 4.0, "%.1f" % (ws[0].pos.x - x0))
+
+	# --- the horn and a half-built house
+	await arena()
+	var v := unit("villager", World.START + Vector2(6, 6))
+	var at := w.snap("cottage", World.START + Vector2(9, 8))
+	w.order_building("cottage", at, [v])
+	var hut2: Building = alive("cottage", DB.PLAYER)[0]
+	await until(func(): return hut2.progress > 0.05, 8.0)
+	v.leave_mine()
+	v.take_arms(3.0)
+	v.give({k = "amove", p = World.START + Vector2(12, 12)})
+	await run(3.5)
+	ok("After the horn a Villager goes back to its building", v.order_kind() == "build" and v.orders[0].b == hut2, v.order_kind())
+	ok("and finishes it", await until(func(): return hut2.progress >= 1.0, 60.0))
+
+	# --- champions walk home as themselves
+	await arena({second_wind = 200})
+	var ch := champion("footman", Choices.TRAITS.keys()[0], C, DB.PLAYER)
+	var name_ := ch.title()
+	var trait_ := ch.champ
+	w.kill(ch, unit("goblin", C + Vector2(1, 0), DB.ENEMY))
+	await run(4.0)
+	var back := alive("footman", DB.PLAYER)
+	ok("A champion comes back a champion", back.size() == 1 and back[0].title() == name_ and back[0].champ == trait_ if back else false)
+
+	# --- into the fog
+	await arena()
+	var hunter := unit("footman", C)
+	var prey := dummy(C + Vector2(6, 0))
+	await run(0.3)
+	hunter.give({k = "attack", t = prey, last = prey.pos})
+	await run(0.1)
+	prey.pos = C + Vector2(40, 40)
+	prey.seen = false
+	await run(0.5)
+	ok("Out of sight means out of sight", not prey.seen)
+	await run(6.0)
+	ok("A chase ends where the target was last seen", hunter.orders.is_empty() and hunter.pos.distance_to(C + Vector2(6, 0)) < 3.0, "%s" % hunter.pos)
+
+	# --- the arrow
+	await arena()
+	for i in 6:
+		unit("goblin", Vector2(100 + i, 30), DB.ENEMY)
+	unit("goblin", Vector2(30, 30), DB.ENEMY).give({k = "move", p = Vector2(60, 20)})
+	ok("No raid, no arrow", w.ai.front() == Vector2.INF)
+	w.ai.memory.known[w.main_core().id] = {type = "keep", pos = w.main_core().pos, t = w.time, building = true}
+	w.ai.wave_no = 5
+	w.ai._attack_wave()
+	ok("The arrow points at the raid alone", w.ai.front().distance_to(Vector2(102, 30)) < 6.0, str(w.ai.front()))
+	for u in w.ai.raid.duplicate():
+		w.kill(u, null)
+	ok("and goes when the raid is beaten", w.ai.front() == Vector2.INF)
+
+	# --- Villagers run
+	await arena()
+	Run.items = {}
+	v = unit("villager", World.START + Vector2(-13, 6))
+	w._send_mining(v)
+	v.pos = World.START + Vector2(-13, 6)
+	var was: String = v.order_kind()
+	var gob := unit("goblin", v.pos + Vector2(-1.5, 0), DB.ENEMY)
+	gob.give({k = "attack", t = v})
+	ok("A Villager under attack runs", await until(func(): return v.order_kind() == "flee", 4.0))
+	var far := v.pos.distance_to(w.main_core().pos)
+	await run(1.5)
+	ok("towards the Keep", v.pos.distance_to(w.main_core().pos) < far - 2.0, "%.1f then %.1f" % [far, v.pos.distance_to(w.main_core().pos)])
+	w.kill(gob, null)
+	ok("and goes back to work when it is over", was == "gather" and await until(func(): return v.order_kind() == "gather", 25.0), v.order_kind())
+	v.leave_mine()
+	order("smart", [v], {x = C.x, y = C.y, t = 0, q = 0})
+	gob = unit("goblin", v.pos + Vector2(1, 0), DB.ENEMY)
+	w.hit(v, 1.0, gob)
+	ok("One that was just sent somewhere does as told", v.order_kind() == "move")
+
+	# --- one Friar a press
+	await arena()
+	var friars := []
+	for i in 4:
+		friars.append(unit("friar", C + Vector2(i, 0)))
+	order("ability", friars, {a = "pulse"})
+	ok("One Friar casts per press", friars.filter(func(u): return u.ability_cd > 0).size() == 1)
+	order("ability", friars, {a = "pulse"})
+	ok("The next press takes the next", friars.filter(func(u): return u.ability_cd > 0).size() == 2)
+
+	# --- a chest that is too dear
+	await arena()
+	Run.items = {}
+	var box := w.add_chest("small", C + Vector2(5, 0))
+	Run.gold = box.cost - 10
+	man = unit("footman", C)
+	await run(0.3)
+	order("smart", [man], {x = box.pos.x, y = box.pos.y, t = box.id, q = 0})
+	await run(6.0)
+	ok("Without the gold they wait at the chest", not box.opened and man.order_kind() == "buy" and man.pos.distance_to(box.pos) < 3.0)
+	Run.gold += 10
+	await run(1.0)
+	ok("and open it when the gold is there", box.opened and Run.gold == 0)
+
+	# --- queues
+	await arena()
+	Run.gold = 5000
+	keep = w.main_core()
+	bk = w.place_building(DB.PLAYER, "barracks", C)
+	for t in ["crossbow", "footman", "crossbow"]:
+		bk.train(t)
+	var gold := Run.gold
+	ok("One in the middle of a queue can be called off", order("untrain", [bk], {i = 1, b = "footman"}) and bk.queue == ["crossbow", "crossbow"] and Run.gold == gold + DB.UNITS.footman.gold)
+	ok("A click on one that has moved on does nothing", not order("untrain", [bk], {i = 1, b = "footman"}) and not order("untrain", [bk], {i = 7, b = "crossbow"}))
+	var lines := DB.RESEARCH.keys().filter(func(id): return DB.RESEARCH[id].level == 1)
+	var up: String = "%s_2" % DB.RESEARCH[lines[0]].line
+	var s1 := w.place_building(DB.PLAYER, "smithy", C + Vector2(8, 0))
+	var s2 := w.place_building(DB.PLAYER, "smithy", C + Vector2(16, 0))
+	s1.train(lines[0])
+	s2.train(up)
+	ok("Two Smithies share a line", s1.queue.size() == 1 and s2.queue.size() == 1)
+	s1.cancel_last()
+	ok("Without level 1 there is no level 2", s2.queue.is_empty())
+
+	# --- the last Keep
+	await arena()
+	var over := []
+	w.run_over.connect(func(won): over.append(won))
+	v = unit("villager", C)
+	var half := w.place_building(DB.PLAYER, "keep", C + Vector2(4.5, 4.5), 0.9)
+	w.kill(w.main_core(), null)
+	v.give({k = "build", b = half})
+	ok("A Keep finished within the minute saves the run", await until(func(): return half.progress >= 1.0, 40.0) and over.is_empty())
+	await run(0.2)
+	ok("and the clock is gone", w.keep_t == 0.0 and w.phase == World.Phase.PLAY)
+	w.kill(half, null)
+	await run(DB.KEEP_GRACE + 1.0)
+	ok("Without one the run is over after a minute", over == [false] and w.phase == World.Phase.OVER)
 
 
 # ---------------------------------------------------------------------- maps

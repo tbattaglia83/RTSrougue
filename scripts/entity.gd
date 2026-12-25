@@ -135,7 +135,7 @@ func base_tick(dt: float) -> void:
 
 ## Attack speed from Victory Banners and Red Mist.
 func haste() -> float:
-	return (1.2 if w.time < flag_until else 1.0) * (2.0 if w.time < rush_until else 1.0)
+	return (World.banner_k(team) if w.time < flag_until else 1.0) * (2.0 if w.time < rush_until else 1.0)
 
 
 func set_selected(on: bool) -> void:
