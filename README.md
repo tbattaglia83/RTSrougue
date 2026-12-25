@@ -11,7 +11,9 @@ Made with Godot 4.8. The art and icons are made by scripts in `tools/`. The soun
 - **Put shields in front.** Footmen stop half of every shot from the front. Crossbowmen, Friars and Siege wagons belong behind them, and on attack-move they stay there.
 - **Watch the orcs.** They earn gold too, and send Loot runners to buy the same chests. Kill a Loot runner to take its gold.
 - **Look around.** The lands hold a travelling merchant, a hungry shrine, prisoners in cages, a broken catapult, a bandit camp and a lost treasure cart. Named champions lead the orcs.
-- **Clear the stage.** Destroy every Great hall and War tent, choose which of two lands comes next, then press LIFT OFF. Buildings, units, resources and items come with you.
+- **Mind your hero.** It learns from the orcs that die around it and casts a spell with Q. If it falls, it comes back at the Keep.
+- **Build walls.** A Villager, D, then drag. Click a piece to make it a gate, which opens for your side only.
+- **Clear the stage.** Destroy every Great hall and War tent, take one of three items, choose which of two lands comes next, then press LIFT OFF. The run is saved at every landing. Buildings, units, resources and items come with you.
 - **Don't lose your last Keep.** You then have 60 seconds to finish another one, or the run ends.
 
 | Control | What it does |
@@ -21,11 +23,13 @@ Made with Godot 4.8. The art and icons are made by scripts in `tools/`. The soun
 | A, then click | Attack-move |
 | Q W E R ... | The buttons at the bottom right |
 | Arrows, screen edge, wheel | Move the camera, zoom |
-| Tab / F2 / Space | Idle Villager / whole army / go to base |
+| Tab / F2 / H / Space | Idle Villager / whole army / hero / go to base |
 | Ctrl+1 to 9, then 1 to 9 | Save and recall a group |
 | Shift | Queue orders |
 | L | Lift off, when the stage is clear |
-| Esc or P / M | Pause / sound on or off |
+| P, - and + | Alone: stop time and still give orders / slower, faster |
+| B / N | With friends: "Attack here" / "Help!" at the mouse |
+| Esc / M | Pause / sound on or off |
 
 ## Open it in Godot
 

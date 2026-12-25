@@ -9,11 +9,12 @@ extends Node
 ## brave=1 (below 1 it attacks with a smaller army than it thinks it needs),
 ## players=1 (how many the hive thinks are playing), no=smithy,beacon (buildings the bot leaves out),
 ## start=0 (0 Farmers, 1 Garrison, 2 Traders), choose=1 (0: ignores finds and the horn),
+## hero=1 (0 nobody, 1 Brannoc, 2 Wren, 3 Quill), wizards=1 (0: trains none),
 ## stop=6 (last stage to play), v=1 (log every event), look=1 (also run the visuals).
 
 const STALL := 1500.0         # a stage longer than this counts as a stall
 
-var opt := {seed = 1, diff = 1, runs = 1, greed = 0.3, hunt = 1, stop = 6, v = 0, look = 0, mix = 4, passive = 0, think = 15, brave = 1.0, players = 1, start = 0, choose = 1}
+var opt := {seed = 1, diff = 1, runs = 1, greed = 0.3, hunt = 1, stop = 6, v = 0, look = 0, mix = 4, passive = 0, think = 15, brave = 1.0, players = 1, start = 0, choose = 1, hero = 1, wizards = 1}
 var w: World
 var said := true               # the run that is on has printed its result
 var result := ""              # "", "next", "won", "lost"
@@ -77,6 +78,7 @@ func _play(s: int) -> bool:
 	seed(s)
 	Run.reset(int(opt.diff))
 	Run.begin_with(Choices.STARTS.keys()[int(opt.start)])
+	Run.hero = "" if opt.hero < 1 else Choices.HEROES.keys()[int(opt.hero) - 1]
 	did = {}
 	for side in gifts:
 		for id in gifts[side]:
@@ -243,7 +245,7 @@ func _items() -> int:
 func _power(list: Array) -> float:
 	var p := 0.0
 	for u in list:
-		p += u.d.get("supply", 1) * (0.4 + 0.6 * u.hp / u.max_hp)
+		p += (3.0 + Run.hero_level() if u.is_hero() else u.d.get("supply", 1)) * (0.4 + 0.6 * u.hp / u.max_hp)
 	return p * (1.0 + 0.06 * _items())
 
 
@@ -491,6 +493,8 @@ func _train() -> void:
 			var line: int = types.get("crossbow", 0) + types.get("footman", 0) + (2 * (types.get("wagon", 0) + types.get("owl", 0)) if opt.mix > 0 else 0)
 			pick = "footman" if types.get("footman", 0) * 2 < types.get("crossbow", 0) and Run.wood >= 10 else "crossbow"
 			pick = "friar" if friars < 8 and friars * 6 < line and Run.wood >= 25 else pick
+			if opt.wizards and w.has_ready("smithy") and types.get("wizard", 0) < 8 and types.get("wizard", 0) * 6 < line and Run.wood >= DB.UNITS.wizard.wood and Run.gold >= DB.UNITS.wizard.gold:
+				pick = "wizard"
 			# leave gold for the machines when those are the plan
 			if pick in ["crossbow", "footman"] and opt.mix > 0 and Run.gold < 400 and types.get("crossbow", 0) >= 6 and _behind(types) != "crossbow" and w.has_ready("siege_yard") and Run.wood >= 75:
 				continue
@@ -587,6 +591,10 @@ func _note(what: String) -> void:
 
 ## The land it likes better, with some whim in it.
 func _pick_land() -> void:
+	if not w.gifts.is_empty() and opt.choose:
+		var best: Array = w.gifts.duplicate()
+		best.sort_custom(func(a, b): return DB.ITEMS[a].tier > DB.ITEMS[b].tier)
+		w.command(0, {k = "gift", p = best[0]})
 	if w.offers.size() < 2:
 		return
 	var like := w.offers.map(func(k): return Choices.LANDS[k].like + randf_range(-0.25, 0.25))
@@ -835,6 +843,9 @@ func _abilities() -> void:
 			"crossbow":
 				if u.target != null and Entity.ok(u.target) and u.hp > u.max_hp * 0.65 and u.dist_to(u.target) < 7.0 and _foe_power(u.pos, 9.0) >= 3.0:
 					u.use_ability()
+			"wizard", "ranger", "archmage", "marshal":
+				if _foe_power(u.pos, 9.0) >= (8.0 if u.is_hero() else 5.0):
+					w.command(0, {k = "ability", u = [u.id], a = u.ability})
 			"friar":
 				if w.near(u.pos, 6.0).filter(func(e): return e.team == DB.PLAYER and not e.is_building and e.hp < e.max_hp * 0.8 and w.time - e.last_hit < 2.0).size() >= 2:
 					u.use_ability()

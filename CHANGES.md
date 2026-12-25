@@ -1,5 +1,18 @@
 # What changed
 
+## v0.4.0
+**New**
+- Heroes. One of three leads your run, learns from every orc that dies, and comes back at the Keep after a fall. Portrait at the bottom left, key H.
+- Spellcasters. Wizards freeze a whole crowd (Barracks, needs a Smithy). Orc shamans sing the others into a frenzy: shoot the singer first.
+- Walls and gates. A Villager and D, then drag a line. Click a piece to make it a gate, which opens for your side only. Orcs walk around a wall if there is a way, and hack through if there is none.
+- After each land you choose one of three items.
+- The run is saved at every landing from land 2 on. "Continue" in the menu picks it up, also with friends.
+- Nine things to unlock: two heroes, four ways to start, three items. See "Unlocks" in the menu.
+- Alone: P stops time while you still give orders, - and + change the speed.
+- With friends: B points at a place to attack, N calls for help. Works on the small map too.
+
+Everyone in a game with friends needs this version.
+
 ## v0.3.0
 **Fixed**
 - Control groups and rally points come along to the next land, and a champion that walks home stays a champion.

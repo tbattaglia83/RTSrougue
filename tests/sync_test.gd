@@ -40,7 +40,7 @@ func _ready() -> void:
 			seed(int(a.trim_prefix("seed=")))
 		elif not "=" in a:
 			only.append(a)
-	for s in ["maps", "strangers", "votes", "choices", "damaged", "fight", "items", "boss", "screen"]:
+	for s in ["maps", "strangers", "votes", "choices", "news", "damaged", "fight", "items", "boss", "screen"]:
 		if only.is_empty() or s in only:
 			print("== ", s)
 			var before := errors.list.size()
@@ -719,10 +719,45 @@ func _choices() -> void:
 			host.kill(e, null)
 	bad = await play(0.6)
 	ok("Everyone sees the two flights", bad.is_empty() and guest.offers.size() == 2, str(bad.slice(0, 4)))
+	ok("and the three things to take", guest.gifts == host.gifts and guest.gifts.size() == 3, str(guest.gifts))
+	var thing: String = host.gifts[2]
+	host.command(1, {k = "gift", p = thing})
+	host.command(2, {k = "gift", p = thing})
+	bad = await play(0.6)
+	ok("Two guests take one of them", Run.items.has(thing) and guest.gifts.is_empty() and bad.is_empty(), str(bad.slice(0, 4)))
 	host.command(1, {k = "fly", i = 1})
 	host.command(2, {k = "fly", i = 1})
 	bad = await play(0.6)
 	ok("Two guests can choose one", host.offer_pick == 1 and guest.offer_pick == 1 and bad.is_empty())
+
+
+## Hero, walls and pings as a guest sees them.
+func _news() -> void:
+	await table(2)
+	Run.hero = "marshal"
+	Run.hero_xp = 80.0
+	host.spawn_unit(DB.PLAYER, "marshal", host.nearest_free(World.START + Vector2(5, 4)))
+	host.spawn_unit(DB.PLAYER, "wizard", host.nearest_free(World.START + Vector2(7, 4)))
+	host.spawn_unit(DB.ENEMY, "shaman", host.nearest_free(World.START + Vector2(12, 4)))
+	Run.gold = 3000
+	Run.wood = 3000
+	var bad: Array = await play(5.0)
+	ok("A hero, a Wizard and a shaman fight the same everywhere", bad.is_empty() and guest.hero() != null and guest.hero().title().contains("level 3"), str(bad.slice(0, 4)))
+	host._first_walls()
+	bad = await play(0.6)
+	ok("Walls and gates stand everywhere", bad.is_empty() and guest.walls == host.walls and guest.walls > 5, "%d %d %s" % [host.walls, guest.walls, bad.slice(0, 4)])
+	var g: Building = host.mine("gate")[0]
+	ok("Gates are open for a guest's side too", guest.solid(g.pos) and not guest.solid(g.pos, DB.PLAYER))
+	guest_orders([{k = "gate", u = [host.mine("wall")[0].id]}, {k = "tear", u = [host.mine("wall")[1].id]}])
+	bad = await play(0.6)
+	ok("A guest makes a gate and tears a piece down", bad.is_empty() and guest.walls == host.walls and guest.mine("gate").size() == host.mine("gate").size(), str(bad.slice(0, 4)))
+	host.kill(host.hero(), null)
+	bad = await play(1.0)
+	ok("A fallen hero is missed by everyone", bad.is_empty() and guest.hero() == null and guest.hero_t > 30.0, "%.1f" % guest.hero_t)
+	said = [[], []]
+	guest_orders([{k = "ping", x = 40, y = 50, i = 1}])
+	await play(0.6)
+	ok("A ping reaches everyone", guest.pings.size() == 1 and guest.pings[0].p.distance_to(Vector2(40, 50)) < 0.1 and said[1].any(func(t): return "Help!" in t), str(said[1]))
 
 
 func _votes() -> void:
