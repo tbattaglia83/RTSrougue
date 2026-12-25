@@ -9,8 +9,8 @@ const CHEST_GOLD := 1.5
 const START_GOLD := 150
 const START_WOOD := 100
 # Enemy strength per stage. Stage 6 is lower because the boss has its own numbers.
-const HP_BY_STAGE := [1.0, 2.1, 3.6, 5.2, 6.9, 1.8]
-const DMG_BY_STAGE := [1.0, 1.5, 1.95, 2.5, 2.95, 1.75]
+const HP_BY_STAGE := [1.0, 2.21, 4.03, 6.24, 8.62, 2.07]
+const DMG_BY_STAGE := [1.0, 1.5, 2.07, 2.75, 3.3, 1.89]
 
 var stage := 1
 var difficulty := 1

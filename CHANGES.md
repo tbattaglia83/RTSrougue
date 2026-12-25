@@ -11,6 +11,9 @@
 - Alone: P stops time while you still give orders, - and + change the speed.
 - With friends: B points at a place to attack, N calls for help. Works on the small map too.
 
+**Harder**
+- The orcs of lands 2 to 6 are stronger, because you now bring a hero.
+
 Everyone in a game with friends needs this version.
 
 ## v0.3.0

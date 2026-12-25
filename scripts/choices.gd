@@ -161,7 +161,7 @@ const HEROES := {
 	"ranger": {how = "Reach land 4 to unlock"},
 	"archmage": {how = "Train 10 Wizards in one run to unlock"},
 }
-const HERO_XP := [35, 110, 240, 430, 680, 1000, 1400, 1900, 2500]     # for level 2, 3 ... 10. An orc is worth its cost
+const HERO_XP := [40, 130, 300, 560, 920, 1400, 2000, 2700, 3500]     # for level 2, 3 ... 10. An orc is worth its cost
 const HERO_GROWS := 0.15        # health and damage, a level
 const HERO_FAR := 15.0          # nearer than this it learns all there is, further away half
 const HERO_BUILDING := 10       # what a building of the orcs teaches
