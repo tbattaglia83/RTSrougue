@@ -47,6 +47,8 @@ var drive_t := 0.0           # Down in One time left
 var sieged := false
 var slow_t := 0.0            # moves at SLOW of its speed until this runs out
 var _tinted := Color.WHITE
+var casts := 0               # spells so far: the look plays its clip when this goes up
+var chant_t := 0.0           # until a Shaman sings again
 var aid_t := 0.0             # until the next shield from Lucky Charms
 var still_t := 0.0           # has been standing for this long
 
@@ -103,6 +105,10 @@ func is_worker() -> bool:
 	return d.get("worker", false) and not armed()
 
 
+func is_hero() -> bool:
+	return d.has("hero")
+
+
 func armed() -> bool:
 	return arms_until > w.time
 
@@ -113,6 +119,8 @@ func worth() -> int:
 
 
 func title() -> String:
+	if is_hero():
+		return "%s, level %d" % [d.name, Run.hero_level()]
 	if champ == "":
 		return d.name
 	return (Choices.NAMES if team == DB.ENEMY else Choices.FRIENDS)[champ_no]
@@ -120,9 +128,17 @@ func title() -> String:
 
 func own_stats() -> Dictionary:
 	var s := super()
-	if champ == "" and arms_until < 0.0:
+	if champ == "" and arms_until < 0.0 and not is_hero():
 		return s
 	s = s.duplicate()
+	if champ != "" or is_hero():
+		s.hp *= 1.0 + 0.3 * Run.count(team, "old_medal")
+		s.dmg *= 1.0 + 0.3 * Run.count(team, "old_medal")
+	if is_hero():
+		var more := Run.hero_level() - 1
+		s.hp *= 1.0 + Choices.HERO_GROWS * more
+		s.dmg *= 1.0 + Choices.HERO_GROWS * more
+		s.regen += 1.0 + 0.5 * more
 	if champ != "":
 		s.hp *= Choices.CHAMP_HP
 		s.dmg *= Choices.CHAMP_DMG
@@ -271,6 +287,30 @@ func _call_friends(dt: float) -> void:
 
 
 
+## A Shaman in a fight sings: the orcs around it that fight as well get into a frenzy.
+func _chant(dt: float) -> void:
+	chant_t -= dt
+	if chant_t > 0.0 or not Entity.ok(target):
+		return
+	var band := w.near(pos, 7.0, team).filter(func(e): return e != self and not e.is_building and e.st.dmg > 0 and e.drive_t <= 0.0 and Entity.ok(e.target) and e.type != "boss")
+	if band.is_empty():
+		chant_t = 1.0
+		return
+	chant_t = 12.0
+	for e in band.slice(0, d.chant):
+		e.drive_t = 5.0
+	cast()
+	w.fx.ring_burst(pos, 7.0, Color("8dff4a"), 0.7)
+	Sfx.ability(self)
+
+
+## Raises its arms. For the eye only, in every copy of the game.
+func cast() -> void:
+	casts += 1
+	if w.events:
+		w.events.cast(id)
+
+
 func give(o: Dictionary, queue := false) -> void:
 	if queue and not orders.is_empty():
 		orders.append(o)
@@ -352,6 +392,8 @@ func tick(dt: float) -> void:
 		_lay_down_arms()
 	if champ == "summoning":
 		_call_friends(all)
+	if d.has("chant"):
+		_chant(all)
 	cd -= all
 	think -= all
 	repath_t -= all
@@ -782,7 +824,46 @@ func use_ability() -> bool:
 			for i in 6:
 				var t: Entity = foes[i % foes.size()]
 				w.rocket(self, t, 0.08 * i)
+		"cold":
+			var at := w.crowd_at(pos, 10.0, 3.0, team)
+			if at == Vector2.INF:
+				return false
+			face(at)
+			w.splash_hit(at, 3.0, 3.0 * st.dmg, self)
+			for e in w.near(at, 3.0, 1 - team):
+				if not e.is_building and e.type != "boss":
+					e.slow_t = maxf(e.slow_t, 4.0)
+			w.fx.ring_burst(at, 3.2, Color("a8e8ff"), 0.8)
+			w.fx.cue("cold", Vector3(at.x, 0.4, at.y), team)
+		"rousing":
+			for e in w.near(pos, 8.0, team):
+				if not e.is_building and not e.is_worker():
+					e.drive_t = maxf(e.drive_t, 5.5 + 0.5 * Run.hero_level())
+			w.fx.ring_burst(pos, 8.0, Color("ffb03a"), 0.8)
+			w.fx.cue("rousing", center(), team)
+		"volley":
+			var foes: Array = w.foes_in(pos, 11.0, team).filter(func(e): return can_hit(e))
+			if foes.is_empty():
+				return false
+			foes.sort_custom(func(a, b): return int(a.is_building) * 100.0 + a.pos.distance_to(pos) < int(b.is_building) * 100.0 + b.pos.distance_to(pos))
+			for i in 5 + Run.hero_level():
+				w.homing("dagger", center(), team, foes[i % foes.size()], 3.0 * st.dmg, self, 0.05 * i)
+		"storm":
+			var struck := []
+			for i in 5:
+				var at := w.crowd_at(pos, 11.0, 2.0, team, struck)
+				if at == Vector2.INF:
+					break
+				struck.append(at)
+				w.strike(at, 2.0, 0.35 + 0.22 * i, 3.0 * st.dmg, team, self)
+			if struck.is_empty():
+				return false
+			face(struck[0])
+			w.fx.cue("storm", center(), team)
 	ability_cd = DB.ABILITIES[ability].cd * pow(0.8, Run.count(team, "capacitor"))
+	if look and look.kit.has("cast"):
+		cd = maxf(cd, 0.5)
+		cast()
 	Sfx.ability(self)
 	return true
 

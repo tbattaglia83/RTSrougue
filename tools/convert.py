@@ -22,6 +22,7 @@ import numpy as np                      # noqa: E402
 from mathutils import Matrix            # noqa: E402
 from mathutils.kdtree import KDTree     # noqa: E402
 from air import *                       # noqa: E402,F403   sk, mats, orc, gear, hmats, hum, hall, heavy, units, builds
+from heroes import wizard, archmage, marshal, ranger  # noqa: E402
 from gear import cleaver_wpn, door, orc as _  # noqa: E402,F401
 import hum, orc as orc_mod              # noqa: E402,E401
 import json                             # noqa: E402
@@ -113,7 +114,7 @@ def keep():
 
 
 # ---- the human side: the sculptor's functions tag every object with obj["part"]
-SIZE = dict(footman=.74, raider=.76, villager=.74, crossbow=.7, friar=.78, wagon=.5, owl=.56)
+SIZE = dict(footman=.74, raider=.76, villager=.74, crossbow=.7, friar=.78, wizard=.78, archmage=.92, marshal=.92, ranger=.86, wagon=.5, owl=.56)
 
 
 def by_part(o):
@@ -124,15 +125,21 @@ def by_part(o):
 
 def folk(name):
     """villager, crossbowman, friar: the shared skeleton, bound in the sculptor's rest pose"""
-    hum.HANDS = 1.25; make = dict(villager=villager, crossbow=crossbow, friar=friar)[name]; gear_ = ("weapon", "string", "bolt", "load"); hide_ = {}
+    hum.HANDS = 1.25; make = dict(villager=villager, crossbow=crossbow, friar=friar, wizard=wizard, archmage=archmage, marshal=marshal, ranger=ranger)[name]; gear_ = ("weapon", "string", "bolt", "load", "mug"); hide_ = {}
     o, i = make((0, 0, 0), 0., "rest", 1., **(dict(tool="pick", load="gold") if name == "villager" else {})); g = by_part(o); body = [x for k in g for x in g[k] if k not in gear_]
     if name == "villager":
         extra = [("pick", "handR", g["weapon"], 450), ("gold", "chest", g["load"], 900)]
         for tool, load, k, bone, bn, n in (("axe", None, "weapon", "axe", "handR", 450), ("pick", "wood", "load", "wood", "chest", 900)): extra.append((bone, bn, by_part(villager((0, 0, 0), 0., "rest", 1., tool, load)[0])[k], n))
         J = dict(pel=(0, .04, .63), che=(0, 0, 1.), hd=(0, -.13, 1.4)); hs, mx, stance = 1.36, 6000, dict(pel=(0, 0, -.04), cr=(4, 0, 8), hr=(-16, 0, -8), hR=(.1, -.12, .1), hRr=(-14, 0, 0), fL=(.02, -.08, 0), fR=(-.02, .1, 0)); hide_ = {k: [k] for k in ("pick", "axe", "gold", "wood")}
-    elif name == "crossbow":
+    elif name in ("crossbow", "ranger"):
         extra = [("bow", "handR", [x for k in gear_ for x in g.get(k, [])], 1100)]
         J = dict(pel=(0, .05, .95), che=(0, .03, 1.4), hd=(0, -.13, 1.86)); hs, mx, stance = 1.2, 6200, dict(pel=(0, 0, -.05), cr=(5, 0, 6), hr=(-27, 0, -6), fL=(.03, -.12, 0), fR=(-.03, .12, 0))
+    elif name in ("wizard", "archmage"):
+        extra = [("staff", "handR", g["weapon"], 1000)]
+        J = dict(pel=(0, .04, .62), che=(0, .02, 1.08), hd=(0, -.15, 1.55)); hs, mx, stance = 1.26, 6600, dict(cr=(3, 0, 6), hr=(-22, 0, -6))
+    elif name == "marshal":
+        extra = [("hammer", "handR", g["weapon"], 900), ("mug", "handL", g["mug"], 500)]
+        J = dict(pel=(0, .04, .74), che=(0, 0, 1.19), hd=(0, -.12, 1.68)); hs, mx, stance = 1.24, 8200, dict(pel=(0, 0, -.05), cr=(2, 0, 10), hr=(-22, 0, -8), hR=(-.04, -.04, .08), fL=(.03, -.12, 0), fR=(-.04, .14, 0))
     else:
         extra = [("staff", "handR", g["weapon"], 800)]
         J = dict(pel=(0, .05, .5), che=(0, 0, .95), hd=(0, -.2, 1.42)); hs, mx, stance = 1.34, 5600, dict(cr=(3, 0, 6), hr=(-14, 0, -6))
@@ -167,9 +174,9 @@ def rock_():
 
 
 MODELS = dict(footman=footman, raider=raider, keep=keep, pine=pine, rock=rock_)
-MODELS.update({n: (lambda n=n: folk(n)) for n in ("villager", "crossbow", "friar")})
+MODELS.update({n: (lambda n=n: folk(n)) for n in ("villager", "crossbow", "friar", "wizard", "archmage", "marshal", "ranger")})
 MODELS.update({n: (lambda n=n: machine(n)) for n in ("wagon", "owl")})
-LOCKS = {"_fh": (30, .032, 1.1), "_plume": (24, .05, 1.2)}      # hair -> solid shape: how many locks, how thick, how long
+LOCKS = {"_top_fh": (26, .04, 1.0), "_collar_fh": (54, .045, 1.05), "_fh": (30, .032, 1.1), "_plume": (24, .05, 1.2)}      # hair -> solid shape: how many locks, how thick, how long
 
 
 # ------------------------------------------------------------------ low mesh

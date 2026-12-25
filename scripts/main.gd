@@ -11,6 +11,7 @@ var fade_label: Label
 var menu: CanvasLayer
 var menu_3d: Node3D
 var help: Control                # the controls list in the menu
+var earned: Control              # what can be unlocked, in the menu
 var settings: Settings           # open over the menu, or null
 var _job := 0                    # goes up on every screen change, so that older waiting code can tell it is stale
 var _starting := false
@@ -77,7 +78,8 @@ func clear_game() -> void:
 	menu_3d = null
 
 
-func start_run(diff: int) -> void:
+## With `saved`, the run that was written down goes on from its last landing, whatever `diff` says.
+func start_run(diff: int, saved := false) -> void:
 	if _starting:
 		return
 	_starting = true
@@ -87,8 +89,11 @@ func start_run(diff: int) -> void:
 	if job != _job:
 		return
 	Run.reset(diff)
-	if Choices.keep:
-		Run.begin_with(Choices.last_start())
+	Run.pace = 1.0
+	if not (saved and SaveGame.resume()):
+		if Choices.keep:
+			Run.begin_with(Choices.last_start())
+		Run.hero = Choices.last_hero() if Choices.keep else "marshal"
 	Sfx.music(true)
 	await load_stage()
 
@@ -151,6 +156,9 @@ func _next_stage() -> void:
 		_fade(1.0, 0.5)
 		return
 	Run.stage += 1
+	Run.map_seed = randi()       # so that the saved run lands on the same map
+	if Choices.keep:
+		SaveGame.write()
 	fade_label.text = ""
 	var job := _job
 	await _fade(1.0, 0.5)
@@ -159,6 +167,8 @@ func _next_stage() -> void:
 
 
 func _run_over(won: bool) -> void:
+	if Choices.keep and not world.puppet:
+		SaveGame.forget()
 	var job := _job
 	await get_tree().create_timer(7.5 if won else 2.6, false).timeout     # first the Stronghold comes down
 	if job != _job or not is_instance_valid(world):
@@ -263,40 +273,52 @@ func show_menu() -> void:
 	motto.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(motto)
 	v.add_child(_space(4))
+	var saved := SaveGame.read()
+	if not saved.is_empty():
+		var on := UI.button("Continue: " + SaveGame.title(saved), 25, "blue")
+		on.custom_minimum_size = Vector2(0, 60)
+		on.tooltip_text = "A new run takes the place of this one when it reaches its second land."
+		on.pressed.connect(start_run.bind(saved.difficulty, true))
+		v.add_child(on)
 	v.add_child(_starts())
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	v.add_child(row)
+	var how := UI.label("", 17, UI.TEXT)
 	for i in 3:
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 16)
-		v.add_child(row)
-		var b := UI.button("Play: %s" % DB.DIFFICULTY[i].name, 25, "blue" if i == 1 else "wood")
-		b.custom_minimum_size = Vector2(250, 60)
+		var b := UI.button("Play: %s" % DB.DIFFICULTY[i].name, 22, "blue" if i == 1 else "wood")
+		b.custom_minimum_size = Vector2(172, 60)
 		b.pressed.connect(start_run.bind(i))
+		var about: String = ["Calm: the orcs are few and sleepy.", "Standard: the way it's meant to be played.", "Brutal: the orcs are many and cross."][i]
+		b.mouse_entered.connect(func(): how.text = about)
+		if i == 1:
+			how.text = about
 		row.add_child(b)
-		row.add_child(UI.label(["The orcs are few and sleepy", "The way it's meant to be played", "The orcs are many and cross"][i], 18, UI.TEXT))
+	v.add_child(how)
 	if Net.available():
-		var f := UI.button("Play with friends", 25)
-		f.custom_minimum_size = Vector2(250, 60)
-		f.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		var f := UI.button("Play with friends", 22)
+		f.custom_minimum_size = Vector2(0, 54)
 		f.pressed.connect(open_lobby)
 		v.add_child(f)
 	v.add_child(_space(4))
 	var row2 := HBoxContainer.new()
-	row2.add_theme_constant_override("separation", 10)
+	row2.add_theme_constant_override("separation", 7)
 	v.add_child(row2)
 	var k := UI.button("Controls", 19)
-	k.custom_minimum_size = Vector2(116, 48)
-	k.pressed.connect(func(): help.visible = not help.visible)
+	k.pressed.connect(func(): help.visible = not help.visible; earned.visible = false)
 	row2.add_child(k)
+	var un := UI.button("Unlocks", 19)
+	un.pressed.connect(func(): earned.visible = not earned.visible; help.visible = false)
+	row2.add_child(un)
 	var m := UI.button("Sound: off" if Sfx.muted else "Sound: on", 19)
-	m.custom_minimum_size = Vector2(116, 48)
 	m.pressed.connect(func(): Sfx.toggle_mute(); m.text = "Sound: off" if Sfx.muted else "Sound: on")
 	row2.add_child(m)
 	var st := UI.button("Settings", 19)
-	st.custom_minimum_size = Vector2(116, 48)
 	st.pressed.connect(func(): if not is_instance_valid(settings): settings = Settings.open(r))
 	row2.add_child(st)
 	var q := UI.button("Quit", 19, "red")
-	q.custom_minimum_size = Vector2(116, 48)
+	for x in [k, un, m, st, q]:
+		x.custom_minimum_size = Vector2(100, 46)
 	q.pressed.connect(func(): get_tree().quit())
 	row2.add_child(q)
 	help = UI.board("panel")
@@ -311,46 +333,105 @@ func show_menu() -> void:
 	close.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	close.pressed.connect(func(): help.visible = false)
 	hv.add_child(close)
-	help.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT)
-	help.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	help.grow_vertical = Control.GROW_DIRECTION_BOTH
-	help.offset_right = -60
-	help.offset_left = -60
+	earned = _unlocks()
+	earned.visible = false
+	r.add_child(earned)
+	for p in [help, earned]:
+		p.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT)
+		p.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+		p.grow_vertical = Control.GROW_DIRECTION_BOTH
+		p.offset_right = -60
+		p.offset_left = -60
 	_fade(0.0, 0.5)
 
 
-## What the village begins with: one big button each, the locked ones say how to get them.
+## Who leads the run and what the village begins with: a button each, the locked ones say how to get them.
 func _starts() -> Control:
 	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 3)
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 8)
-	box.add_child(row)
+	box.add_theme_constant_override("separation", 5)
 	var words := UI.label("", 17, UI.TEXT)
 	words.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	words.custom_minimum_size = Vector2(540, 46)
-	box.add_child(words)
-	var tell := func(s: String) -> void:
-		words.text = Choices.STARTS[s].desc if Choices.unlocked(s) else "%s: %s." % [Choices.STARTS[s].name, Choices.STARTS[s].how.to_lower()]
+	words.add_theme_constant_override("line_spacing", -3)
+	var first := func() -> void: words.text = Choices.STARTS[Choices.last_start()].desc
+	var heroes := HBoxContainer.new()
+	heroes.add_theme_constant_override("separation", 8)
+	box.add_child(heroes)
+	var lead := ButtonGroup.new()
+	for h in Choices.HEROES:
+		var open := Choices.hero_open(h)
+		var d: Dictionary = DB.UNITS[h]
+		var b := _pick(d.name.trim_prefix("Marshal ").get_slice(" ", 0), Portraits.of(h) if open else UI.icon("cancel"), lead, open, h == Choices.last_hero())
+		b.custom_minimum_size.y = 62
+		b.add_theme_constant_override("icon_max_width", 50)
+		b.pressed.connect(Choices.remember_hero.bind(h))
+		b.mouse_entered.connect(func(): words.text = d.desc if open else "%s: %s." % [d.name, Choices.HEROES[h].how.to_lower()])
+		b.mouse_exited.connect(first)
+		heroes.add_child(b)
+	var grid := GridContainer.new()
+	grid.columns = 3
+	grid.add_theme_constant_override("h_separation", 8)
+	grid.add_theme_constant_override("v_separation", 5)
+	box.add_child(grid)
 	var group := ButtonGroup.new()
 	for s in Choices.STARTS:
-		var b := UI.button(Choices.STARTS[s].name, 19)
-		b.icon = UI.icon(Choices.STARTS[s].icon if Choices.unlocked(s) else "cancel")
-		b.expand_icon = true
-		b.add_theme_constant_override("icon_max_width", 28)
-		b.custom_minimum_size = Vector2(172, 48)
-		b.toggle_mode = true
-		b.button_group = group
-		b.add_theme_stylebox_override("pressed", UI.box("btn_blue"))
-		b.add_theme_stylebox_override("hover_pressed", UI.box("btn_blue"))
-		b.disabled = not Choices.unlocked(s)
-		b.set_pressed_no_signal(s == Choices.last_start())
-		b.pressed.connect(func(): Choices.remember(s); tell.call(s))
-		b.mouse_entered.connect(tell.bind(s))
-		b.mouse_exited.connect(func(): tell.call(Choices.last_start()))
-		row.add_child(b)
-	tell.call(Choices.last_start())
+		var d: Dictionary = Choices.STARTS[s]
+		var open := Choices.unlocked(s)
+		var b := _pick(d.name, UI.icon(d.icon if open else "cancel"), group, open, s == Choices.last_start())
+		b.pressed.connect(func(): Choices.remember(s); first.call())
+		b.mouse_entered.connect(func(): words.text = d.desc if open else "%s: %s." % [d.name, d.how.to_lower()])
+		b.mouse_exited.connect(first)
+		grid.add_child(b)
+	box.add_child(words)
+	first.call()
 	return box
+
+
+func _pick(text: String, pic: Texture2D, group: ButtonGroup, open: bool, on: bool) -> Button:
+	var b := UI.button(text, 19)
+	b.icon = pic
+	b.expand_icon = true
+	b.add_theme_constant_override("icon_max_width", 28)
+	b.custom_minimum_size = Vector2(172, 44)
+	b.toggle_mode = true
+	b.button_group = group
+	b.add_theme_stylebox_override("pressed", UI.box("btn_blue"))
+	b.add_theme_stylebox_override("hover_pressed", UI.box("btn_blue"))
+	b.disabled = not open
+	b.set_pressed_no_signal(on)
+	return b
+
+
+## Everything there is to earn, with how.
+func _unlocks() -> Control:
+	var p := UI.board("panel")
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 9)
+	p.add_child(v)
+	var goals := Choices.goals()
+	v.add_child(UI.label("Unlocks: %d of %d" % [goals.filter(func(g): return Choices.open(g[0], g[1])).size(), goals.size()], 34, UI.GOLD, true))
+	for part in [["heroes", "Heroes"], ["starts", "Ways to start"], ["items", "Items that turn up in chests"]]:
+		v.add_child(UI.label(part[1], 20, UI.GOLD, true))
+		for g in goals:
+			if g[0] != part[0]:
+				continue
+			var got := Choices.open(g[0], g[1])
+			var row := HBoxContainer.new()
+			row.add_theme_constant_override("separation", 12)
+			v.add_child(row)
+			var pic: Control = UI.picture(Portraits.of(g[1]), 48, "blue") if g[0] == "heroes" else UI.image(UI.icon(Choices.STARTS[g[1]].icon if g[0] == "starts" else g[1]), 48)
+			pic.modulate = Color.WHITE if got else Color(0.4, 0.38, 0.38)
+			row.add_child(pic)
+			var words := VBoxContainer.new()
+			words.add_theme_constant_override("separation", -4)
+			row.add_child(words)
+			words.add_child(UI.label(g[2], 20, UI.TEXT if got else UI.DIM, true))
+			var how := UI.label((DB.UNITS[g[1]].desc if g[0] == "heroes" else Choices.STARTS[g[1]].desc if g[0] == "starts" else DB.ITEMS[g[1]].desc) if got else g[3] + ".", 16, UI.TEXT if got else UI.DIM)
+			how.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			how.custom_minimum_size.x = 520
+			how.add_theme_constant_override("line_spacing", -3)
+			words.add_child(how)
+	return p
 
 
 func _space(h: float) -> Control:
@@ -364,8 +445,9 @@ func _unhandled_key_input(ev: InputEvent) -> void:
 		Settings.change("fullscreen", not Settings.value("fullscreen"))
 	if ev.pressed and ev.keycode == KEY_ESCAPE and is_instance_valid(settings) and is_instance_valid(menu):
 		settings.close()
-	elif ev.pressed and ev.keycode == KEY_ESCAPE and is_instance_valid(menu) and help.visible:
+	elif ev.pressed and ev.keycode == KEY_ESCAPE and is_instance_valid(menu):
 		help.visible = false
+		earned.visible = false
 
 
 func _menu_scene() -> void:

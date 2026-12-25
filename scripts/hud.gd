@@ -5,7 +5,7 @@ signal quit_to_menu
 
 const CARD_KEYS := [KEY_Q, KEY_W, KEY_E, KEY_R, KEY_A, KEY_S, KEY_D, KEY_F, KEY_Z, KEY_X, KEY_C, KEY_V]
 const BUILD_LIST := [["cottage", KEY_Q], ["barracks", KEY_W], ["siege_yard", KEY_E], ["watchtower", KEY_R], ["keep", KEY_F],
-	["roost", KEY_Z], ["smithy", KEY_X], ["beacon", KEY_C], ["catapult", KEY_V]]
+	["wall", KEY_D], ["roost", KEY_Z], ["smithy", KEY_X], ["beacon", KEY_C], ["catapult", KEY_V]]
 
 const MID_W := 644.0            # the part between the map and the commands
 const MAP_SIDE := [236.0, 300.0, 380.0]     # the map with its frame, see Settings
@@ -60,6 +60,11 @@ var _boss_bar: ProgressBar
 var _boss_name: Label
 var _idle: Button
 var board: ChoiceBoard         # cards to choose from
+var hero_slot: HeroSlot
+var frozen := false            # time stands still, but orders can be given. Only for someone who plays alone
+var _pace_box: Control
+var _pace_buttons := {}        # speed (0 = frozen) -> button
+var _still: Control            # the words that say so
 var horn: Array = []           # the two slots of the horn of command
 var _bar: Control
 var _mid: Control
@@ -68,6 +73,7 @@ var _news: Control
 var _words: Control
 var _pause: Control
 var _ask: Control               # "end this run?"
+var _sure: Label
 var _pause_row: Control
 var _pause_title: Label
 var _sound: Button
@@ -180,6 +186,7 @@ func _build_top() -> void:
 		_tooltip(cell, func(): return r[3])
 		_res[r[0]] = l
 	_place(bar, Control.PRESET_CENTER_TOP, Vector2(0, -16))
+	_place(_build_pace(), Control.PRESET_CENTER_TOP, Vector2(330, 4))
 
 	if Run.stage == 1 and not tips_off():
 		_place(_build_hints(), Control.PRESET_TOP_RIGHT, Vector2(-10, 8))
@@ -197,6 +204,80 @@ func _build_top() -> void:
 	left.add_child(Roster.new())
 	_build_hive_list(left)
 	_place(left, Control.PRESET_TOP_LEFT, Vector2(8, 8))
+
+
+const PACES := [[0.0, "freeze", "Stand still", "P", "Time stops, but you can still look around and give orders."],
+	[0.5, "slow", "Half speed", "-", "For the busy moments."],
+	[1.0, "play", "Normal speed", "", "The way it's meant to be played."],
+	[2.0, "fast", "Double speed", "+", "For the quiet ones."]]
+
+
+## Speed of the game, for someone who plays alone.
+func _build_pace() -> Control:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 2)
+	for x in PACES:
+		var b := UI.button("", 14)
+		b.icon = UI.icon(x[1])
+		b.expand_icon = true
+		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		b.add_theme_constant_override("icon_max_width", 24)
+		b.custom_minimum_size = Vector2(42, 38)
+		b.pressed.connect(set_pace.bind(x[0]))
+		row.add_child(b)
+		_pace_buttons[x[0]] = b
+		_tooltip(b, func(): return "[b]%s[/b]  %s\n%s" % [x[2], _key(x[3]) if x[3] != "" else "", x[4]])
+	_pace_box = row
+	return row
+
+
+func _alone() -> bool:
+	return Run.players.size() < 2 and not w.puppet and w.events == null
+
+
+## 0 freezes the game and lets it go again; anything else is how fast it runs.
+func set_pace(k: float) -> void:
+	if not _alone() or over or not c.can_command() or get_tree().paused:
+		return
+	Sfx.play("click")
+	if k == 0.0:
+		_freeze(not frozen)
+		return
+	Run.pace = k
+	_freeze(false)
+
+
+func faster(by: int) -> void:
+	var steps := [0.5, 1.0, 2.0]
+	set_pace(steps[clampi(steps.find(Run.pace) + by, 0, 2)])
+
+
+func _freeze(on: bool) -> void:
+	if on == frozen:
+		return
+	frozen = on
+	w.process_mode = Node.PROCESS_MODE_DISABLED if on else Node.PROCESS_MODE_PAUSABLE
+
+
+## Keeps the clock of the game at what was chosen, and at 1 whenever it isn't only this player's.
+func _tick_pace() -> void:
+	var may := _alone() and c.can_command() and not over
+	if not may:
+		if frozen:
+			_freeze(false)
+		if _pace_box.visible:
+			Engine.time_scale = 1.0
+	elif not w.fx.is_slow() and Engine.time_scale != Run.pace:
+		Engine.time_scale = Run.pace
+	_pace_box.visible = may
+	_still.visible = frozen
+	for k in _pace_buttons:
+		_pace_buttons[k].modulate = Color(1.25, 1.2, 1.0) if (k == 0.0 and frozen) or (k == Run.pace and not frozen) else Color(0.62, 0.6, 0.58)
+
+
+func _exit_tree() -> void:
+	if is_instance_valid(_pace_box) and _pace_box.visible:
+		Engine.time_scale = 1.0
 
 
 ## The face of the enemy with a count. The full list opens beside it.
@@ -589,6 +670,9 @@ func _build_bottom() -> void:
 		bar.add_child(h)
 		h.setup(self, i)
 		horn.append(h)
+	hero_slot = HeroSlot.new()
+	bar.add_child(hero_slot)
+	hero_slot.setup(self)
 	fit_map()
 
 	_tip = UI.board("paper")
@@ -629,6 +713,7 @@ func fit_map() -> void:
 	var half := _words.get_combined_minimum_size().x / 2
 	_words.offset_left = (side - CARD_W) / 2 - half
 	_words.offset_right = (side - CARD_W) / 2 + half
+	hero_slot.position = Vector2(-HeroSlot.SIDE - 6, END_H - HeroSlot.SIDE - 4)
 	for i in horn.size():
 		horn[i].position = Vector2(wide + 6, END_H - (HornSlot.SIDE + 4) * (i + 1))
 
@@ -707,6 +792,13 @@ func _build_center() -> void:
 	_summary.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_place(_summary, Control.PRESET_TOP_RIGHT, Vector2(-14, 96))     # beside the two flights
 
+	_still = UI.board("paper")
+	_still.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_still.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_still.visible = false
+	_still.add_child(UI.label("Time stands still. Give your orders, then press P", 19, UI.INK, true))
+	col.add_child(_still)
+
 	_toast_box = CenterContainer.new()
 	_toast_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	col.add_child(_toast_box)
@@ -759,7 +851,8 @@ func _build_pause() -> void:
 	_ask.visible = false
 	_ask.add_theme_constant_override("separation", 10)
 	v.add_child(_ask)
-	var sure := UI.label("Leave now? This run is lost if you do.", 21, UI.GOLD, true)
+	var sure := UI.label("", 21, UI.GOLD, true)
+	_sure = sure
 	sure.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_ask.add_child(sure)
 	var two := HBoxContainer.new()
@@ -774,8 +867,11 @@ func _build_pause() -> void:
 	two.add_child(go)
 
 
-## Leaving throws the run away, so it takes two clicks.
+## Leaving gives up at least what was done on this land, so it takes two clicks.
 func ask_to_quit(on: bool) -> void:
+	if on:
+		_sure.text = "Leave now? The others play on without you." if w.puppet else \
+			"Leave now? You can go on later from the landing on this land." if Choices.keep and SaveGame.has_this() else "Leave now? This run is lost if you do."
 	_ask.visible = on
 	_pause_row.visible = not on
 
@@ -783,7 +879,7 @@ func ask_to_quit(on: bool) -> void:
 ## Playing alone, the game waits while you look at another window.
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and is_instance_valid(w) and is_inside_tree() and (Settings.owns_screen() or Controls.focus_for_tests) \
-			and Run.players.size() == 1 and w.paused_by < 0 and not over and w.phase != World.Phase.OVER and w.process_mode != Node.PROCESS_MODE_DISABLED:
+			and Run.players.size() == 1 and w.paused_by < 0 and not over and w.phase != World.Phase.OVER and (frozen or w.process_mode != Node.PROCESS_MODE_DISABLED):
 		toggle_pause()
 
 
@@ -805,10 +901,12 @@ static func help_text() -> RichTextLabel:
 		["T / G", "Blow the horn of command, then click a place"],
 		["Q W E R ...", "The buttons at the bottom right"],
 		["Arrows, screen edge", "Move the camera. Wheel zooms"],
-		["Tab / F2 / Space", "Idle Villager / whole army / base or latest attack"],
+		["Tab / F2 / H / Space", "Idle Villager / whole army / hero / base or latest attack"],
 		["Ctrl+1..9, 1..9", "Save and recall a group"],
 		["Hold Shift", "Queue orders, add to the selection, train 5"],
-		["Esc or P / M / F11", "Pause / sound on or off / full screen"],
+		["P / - and +", "Alone: time stands still while you give orders / slower and faster"],
+		["B / N", "With friends: point at a place, \"Attack here\" or \"Help!\""],
+		["Esc / M / F11", "Pause / sound on or off / full screen"],
 	]
 	var s := "[table=2]"
 	for r in rows:
@@ -867,6 +965,9 @@ func _unhandled_key_input(ev: InputEvent) -> void:
 		return
 	match ev.keycode:
 		KEY_ESCAPE, KEY_P:
+			if ev.keycode == KEY_P and _alone() and not get_tree().paused:
+				set_pace(0.0)
+				return
 			if is_instance_valid(_settings):
 				_settings.close()
 			elif _ask.visible and _pause.visible:
@@ -889,6 +990,8 @@ func _unhandled_key_input(ev: InputEvent) -> void:
 		KEY_L: lift_off()
 		KEY_T: horn[0].press()
 		KEY_G: horn[1].press()
+		KEY_EQUAL, KEY_PLUS, KEY_KP_ADD: faster(1)
+		KEY_MINUS, KEY_KP_SUBTRACT: faster(-1)
 		_: run_action(ev.keycode)
 
 
@@ -907,7 +1010,7 @@ func _collect_actions() -> Dictionary:
 				var t: String = e[0]
 				out[e[1]] = {type = t, tip = _unit_tip(t), cost = DB.info(t), needs = DB.info(t).get("needs", ""), run = c.start_place.bind(t)}
 		else:
-			var keys := [KEY_Q, KEY_W, KEY_E, KEY_R]
+			var keys := [KEY_Q, KEY_W, KEY_E, KEY_R, KEY_F, KEY_Z, KEY_X, KEY_C]
 			var seen := []
 			for u in us:
 				if u.ability != "" and not seen.has(u.ability):
@@ -1019,6 +1122,8 @@ func _refresh_tip() -> void:
 func _process(delta: float) -> void:
 	if not is_instance_valid(w):
 		return
+	delta /= maxf(Engine.time_scale, 0.05)
+	_tick_pace()
 	_t -= delta
 	if _sel_dirty:
 		_sel_dirty = false

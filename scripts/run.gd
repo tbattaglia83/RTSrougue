@@ -24,6 +24,11 @@ var veterans := [{}, {}]  # per side: unit type -> kills
 var land := ""           # the twist of this land, see Choices.LANDS
 var horns: Array = []    # powers of the horn, in the order they were learnt
 var start := "farm"      # what the village began with
+var hero := ""           # who leads this run, see Choices.HEROES; "" = nobody
+var hero_xp := 0.0
+var id := 0              # tells the save of this run from that of another
+var map_seed := -1       # of the land that comes next; -1 = any
+var made := {}           # what was trained, built or beaten in this run, for what can be unlocked
 var last_finds: Array = []   # what lay about on the land before
 var beacons := 0         # working Beacon towers on this stage
 var saved_buildings: Array = []
@@ -36,6 +41,7 @@ var enemy_chests := 0
 # Co-op. These belong to the group, not to the run, so reset() leaves them alone.
 var players := {0: "Host"}   # player number -> name; the host is always 0
 var me := 0                  # which of them sits at this computer
+var pace := 1.0              # speed of the game, chosen by someone who plays alone
 var hosting := false         # someone else is watching: worlds record what happens for them
 
 
@@ -52,6 +58,11 @@ func reset(diff := 1) -> void:
 	land = ""
 	horns = []
 	start = "farm"
+	hero = ""
+	hero_xp = 0.0
+	id = randi()
+	map_seed = -1
+	made = {}
 	last_finds = []
 	beacons = 0
 	saved_buildings = []
@@ -75,6 +86,15 @@ func begin_with(s: String) -> void:
 ## How many of an item a side has. Every item effect asks this.
 func count(team: int, id: String) -> int:
 	return (items if team == DB.PLAYER else enemy_items).get(id, 0)
+
+
+## One more of something that Choices.GOALS counts.
+func note(what: String) -> void:
+	made[what] = made.get(what, 0) + 1
+
+
+func hero_level() -> int:
+	return Choices.hero_level(hero_xp)
 
 
 func player_name(p: int) -> String:
@@ -169,6 +189,16 @@ func take_enemy_item() -> String:
 	return id
 
 
+## Different ones to choose from.
+func roll_items(n: int, odds: Array) -> Array:
+	var out := []
+	while out.size() < n:
+		var id_ := roll_item(odds)
+		if not id_ in out:
+			out.append(id_)
+	return out
+
+
 func roll_item(odds: Array) -> String:
 	var r := randf()
 	var tier := 0
@@ -179,6 +209,6 @@ func roll_item(odds: Array) -> String:
 		r -= odds[i]
 	var pool := []
 	for id in DB.ITEMS:
-		if DB.ITEMS[id].tier == tier:
+		if DB.ITEMS[id].tier == tier and Choices.item_open(id):
 			pool.append(id)
 	return pool.pick_random()

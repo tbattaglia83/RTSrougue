@@ -29,6 +29,8 @@ const KINDS := {
 	pick_smithy = [-4, 0.25, 1, 2], pick_beacon = [-4, 0.25, 1, 2], pick_watchtower = [-4, 0.25, 1, 2], pick_catapult = [-4, 0.25, 1, 2],
 	# abilities and items
 	heal = [-13, 0.25, 2, 0], bless = [-7, 0.2, 1, 1], rally = [-7, 0.25, 1, 1], spell = [-9, 0.2, 2, 1],
+	zap = [-10, 0.07, 4, 1], zap_orc = [-11, 0.07, 4, 1], zap_hit = [-13, 0.07, 3, 0], frost = [-7, 0.2, 2, 1], chant = [-8, 0.5, 2, 1], marshal_shout = [-5, 0.5, 1, 2],
+	yes_wizard = [-8, 0.5, 1, 2], yes_marshal = [-7, 0.5, 1, 2], yes_ranger = [-8, 0.5, 1, 2],
 	# big moments
 	ready = [-7, 0.35, 1, 3], research = [-5, 0.5, 1, 3], chest_small = [-3, 0.3, 1, 3], chest_large = [-3, 0.3, 1, 3], chest_legend = [-2, 0.3, 1, 3],
 	item_common = [-4, 0.3, 1, 2], item_uncommon = [-4, 0.3, 1, 2], item_legend = [-3, 0.3, 1, 3], enemy_chest = [-5, 0.5, 1, 3],
@@ -47,11 +49,16 @@ const WHO := {
 	crossbow = {strike = "crossbow", step = "steps_men", die = "die_man", yes = "yes_soldier", hit = "flesh", ability = "rally"},
 	friar = {strike = "heal", step = "steps_men", die = "die_man", yes = "yes_friar", hit = "flesh", ability = "bless"},
 	wagon = {strike = "wagon_shot", die = "collapse", yes = "yes_wagon", hit = "wood", ability = "wagon_plant"},
+	wizard = {strike = "zap", step = "steps_men", die = "die_man", yes = "yes_wizard", hit = "flesh", ability = "frost"},
+	marshal = {strike = "sword", step = "steps_men", die = "die_man", yes = "yes_marshal", hit = "armour", ability = "marshal_shout"},
+	ranger = {strike = "crossbow", step = "steps_men", die = "die_man", yes = "yes_ranger", hit = "flesh", ability = "stones_volley"},
+	archmage = {strike = "zap", step = "steps_men", die = "die_man", yes = "yes_wizard", hit = "flesh", ability = "spell"},
 	owl = {strike = "crossbow", step = "wings_owl", die = "die_bird", yes = "hoot", hit = "flesh", ability = "stones_volley"},
 	goblin = {strike = "stab", step = "steps_goblin", die = "die_goblin", mutter = "chatter_goblin", hit = "flesh"},
 	raider = {strike = "sword", step = "steps_orc", die = "die_orc", mutter = "growl_orc", hit = "shield"},
 	potter = {strike = "jar_throw", lands = "jar_break", step = "steps_orc", die = "die_orc", mutter = "growl_orc", hit = "flesh"},
 	tusker = {strike = "tusk_hit", step = "step_beast", die = "die_beast", mutter = "charge_beast", hit = "armour"},
+	shaman = {strike = "zap_orc", step = "steps_orc", die = "die_orc", mutter = "growl_orc", hit = "flesh", ability = "chant"},
 	vulture = {strike = "jar_throw", lands = "jar_break", step = "wings_vulture", die = "die_bird", mutter = "screech_vulture", hit = "flesh"},
 	labourer = {strike = "stab", step = "steps_orc", die = "die_orc", hit = "flesh"},
 	runner = {step = "steps_goblin", die = "die_goblin", mutter = "chatter_goblin", hit = "flesh"},
@@ -68,7 +75,7 @@ const OLD := {
 	skitter = "goblin", spitter = "potter", brute = "tusker", wasp = "vulture", gatherer = "labourer", courier = "runner", pod = "drum",
 	heart = "great_hall", spawner = "war_tent", spine = "spike_tower", hoard = "loot_pile", shroud = "hex_totem",
 }
-const LANDS_AS := {cluster = "rock_hit", mortar = "rock_hit", rocket = "rock_hit", missile = "blast", dagger = "bolt_hit"}     # by World's projectile tag
+const LANDS_AS := {cluster = "rock_hit", mortar = "rock_hit", rocket = "rock_hit", missile = "blast", dagger = "bolt_hit", magic = "zap_hit"}     # by World's projectile tag
 const VOICES := 26
 const MUSIC_DB := -7.0         # under the sounds, not over them
 const WORLD_DB := 4.0

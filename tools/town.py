@@ -216,7 +216,40 @@ def ruin(big):
     return make(o, {}, 8000 if big else 3500, 2500 if big else 1200, 1., {}, size=1024, lean=0., voxel=.03 if big else .02, points=dict(smoke=(0, 0, .8 * k))) | dict(fits=dict(size=4 if big else 2))
 
 
-TOWN = dict(keep=keep_, cottage=cottage_, barracks=barracks_, siege_yard=siege_yard_, roost=roost_, smithy=smithy_, beacon=beacon_, watchtower=watchtower_, catapult=catapult_, scaffold=scaffold_, clod=clod__, ruin_big=lambda: ruin(True), ruin_small=lambda: ruin(False))
+def merlons(B, W, z, sides=(0, 1, 2, 3)):
+    """a string course and battlements round a square of half width W"""
+    for i in sides:
+        F = Fr(rot("z", i * 90) @ V(0, -W, z), rot("z", i * 90)); B.st += [(F(x, .1, .1), V(.29, .17, .11), F.R) for x in np.linspace(-W + .3, W - .3, 5)] + [(F(x, .13, .42), V(.25, .15, .22), F.R) for x in np.linspace(-W + .27, W - .27, 3)]
+
+
+def wall_():
+    """one piece of wall. It fills its square to the edge, so that pieces join in every direction"""
+    n = "wall"; B = Build(n, 41); W = 1.52; H = 2.35; I = np.eye(3); B.o.append(solid(n + "_c", [(V(0, 0, H / 2), (W - .05, W - .05, H / 2), I)], darkm()))
+    for i in range(4): R = rot("z", i * 90); B.wall(Fr(R @ V(0, -W + .06, 0), R), -W, W, 0, H, .33, .56, .1)
+    B.o.append(solid(n + "_f", [(V(0, 0, H + .03), (W - .1, W - .1, .05), I)], beamm())); merlons(B, W, H); o = B.done(2.); [x.__setitem__("part", "body") for x in o]
+    return make(o, {}, 4200, 1300, .66, {}, size=1024, lean=0., voxel=.026) | dict(fits=dict(size=2))
+
+
+def gate_():
+    """the same piece with a way through along Y and two leaves that swing inwards"""
+    n = "gate"; B = Build(n, 43); W = 1.52; H = 2.75; I = np.eye(3); w = .98; top = 2.0; hole = lambda x, z: abs(x) < w and z < top
+    for s in (1, -1): B.o.append(solid(n + "_c%d" % (s > 0), [(V(s * (W + w) / 2, 0, H / 2), ((W - w) / 2 - .06, W - .06, H / 2), I)], darkm()))
+    B.o.append(solid(n + "_l", [(V(0, 0, (H + top) / 2 + .06), (W - .06, W - .06, (H - top) / 2 - .06), I)], darkm()))
+    for i in range(4): R = rot("z", i * 90); B.wall(Fr(R @ V(0, -W + .06, 0), R), -W, W, 0, H, .33, .5, .1, 0, (hole,) if i % 2 == 0 else ())
+    for s in (1, -1): B.wall(Fr(V(s * w, 0, 0), rot("z", s * 90)), -W + .1, W - .1, 0, top, .33, .5, .06)
+    for y in (-1, 1): B.bm.append(beam(V(-w - .25, y * (W - .02), top + .06), V(w + .25, y * (W - .02), top + .06), .26, .24, V(0, y, 0))); [B.bm.append(beam(V(s * w, y * (W - .02), 0), V(s * w, y * (W - .02), top), .2, .2, V(0, y, 0))) for s in (1, -1)]
+    B.o.append(solid(n + "_f", [(V(0, 0, H + .03), (W - .1, W - .1, .05), I)], beamm())); merlons(B, W, H); [B.lantern((s * 1.28, y * (W + .22), 1.75)) for s, y in ((1, -1), (-1, 1))]
+    B.banner((0, -W - .1, H + .1), (.62, 0, 0), .62, 1); o = B.done(2.); [x.__setitem__("part", "body") for x in o]
+    for s, k in ((-1, "leaf_l"), (1, "leaf_r")):
+        L = Build(n + k, 3); q = w - .12
+        for i in range(4): L.bm.append((V(s * (q - (i + .5) * q / 4), 0, top / 2), V(q / 8 - .008, .06, top / 2 - .04), I))
+        for z in (.4, 1.55): [L.ir.box(V(s * q / 2, y * .075, z), (q / 2, .02, .06), rd=.01) for y in (-1, 1)]
+        d = L.done(); [x.__setitem__("part", k) for x in d]; o += d
+    f = lambda a: lambda t: {k: turn("z", s * a, (s * (w - .12), 0, 0)) for s, k in ((-1, "leaf_l"), (1, "leaf_r"))}
+    return make(o, dict(leaf_l=(300, "leaf_l"), leaf_r=(300, "leaf_r")), 6000, 2000, .66, dict(idle=(1., f(0)), work=(1., f(84))), size=1024, lean=0., voxel=.024, vox=dict(leaf_l=.02, leaf_r=.02)) | dict(fits=dict(size=2))
+
+
+TOWN = dict(wall=wall_, gate=gate_, keep=keep_, cottage=cottage_, barracks=barracks_, siege_yard=siege_yard_, roost=roost_, smithy=smithy_, beacon=beacon_, watchtower=watchtower_, catapult=catapult_, scaffold=scaffold_, clod=clod__, ruin_big=lambda: ruin(True), ruin_small=lambda: ruin(False))
 
 
 # ------------------------------------------------------------------ the gold mine and the finds: in metres, front +Z in Godot, not turned by the game

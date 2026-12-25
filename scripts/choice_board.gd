@@ -1,6 +1,6 @@
 class_name ChoiceBoard
 extends VBoxContainer
-## Parchment cards to choose one of: where to fly, what the horn learns, what a merchant sells
+## Parchment cards to choose one of: what to take along, where to fly, what the horn learns, what a merchant sells
 ## and what a shrine wants. Flights lie side by side in the middle; what comes up during a fight is a slim pile at the
 ## right edge, out of the way. One question at a time. It only asks: World.command decides.
 
@@ -10,7 +10,7 @@ const SLIM_W := 336.0
 var hud: Hud
 var w: World
 var c: Controls
-var asking := ""             # what the cards are about: "", "fly", "learn" or the number of a find
+var asking := ""             # what the cards are about: "", "gift", "fly", "learn" or the number of a find
 var later := {}              # questions that were put aside
 var _title: Label
 var _row: BoxContainer
@@ -59,7 +59,7 @@ func _process(delta: float) -> void:
 	if not visible:
 		_shown = ""
 		return
-	_settle(asking != "fly")
+	_settle(not asking in ["fly", "gift"])
 	var now := str(cards.map(func(x): return [x.name, x.get("on", false), x.get("can", true)]))
 	if now != _shown:
 		var fresh := _shown.is_empty()
@@ -100,6 +100,13 @@ func _settle(slim: bool) -> void:
 func _question() -> Array:
 	if hud.over or not c.can_command():
 		return []
+	if w.phase == World.Phase.CLEARED and not w.gifts.is_empty() and (hud._summary.get_child_count() > 0 or not hud.show.talking()):
+		asking = "gift"
+		_title.text = "The orcs left in a hurry. Take one of these"
+		_aside.visible = false
+		return w.gifts.map(func(id):
+			var d := DB.item(id)
+			return {name = d.name, item = id, kicker = DB.TIER_NAMES[d.tier], lines = [["", d.desc, UI.INK]], price = "Take it", run = func(): c.order({k = "gift", p = id})})
 	if w.phase == World.Phase.CLEARED and w.offers.size() == 2 and (hud._summary.get_child_count() > 0 or not hud.show.talking()):
 		asking = "fly"
 		_title.text = "Where to next? Pick again any time"

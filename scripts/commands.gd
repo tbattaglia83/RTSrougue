@@ -17,6 +17,8 @@ extends RefCounted
 ##       "cancel"   u unfinished buildings: takes the first one down for a 75% refund
 ##       "lift"     no fields. The host's counts at once, guests need more than half of all players
 ##       "fly"      i 0 or 1: which of the two lands comes next (see World.decide)
+##       "gift"     p one of the items to choose from after a land
+##       "ping"     x y, i 0 = attack here, 1 = help
 ##       "learn"    p a power the horn can learn now
 ##       "horn"     i which power, x y
 ##       "trade"    t a merchant or shrine that someone has been to, i which offer
@@ -43,6 +45,13 @@ static func run(w: World, player: int, cmd: Variant) -> bool:
 			return w.vote_lift_off(player)
 		"fly":
 			return w.decide(player, "fly", whole(cmd, "i", 0, 1))
+		"gift":
+			var p: Variant = cmd.get("p")
+			return p is String and w.decide(player, "gift", p)
+		"ping":
+			var at: Variant = point(cmd)
+			var i: Variant = whole(cmd, "i", 0, 1)
+			return at != null and i != null and w.phase != World.Phase.OVER and w.ping(player, at, i)
 	if w.phase != World.Phase.PLAY and w.phase != World.Phase.CLEARED:
 		return false           # orders only make sense while the base is on the ground
 	match k:
@@ -77,6 +86,8 @@ static func run(w: World, player: int, cmd: Variant) -> bool:
 				return _dig_in(units(w, cmd).filter(func(u): return u.ability == a))
 			if a is String and a == "pulse":
 				return _bless(units(w, cmd).filter(func(u): return u.ability == a and u.ability_cd <= 0))
+			if a is String and a == "cold":        # one Wizard a press
+				return units(w, cmd).any(func(u): return u.ability == a and u.use_ability())
 			for u in units(w, cmd):
 				if a is String and u.ability == a and u.use_ability():
 					any = true

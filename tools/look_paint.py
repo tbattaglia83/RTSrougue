@@ -22,7 +22,7 @@ LOOK = dict(
     pine=dict(gain=.62, sat=.8, shade=1.0),
     loose=dict(gain=.9, sat=.95),
     rock=dict(gain=.62, sat=.9, shade=.9),
-    villager=dict(gain=.88, sat=.95), crossbow=dict(gain=.92, sat=.95), friar=dict(gain=.88, sat=.95),
+    villager=dict(gain=.88, sat=.95), crossbow=dict(gain=.92, sat=.95), friar=dict(gain=.88, sat=.95), wizard=dict(gain=.95, sat=1.0), archmage=dict(gain=.98, sat=1.0), marshal=dict(gain=.95, sat=.98), ranger=dict(gain=.95, sat=1.0),
     wagon=dict(gain=.85, sat=.92), owl=dict(gain=.85, sat=.95),
     gold_mine=dict(gain=.72, sat=.9), find_merchant=dict(gain=.78, sat=.9), find_shrine=dict(gain=.76, sat=.95), find_cage_ogre=dict(gain=.76, sat=.9), find_cage_knight=dict(gain=.85, sat=.92),
     find_catapult=dict(gain=.74, sat=.88), find_camp=dict(gain=.76, sat=.9), find_cart=dict(gain=.78, sat=.92))

@@ -102,9 +102,9 @@ func shares() -> Dictionary:
 	var sum := {front = 0.0, foot = 0.0, tank = 0.0, air = 0.0, wall = 0.0}
 	var all := 0.0
 	for k in known.values():
-		var kind: String = {footman = "front", crossbow = "foot", friar = "foot", wagon = "tank", owl = "air", watchtower = "wall", catapult = "wall"}.get(k.type, "")
+		var kind: String = {footman = "front", marshal = "front", crossbow = "foot", friar = "foot", wizard = "foot", ranger = "foot", archmage = "foot", wagon = "tank", owl = "air", watchtower = "wall", catapult = "wall"}.get(k.type, "")
 		if kind != "":
-			var size: float = 2.0 if k.building else float(DB.UNITS[k.type].supply)
+			var size: float = 2.0 if k.building else _weight(k.type)
 			sum[kind] += size
 			all += size
 	if all < 5.0:
@@ -112,6 +112,10 @@ func shares() -> Dictionary:
 	for kind in sum:
 		sum[kind] /= all
 	return sum
+
+
+static func _weight(type: String) -> float:
+	return 4.0 if DB.UNITS[type].has("hero") else float(DB.UNITS[type].supply)
 
 
 ## The stage's own mix, leaning towards what beats the army it has seen.
@@ -124,6 +128,7 @@ func counter(mix: Dictionary) -> Dictionary:
 		raider = 1.0 + 1.2 * s.foot + 0.6 * s.wall - 0.4 * s.tank - 0.8 * s.air,     # a door against bolts
 		potter = 1.0 + 0.4 * s.foot + 2.0 * s.air - 0.4 * s.front,       # shields stop pots
 		tusker = 1.0 + 0.8 * s.foot + 0.6 * s.wall - 0.7 * s.air + 0.8 * s.front,
+		shaman = 1.0 + 0.5 * s.front + 0.5 * s.wall,
 		vulture = 1.0 + 2.5 * s.tank + 1.0 * s.air + 1.5 * s.front,          # wagons, catapults and swords can't reach up
 	}
 	var out := {}
@@ -138,7 +143,7 @@ func guard(p: Vector2) -> float:
 	for k in known.values():
 		var gun: bool = k.type in ["watchtower", "catapult"]
 		if (gun or (not k.building and k.type != "villager")) and k.pos.distance_to(p) < 12.0:
-			sum += 2.0 if gun else float(DB.UNITS[k.type].supply)
+			sum += 2.0 if gun else _weight(k.type)
 	return sum
 
 

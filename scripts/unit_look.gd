@@ -27,6 +27,7 @@ var _spilt := 0.0             # a Loot runner: when it last lost a coin
 var _prey: Variant = null     # who it is after, as far as anybody can tell
 var _prey_t := 0.0
 var _shout_t := 0.0
+var _casts := 0
 var _dip := 0.0               # 0..1, how low a flyer is in its dive
 
 
@@ -70,6 +71,12 @@ func update(delta: float) -> void:
 		_sieged = u.sieged
 		if kit.has("siege"):
 			_once("siege", now, 1.0 if _sieged else -1.0)
+	if u.casts != _casts:
+		_casts = u.casts
+		if kit.has("cast"):        # the spell is out already: join the clip shortly before that
+			_once("cast", now, 1.0, maxf(0.0, kit.hit("cast") - 0.18))
+			_due = -99.0
+			return
 	var blow := "fire" if kit.has("fire") and (_sieged or _blows % 3 == 1 and Entity.ok(_prey) and _prey.is_building) else "stomp" if kit.has("stomp") and _blows % 3 == 2 else "attack"
 	if kit.has(blow):
 		if struck:
@@ -81,7 +88,7 @@ func update(delta: float) -> void:
 			if absf(_due - now) > 0.13:          # nobody saw it coming: join the clip at the blow
 				_strike(blow, now, kit.hit(blow))
 			_due = -99.0
-		elif not busy and (now >= _until and man.playing != blow or man.playing in ["idle", "walk", "hop", "charge", "hit"]):
+		elif not busy and not (man.playing == "cast" and now < _until) and (now >= _until and man.playing != blow or man.playing in ["idle", "walk", "hop", "charge", "hit"]):
 			var left := _next_blow(now)
 			if left <= kit.hit(blow):
 				_strike(blow, now, kit.hit(blow) - left)

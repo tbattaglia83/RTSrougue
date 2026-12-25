@@ -24,6 +24,7 @@ extends RefCounted
 ##   u8 count, then (u8 item, u8 how many)      the players' items, in the order they were found
 ##   u8 count, then (u8 item, u8 how many)      the hive's
 ##   u8 x, u8 y of the raid that is coming, 0 0 = none   u16 tenths of a second to finish a Keep, 0 = no hurry
+##   u8 the hero's type + 1, 0 = none   f32 what it has learnt   u16 tenths of a second until it is back
 ##   u32 finished research, one bit for each level in DB.RESEARCH
 ##   twice (players, hive): u8 count, then (u8 type, u16 kills)   War Stories, as of the last work on the stats
 ##   u16 first number, u16 how many, then one bit each: which mines and trees are still there
@@ -45,7 +46,7 @@ extends RefCounted
 ## The guest builds the same map from stage and seed (scenery included), then the lists above settle
 ## every difference, such as rocks one PC rounded differently or things that died before it joined.
 
-const VERSION := 8
+const VERSION := 9
 
 # unit flags
 const ENEMY := 1
@@ -395,6 +396,9 @@ static func _pack(w: World, with_events: bool) -> StreamPeerBuffer:
 	b.put_u8(0 if front == Vector2.INF else clampi(roundi(front.x), 1, 255))
 	b.put_u8(0 if front == Vector2.INF else clampi(roundi(front.y), 1, 255))
 	b.put_u16(clampi(ceili(w.keep_t * 10.0), 0, 65535))
+	b.put_u8(_types.find(Run.hero) + 1)
+	b.put_float(Run.hero_xp)
+	b.put_u16(clampi(ceili(w.hero_t * 10.0), 0, 65535))
 	b.put_u32(done)
 	for ranks: Dictionary in w.stats_vets:
 		b.put_u8(ranks.size())
@@ -431,6 +435,9 @@ static func _put_choices(b: StreamPeerBuffer, w: World) -> void:
 		b.put_u8(list[0].size())
 		for k in list[0]:
 			b.put_u8(list[1].keys().find(k))
+	b.put_u8(w.gifts.size())
+	for i in w.gifts:
+		b.put_u8(item_ids().find(i))
 	b.put_u8(Run.horns.size())
 	for h in Run.horns:
 		b.put_u8(Choices.HORNS.keys().find(h))
@@ -458,6 +465,12 @@ static func _get_choices(b: StreamPeerBuffer, w: World) -> bool:
 		lists.append(l)
 	w.offers = lists[0]
 	w.learn = lists[1]
+	w.gifts = []
+	for i in b.get_u8():
+		var it := b.get_u8()
+		if it >= item_ids().size():
+			return false
+		w.gifts.append(item_ids()[it])
 	Run.horns = []
 	for i in b.get_u8():
 		var h := b.get_u8()
@@ -569,6 +582,13 @@ static func _unpack(w: World, b: StreamPeerBuffer) -> bool:
 	front.y = b.get_u8()
 	w.ai.told = front if front != Vector2.ZERO else Vector2.INF
 	w.keep_t = b.get_u16() / 10.0
+	var leads := b.get_u8()
+	Run.hero = _types[leads - 1] if leads > 0 and leads <= DB.UNITS.size() else ""
+	var level := Run.hero_level()
+	Run.hero_xp = b.get_float()
+	w.hero_t = b.get_u16() / 10.0
+	if Run.hero_level() != level and w.hero():
+		w.hero().refresh_stats()
 	var done := b.get_u32()
 	var levels := DB.RESEARCH.keys()
 	Run.research = {}

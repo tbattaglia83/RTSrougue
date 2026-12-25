@@ -19,6 +19,7 @@ const HELP_R := 12.0        # who hears a friend that is hit
 const LEAVE_TIME := 90.0
 
 const GLOW := [Color("3d9bff"), Color("ff3a28")]   # item effects, per side
+const MAGIC := [Color("6fd0ff"), Color("8dff4a")]    # spells, per side
 const MAX_EXTRA := 260       # bombs, daggers, missiles and blasts in the air at once
 const BIG_HIT := 30.0            # and more in a big fight
 const MAX_GHOSTS := 16       # per side
@@ -41,6 +42,7 @@ var finds: Array = []                  # merchants, shrines, cages and so on, se
 var twist := ""                        # what is special about this land, see Choices.LANDS
 var sight_k := 1.0                     # how far everyone sees, as a share
 var offers: Array = []                 # once the land is won: the two to choose from
+var gifts: Array = []                  # after a land: three items, one of them comes along
 var offer_pick := 0
 var learn: Array = []                  # powers of the horn that can be learnt now
 var horn_ready := {}                   # power -> world time at which it can be blown again
@@ -81,6 +83,7 @@ var _homes := [[], []]                 # Keeps, Great halls and War tents
 var _region := [PackedByteArray(), PackedByteArray()]     # 1 where a team is, in squares of 16 units
 var quiet := false                     # find_target saw nobody for 16 units around
 var _indexed := 0                      # steps the lists may still be used
+var hero_t := 0.0                      # the hero has fallen: seconds until it is back, else 0
 var _bursts: Array = []
 var _chained := false                  # a Explosive Porridge burst is landing: its victims don't burst
 var _path_budget := 0
@@ -149,7 +152,7 @@ func _ready() -> void:
 	ai = EnemyAI.new()
 	ai.w = self
 	if map_seed < 0:
-		map_seed = randi()
+		map_seed = Run.map_seed if Run.map_seed >= 0 else randi()
 	var gen := MapGen.new()
 	gen.build(self)
 	land = gen.land
@@ -230,22 +233,61 @@ func vote_lift_off(player: int) -> bool:
 ## Where to fly and what to learn are for the whole group: the host's word counts at once, that of guests
 ## when more than half of all players say the same.
 func decide(player: int, what: String, choice: Variant) -> bool:
-	if (what == "fly" and (phase != Phase.CLEARED or not choice is int or choice < 0 or choice >= offers.size())) or (what == "learn" and not choice in learn):
+	if what == "gift":
+		if phase != Phase.CLEARED or not choice in gifts:
+			return false
+	elif (what == "fly" and (phase != Phase.CLEARED or not choice is int or choice < 0 or choice >= offers.size())) or (what == "learn" and not choice in learn):
 		return false
 	votes.get_or_add(what, {})[player] = choice
 	var same: int = votes[what].keys().filter(func(p): return Run.players.has(p) and typeof(votes[what][p]) == typeof(choice) and votes[what][p] == choice).size()
 	if player != 0 and same * 2 <= Run.players.size():
-		message.emit("%s is for \"%s\" (%d of %d)" % [Run.player_name(player), Choices.LANDS[offers[choice]].name if what == "fly" else Choices.HORNS[choice].name, same, Run.players.size() / 2 + 1], Color("ffc04d"))
+		message.emit("%s is for \"%s\" (%d of %d)" % [Run.player_name(player), Choices.LANDS[offers[choice]].name if what == "fly" else DB.item(choice).name if what == "gift" else Choices.HORNS[choice].name, same, Run.players.size() / 2 + 1], Color("ffc04d"))
 		return true
 	votes.erase(what)
 	if what == "fly":
 		offer_pick = choice
+	elif what == "gift":
+		_take_gift(choice)
 	else:
 		Run.horns.append(choice)
 		learn = Choices.horns_offered(map_seed)
 		message.emit("The horn of command knows \"%s\" now" % Choices.HORNS[choice].name, Color("ffc04d"))
 		Sfx.play("quill")
 	return true
+
+
+## One of the three things the horde has left behind.
+func _take_gift(id: String) -> void:
+	gifts = []
+	votes.erase("gift")
+	Run.add_item(id)
+	item_found.emit(id, false)
+	Sfx.play("chest_small")
+
+
+# ------------------------------------------------------------------- pings
+const PINGS := [{text = "Attack here", icon = "ping_attack", sound = "ping_attack", color = Color("ff5a4a")}, {text = "Help!", icon = "ping_help", sound = "ping_help", color = Color("5ab8ff")}]
+const PING_TIME := 7.0                 # seconds that one stays on the map
+var pings: Array = []                  # {p, i, who, t = when it came, in seconds of the real clock}
+
+
+## A player points at a place for the others.
+func ping(player: int, at: Vector2, i: int) -> bool:
+	var now := Time.get_ticks_msec() / 1000.0
+	if pings.any(func(x): return x.who == player and now - x.t < 0.5):
+		return false
+	show_ping(player, at, i)
+	if events:
+		events.ping(player, at, i)
+	message.emit("%s: %s" % [Run.player_name(player), PINGS[i].text], PINGS[i].color)
+	Sfx.play(PINGS[i].sound)
+	return true
+
+
+func show_ping(player: int, at: Vector2, i: int) -> void:
+	var now := Time.get_ticks_msec() / 1000.0
+	pings = pings.filter(func(x): return x.who != player and now - x.t < PING_TIME)
+	pings.append({p = at.clamp(Vector2.ZERO, Vector2(SIZE, SIZE)), i = i, who = player, t = now})
 
 
 # ------------------------------------------------------------------- stats
@@ -291,7 +333,7 @@ func _unit_mods(team: int, t: String, u: Dictionary, s: Dictionary) -> Dictionar
 		if t in ["crossbow", "footman", "wagon", "owl"]:
 			s.dmg *= 1.0 + 0.15 * Run.level("crossbow_arms" if t == "footman" else t + "_arms")
 		var shell := 0
-		if t in ["crossbow", "footman", "friar"]:
+		if t in ["crossbow", "footman", "friar", "wizard"]:
 			shell = Run.level("infantry_armour")
 		elif t in ["wagon", "owl"]:
 			shell = Run.level("vehicle_armour")
@@ -304,6 +346,8 @@ func _unit_mods(team: int, t: String, u: Dictionary, s: Dictionary) -> Dictionar
 
 
 func _building_mods(team: int, t: String, s: Dictionary) -> Dictionary:
+	s.hp *= 1.0 + 0.25 * Run.count(team, "good_mortar")
+	s.regen = 2.0 * Run.count(team, "good_mortar")
 	if DB.role(t) == "defence":
 		s.rate /= 1.0 + 0.3 * Run.count(team, "gyro_mount")
 		s.hp *= 1.0 + 0.2 * Run.count(team, "gyro_mount")
@@ -345,6 +389,76 @@ func enlist(o: Node3D) -> void:
 func find(id: int) -> Variant:
 	var o: Variant = by_id.get(id)
 	return o if is_instance_valid(o) and not o.is_queued_for_deletion() else null
+
+
+# ------------------------------------------------------------------------ hero
+## The one who leads the run, or null while it is on its way back.
+func hero() -> Unit:
+	for e in ents:
+		if e.team == DB.PLAYER and not e.is_building and e.is_hero() and not e.dead and not e.summon:
+			return e
+	return null
+
+
+## An orc has died: the hero learns from it, all of it when it was close by.
+func _hero_learns(e: Entity) -> void:
+	if Run.hero == "" or phase != Phase.PLAY or e.summon:
+		return
+	var h := hero()
+	var n: float = Choices.HERO_BUILDING if e.is_building else e.worth()
+	var was := Run.hero_level()
+	Run.hero_xp += n if h and h.pos.distance_to(e.pos) < Choices.HERO_FAR else n * 0.5
+	if Run.hero_level() == was:
+		return
+	message.emit("%s is level %d now" % [DB.info(Run.hero).name, Run.hero_level()], Color("ffc04d"))
+	Sfx.play("research")
+	_check_goals()
+	if h:
+		h.refresh_stats()
+		h.hp = minf(h.max_hp, h.hp + h.max_hp * 0.3)
+		fx.ring_burst(h.pos, 2.6, Color("ffd23c"), 0.8)
+		fx.burst(h.center(), Color("ffd23c"), 1.4, 14)
+
+
+## A fallen hero comes back at the Keep after a while.
+func _tick_hero(dt: float) -> void:
+	if hero_t <= 0.0:
+		return
+	hero_t = maxf(0.0, hero_t - dt)
+	if hero_t > 0.0:
+		return
+	var c := main_core()
+	if c == null:
+		hero_t = 1.0
+		return
+	var h := spawn_unit(DB.PLAYER, Run.hero, nearest_free(c.pos + Vector2(0.6, c.radius + 0.9)))
+	fx.ring_burst(h.pos, 3.0, Color("ffd23c"), 0.9)
+	Sfx.at("ready", h.pos)
+	message.emit("%s is back" % h.d.name, Color("7dffa0"))
+
+
+## The middle of the thickest crowd of the other side around p, or INF. `but`: places already taken.
+func crowd_at(p: Vector2, reach: float, r: float, team: int, but := []) -> Vector2:
+	var foes := foes_in(p, reach, team).filter(func(e): return not e.dead)
+	var best := Vector2.INF
+	var most := 0.0
+	for e in foes:
+		if but.any(func(q): return q.distance_to(e.pos) < r * 1.5):
+			continue
+		var sum := 0.0
+		for x in foes:
+			if x.pos.distance_to(e.pos) - x.radius < r:
+				sum += 0.6 if x.is_building or x.is_worker() else 1.0 + x.radius
+		if sum > most:
+			most = sum
+			best = e.pos
+	return best
+
+
+## Lightning on a place after a moment, with a circle as a warning.
+func strike(at: Vector2, r: float, delay: float, dmg: float, team: int, src: Variant) -> void:
+	fx.telegraph(at, r, delay, GLOW[team])
+	_bursts.append({t = delay, p = at, r = r, dmg = dmg, team = team, beam = true, src = src})
 
 
 # -------------------------------------------------------------------- spawning
@@ -1132,6 +1246,11 @@ func _fire(a: Entity, t: Entity) -> void:
 			_hush(1)
 			Sfx.attack(a, t)
 			_hush(-1)
+		"magic":
+			_launch(a, t, dmg, splash, 17.0, 0.06, MAGIC[a.team], 0.3, "magic")
+			_hush(1)
+			Sfx.attack(a, t)
+			_hush(-1)
 		"mortar":
 			_launch(a, t, dmg, splash, 12.0, 0.4, Color("ffb05a"), 0.42, "mortar")
 			_hush(1)
@@ -1178,6 +1297,9 @@ func show_attack(a: Entity, t: Entity) -> void:
 		"acid":
 			_launch(a, t, 0.0, a.st.splash, 15.0, 0.3, Color("ff9a3a"), 0.26)
 			Sfx.attack(a, t)
+		"magic":
+			_launch(a, t, 0.0, a.st.splash, 17.0, 0.06, MAGIC[a.team], 0.3, "magic")
+			Sfx.attack(a, t)
 		"mortar":
 			_launch(a, t, 0.0, a.st.splash, 12.0, 0.4, Color("ffb05a"), 0.42, "mortar")
 			_heave(a)
@@ -1218,7 +1340,7 @@ func _tracer(a: Entity, t: Entity) -> void:
 	var second: bool = a.shot_step == step and Run.count(a.team, "twin_barrels") > 0
 	a.shot_step = step
 	if fx.enabled:
-		var sec := fx.bolt(_mouth(a, t), t, a.type != "crossbow", a.team, second)
+		var sec := fx.bolt(_mouth(a, t), t, not a.type in ["crossbow", "ranger"], a.team, second)
 		if puppet:
 			t.flash_in = sec
 		if second:
@@ -1327,7 +1449,7 @@ func _land_projectile(p: Dictionary) -> void:
 			_bomblets(at, p.dmg, src, p.team)
 	elif Entity.ok(p.target):
 		hit(p.target, p.dmg, src, p.tag in ["missile", "dagger"])
-		if p.tag == "":
+		if p.tag in ["", "magic"]:
 			_explode(at, p.dmg, src, p.team)
 
 
@@ -1385,6 +1507,8 @@ func hit(t: Entity, dmg: float, src: Variant, extra := false) -> void:
 	if crit and t.seen and Run.count(src.team, "dice") > 0 and time - _dice_t > 2.5:
 		_dice_t = time
 		fx.cue("dice", t.center(), src.team)
+	if src is Unit and not extra and t is Unit and t.type != "boss" and src.d.get("role", "") == "support" and Run.count(src.team, "cold_coffee") > 0:
+		t.slow_t = maxf(t.slow_t, 1.0 + Run.count(src.team, "cold_coffee"))
 	if src != null and not src.dead:
 		if src.st.leech > 0 and not extra and not src.is_building:
 			if src.hp < src.max_hp - 1.0:
@@ -1580,7 +1704,7 @@ func _death_items(e: Entity, src: Variant) -> void:
 		fx.cue("broodcore", e.center(), e.team)
 		for i in 3 * Run.count(e.team, "broodcore"):
 			spawn_light(e.team, e.pos, 1.0).give({k = "amove", p = e.pos + Vector2(0, 1)})
-	if e.type not in ["boss", "drum", "runner"] and chance(e.team, 1.0 - pow(0.72, Run.count(e.team, "second_wind"))):
+	if e.type not in ["boss", "drum", "runner"] and not e.is_hero() and chance(e.team, 1.0 - pow(0.72, Run.count(e.team, "second_wind"))):
 		var at := home_of(e.team, e.pos)
 		if at != Vector2.INF:
 			var u := spawn_unit(e.team, e.type, nearest_free(at + Vector2(4, 4)))
@@ -1631,7 +1755,7 @@ func _kill_items(e: Entity, killer: Variant, foe: int) -> void:
 			for f in near(killer.pos, 5.0, foe):
 				if not f.is_building:
 					f.drive_t = maxf(f.drive_t, 4.0 * Run.count(foe, "contagion"))
-	if e is Unit and not e.is_worker() and e.type not in ["boss", "drum", "runner"] and chance(foe, 0.1 * Run.count(foe, "ghosts")):
+	if e is Unit and not e.is_worker() and not e.is_hero() and e.type not in ["boss", "drum", "runner"] and chance(foe, 0.1 * Run.count(foe, "ghosts")):
 		if ents.filter(func(x): return x.team == foe and x.summon and not x.is_building).size() < MAX_GHOSTS:
 			var g := spawn_unit(foe, e.type, e.pos)
 			g.summon = true
@@ -1725,6 +1849,7 @@ func courier_home(u: Unit) -> void:
 func _enemy_died(e: Entity) -> void:
 	if phase == Phase.PLAY:
 		Run.kills += 1
+		_hero_learns(e)
 	if e is Unit and e.champ != "" and phase == Phase.PLAY:
 		_champion_died(e)
 	if e is Unit and e.carried_credits > 0:
@@ -1757,6 +1882,8 @@ func _enemy_died(e: Entity) -> void:
 
 ## A champion always leaves something: a chest or a purse.
 func _champion_died(e: Unit) -> void:
+	Run.note("champion")
+	_check_goals()
 	if e.bandit or twist == "fair" or randf() < 0.25:
 		_free_chest("small", nearest_free(e.pos)).known = true
 		message.emit("%s is no more, and left a chest" % e.title(), Color("ffc04d"))
@@ -1769,6 +1896,9 @@ func _champion_died(e: Unit) -> void:
 
 
 func _friend_died(e: Entity) -> void:
+	if not e.is_building and e.is_hero() and not e.summon and e.type == Run.hero:
+		hero_t = Choices.HERO_BACK + Choices.HERO_BACK_LEVEL * Run.hero_level()
+		message.emit("%s has fallen, and will be back in %d s" % [e.d.name, hero_t], Color("ff6a5a"))
 	if e.type == "keep" and e.progress >= 1.0 and keep_t <= 0.0 and main_core() == null and phase in [Phase.PLAY, Phase.CLEARED]:
 		keep_t = DB.KEEP_GRACE
 		if mine("villager").is_empty():
@@ -1823,6 +1953,7 @@ func _clear_stage() -> void:
 			kill(e, null)
 	offers = Choices.offers(Run.stage + 1, map_seed)
 	offer_pick = 0
+	gifts = Run.roll_items(Choices.GIFTS, Choices.GIFT_ODDS)
 	message.emit("The horde is broken! Lift off before the neighbours hear about it.", Color("7dffa0"))
 	Sfx.play("stage_won")
 	cleared.emit()
@@ -1896,9 +2027,8 @@ func buy_chest(c: Chest, buyer: Unit) -> bool:
 
 
 func _check_goals() -> void:
-	var got := Choices.check_goals() if Choices.keep else ""
-	if got != "":
-		message.emit("Unlocked for your next run: start as %s" % got, Color("ffc04d"))
+	for line in Choices.check_goals() if Choices.keep else []:
+		message.emit(line, Color("ffc04d"))
 
 
 # ------------------------------------------------------------- things to find
@@ -2032,7 +2162,7 @@ func trade(f: Find, i: int) -> bool:
 
 ## Soldiers close to a shrine, the least valuable first.
 func volunteers(f: Find) -> Array:
-	var men := near(f.pos, 14.0, DB.PLAYER).filter(func(e): return not e.is_building and not e.d.get("worker", false) and not e.summon and e.champ == "")
+	var men := near(f.pos, 14.0, DB.PLAYER).filter(func(e): return not e.is_building and not e.d.get("worker", false) and not e.summon and e.champ == "" and not e.is_hero())
 	men.sort_custom(func(a, b): return a.d.get("supply", 9) * 1000.0 + a.hp < b.d.get("supply", 9) * 1000.0 + b.hp)
 	return men
 
@@ -2130,6 +2260,8 @@ func _land() -> void:
 			for k in begin.units[t]:
 				spawn_unit(DB.PLAYER, t, START + (Vector2(-2.5 + i, 3.6) if t == "villager" else Vector2(5.0 + i % 3 * 1.2, -8.0 + i / 3 * 1.3)))
 				i += 1
+		if Run.hero != "":
+			spawn_unit(DB.PLAYER, Run.hero, nearest_free(START + Vector2(4.5, 4.0)))
 		for t in begin.get("buildings", []):
 			place_building(DB.PLAYER, t, find_spot(t, START + Vector2(8, -7), 12.0))
 	else:
@@ -2166,6 +2298,8 @@ func _land() -> void:
 		var crew := Run.saved_units.duplicate()
 		for n in 3 - crew.filter(func(s): return s.type == "villager").size():
 			crew.append({type = "villager", hp = 1.0})
+		if Run.hero != "" and not crew.any(func(s): return s.type == Run.hero):
+			crew.append({type = Run.hero, hp = 1.0})
 		for s in crew:
 			var u := spawn_unit(DB.PLAYER, s.type, nearest_free(START + Vector2.from_angle(i * 2.4) * 4.5))
 			u.pos = _parking(u, START if u.is_worker() else front, parked, foes)
@@ -2297,6 +2431,8 @@ func can_lift_off() -> bool:
 func lift_off() -> void:
 	if not can_lift_off():
 		return
+	if not gifts.is_empty():
+		_take_gift(gifts[0])       # nobody chose, so the nearest one comes along
 	phase = Phase.LIFTOFF
 	phase_t = 5.0
 	if not offers.is_empty():
@@ -2512,6 +2648,7 @@ func _step(dt: float) -> void:
 				return
 			phase_t = maxf(phase_t, 0.0)
 	_tick_keep(dt)
+	_tick_hero(dt)
 	_path_budget = 14
 	_indexed -= 1
 	if _indexed <= 0:
@@ -2554,7 +2691,7 @@ func _step(dt: float) -> void:
 					b.p = b.on.pos
 				fx.burst(Vector3(b.p.x, 0.8, b.p.y), GLOW[b.team], 1.35, 6)
 			if b.has("beam"):
-				fx.beam(b.p, Color("ff6a5a") if b.team == DB.PLAYER else GLOW[b.team])
+				fx.beam(b.p, MAGIC[b.team] if b.get("src") != null else Color("ff6a5a") if b.team == DB.PLAYER else GLOW[b.team])
 				Sfx.at("blast", b.p)
 			var from: Variant = b.get("src")
 			_chained = b.has("ichor")

@@ -123,6 +123,12 @@ def u_potter():
     return dict(o=o, i=i, groups=[("", .013, 5000), (r"\.jar\.", .012, 500), (r"\.rack\.", .013, 2400)], rules=SKIRT + [(r"\.jar\.", ["jar"]), (r"\.rack\.", ["rack"])], hair={"kiltf": (90, .029, 1.1), "mane": (60, .029, 1.1)})
 
 
+def u_shaman():
+    PUSH[0] = .04; o, i = horde2.shaman(); recolour(o, mane=MANE(), kiltf=PELT())
+    return dict(o=o, i=i, groups=[("", .013, 6400), (r"\.weapon\.", .0105, 1000), (r"\.(fire|palm)\.", .018, 500)], rules=SKIRT + [(r"\.weapon\.", ["handR"]), (r"\.fire\.", ["fire"]), (r"\.palm\.", ["palm"]), (r"torso\.(cloak|fangs|cord)", ["chest"])],
+                hair={"kiltf": (90, .029, 1.1), "mane": (60, .029, 1.1)})
+
+
 def u_labourer():
     PUSH[0] = .05; o, i = horde.labourer(); recolour(o, braids=BRAID(), kiltf=PELT()); n = "labourer"
     hR = i["grip_r"]; ax = nrm(V(-.22, -.2, .95)); w = S(.009); w.tube([hR - ax * .55, hR, hR + ax * .78], [.045, .04, .05], 10); m = S(.008); t = hR + ax * .7; f = nrm(V(0, -1, 0) - ax * -ax[1]); sd = np.cross(ax, f)     # an axe for the trees
@@ -252,7 +258,7 @@ def clod_():
     return dict(o=[horde.camp_clod(4.35, 1.3, 1)], i={}, groups=[("", .07, 3200)], rules=[], still=True, far=900, reach=(.12, .35))
 
 
-MODELS = dict(raider=u_raider, goblin=u_goblin, runner=u_runner, potter=u_potter, labourer=u_labourer, tusker=u_tusker, great_hall=b_great_hall, war_tent=b_war_tent, spike_tower=b_spike_tower,
+MODELS = dict(raider=u_raider, goblin=u_goblin, runner=u_runner, potter=u_potter, labourer=u_labourer, shaman=u_shaman, tusker=u_tusker, great_hall=b_great_hall, war_tent=b_war_tent, spike_tower=b_spike_tower,
               runes_great_hall=ring(14, 4.85, 1), runes_war_tent=ring(12, 4.25, 5), runes_spike_tower=ring(9, 2.85, 7), runes_loot_pile=ring(10, 3.25, 9), runes_hex_totem=ring(8, 2.25, 11),
               vulture=u_vulture, drum=u_drum, loot_pile=b_loot_pile, hex_totem=b_hex_totem, boss=u_boss, boss_gate=u_boss_gate, boss_bolt=u_boss_bolt,
               chest_small=chest(horde2.chest_small, .01, (1300, 900, 900), far=900), chest_large=chest(horde2.chest_large, .014, (2000, 1300, 1300), far=1300), chest_legend=chest(horde2.chest_legend, .015, (2900, 2300, 1500), far=1900), orc_clod=clod_)

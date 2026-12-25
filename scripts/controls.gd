@@ -65,6 +65,7 @@ func _apply_camera() -> void:
 
 
 func _process(delta: float) -> void:
+	delta /= maxf(Engine.time_scale, 0.05)     # the camera keeps its own time
 	shake = maxf(0.0, shake - delta * (0.5 + shake * 2.4))
 	if is_instance_valid(w) and w.fx:
 		shake = maxf(shake, w.fx.shaking)
@@ -263,7 +264,9 @@ func _mouse_button(ev: InputEventMouseButton) -> void:
 					smart_order(ground_at(ev.position), pick(ev.position), ev.shift_pressed)
 		MOUSE_BUTTON_LEFT:
 			if ev.pressed:
-				if mode == "place":
+				if ev.alt_pressed and mode == "" and Run.players.size() > 1:
+					ping(0)
+				elif mode == "place":
 					_place(ev.position, ev.shift_pressed)
 				elif mode == "horn":
 					horn_order(ground_at(ev.position))
@@ -341,6 +344,10 @@ func _key(ev: InputEventKey) -> void:
 	match k:
 		KEY_SPACE:
 			go_home()
+		KEY_H:
+			pick_hero()
+		KEY_B, KEY_N:
+			ping(int(k == KEY_N))
 		KEY_F1, KEY_TAB:
 			next_idle()
 		KEY_F2:
@@ -353,6 +360,28 @@ func go_home() -> void:
 		focus = w.under_attack_pos
 	elif w.main_core():
 		focus = w.main_core().pos
+
+
+## Selects the hero, or goes there if it is selected already.
+func pick_hero() -> bool:
+	var h := w.hero()
+	if h == null:
+		return false
+	if sel.size() == 1 and Entity.ok(sel[0]) and sel[0] == h:
+		focus = h.pos
+	else:
+		select([h])
+		Sfx.answer([h])
+	return true
+
+
+## Points at the place under the mouse, on the ground or on the small map, for friends in the same game.
+func ping(i: int) -> void:
+	if Run.players.size() < 2:
+		return
+	var over := get_viewport().gui_get_hovered_control()
+	var at: Vector2 = over.place_under_mouse() if over is Minimap else ground_at(get_viewport().get_mouse_position())
+	order({k = "ping", x = at.x, y = at.y, i = i})
 
 
 func army() -> Array:

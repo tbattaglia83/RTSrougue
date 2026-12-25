@@ -2,7 +2,7 @@ class_name Models
 ## Loads the Blender models and gives them the shared game materials.
 ## Also holds the look of each stage: light, ground and scenery.
 
-const HIVE := ["goblin", "raider", "potter", "tusker", "vulture", "labourer", "runner", "boss", "great_hall", "war_tent", "spike_tower", "loot_pile", "hex_totem"]
+const HIVE := ["goblin", "raider", "potter", "tusker", "vulture", "labourer", "shaman", "runner", "boss", "great_hall", "war_tent", "spike_tower", "loot_pile", "hex_totem"]
 const LOOT := ["chest_small", "chest_large", "chest_legend", "ore_a", "ore_b", "vent"]
 
 static var _scenes := {}

@@ -7,7 +7,7 @@ import look_paint as lp
 ROOT = os.path.dirname(os.path.abspath(__file__))
 # gain: brightness, sat: fullness of colour, shade: how dark the painted shade is, metal: how much real metal is left
 LOOK = dict(
-    raider=dict(gain=1.0, sat=.98), goblin=dict(gain=1.05, sat=1.05), runner=dict(gain=.95, sat=1.05), potter=dict(gain=1.0, sat=.98), labourer=dict(gain=1.0, sat=.98),
+    raider=dict(gain=1.0, sat=.98), goblin=dict(gain=1.05, sat=1.05), runner=dict(gain=.95, sat=1.05), potter=dict(gain=1.0, sat=.98), shaman=dict(gain=1.0, sat=1.05), labourer=dict(gain=1.0, sat=.98),
     tusker=dict(gain=1.15, sat=1.05), great_hall=dict(gain=1.05, sat=1.0), war_tent=dict(gain=.74, sat=1.0), spike_tower=dict(gain=.9, sat=1.0),
     vulture=dict(gain=.95, sat=1.0), drum=dict(gain=.85, sat=1.0), loot_pile=dict(gain=.95, sat=1.0), hex_totem=dict(gain=.95, sat=1.0), boss=dict(gain=1.1, sat=1.05), chest_small=dict(gain=.95, sat=1.0), chest_large=dict(gain=1.05, sat=1.0), chest_legend=dict(gain=.62, sat=1.0))
 

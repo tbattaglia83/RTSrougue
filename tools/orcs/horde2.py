@@ -284,3 +284,28 @@ def drum(pos=(0,0,0),rt=0.,pose='rest',sc=1.):
 @memo
 def drumskin():
     n=NT('dskin');g=n.noise(2.4,6,.65);c=n.mix(n.mr(g,.35,.68),h('#e6d2a0'),h('#c09a62'));c=n.mix(n.ma('MULTIPLY',n.mr(n.attr('em'),.35,.6),n.mr(n.noise(9,6,.7),.68,.48)),c,h('#b8200f'));c=n.mix(n.mr(n.noise(7,6,.75),.58,.75,0,.5),c,h('#6a4424'));return n.bsdf(c,.55,n.bump(n.noise(12,5),.4,.02),sss=.2,sssr=(1,.5,.25),ssss=.08)
+# ------------------------------------------------------------------ shaman
+def shaman(pos=(0,0,0),rt=0.,pose='rest',sc=1.):
+    """the voice of the horde: a horned skull for a hat, a cloak of feathers, a staff with green fire"""
+    n='shaman';hR=V(-1.0,-.36,1.1);hL=V(.86,-.42,1.12);J=dict(pel=(0,.04,.78),che=(0,-.02,1.24),hd=(0,-.36,1.55),hr=eul(-8),shL=(.44,-.02,1.46),shR=(-.44,-.02,1.46),elL=(.84,.04,1.12),elR=(-.86,.06,1.12),haL=hL,haR=hR)
+    o,d=orc(n,J,face='grin',jaw=.25,tusk='B',paint='hand',mantle=False,braids=0,maneL=.9,belly=.86,hs=1.2,skinm=GREEN(3),split=True,hands={'R':('grip',(0,0,1),(-1,.25,0),.045),'L':('open',(.2,-.5,.85),(0,.6,1))});F=d['F']
+    # headdress: the skull of something that lost an argument, feathers behind it
+    K=Fr(F(0,.09,.36),F.R@rot('x',-14),F.s*.6);h_=[];skull(h_,K,.62);fm=featherm('#1f8a80','#c8361c','#f2e2b4');fe=[]
+    for i in range(9): a=(i-4)*.3;fe.append((K(.34*math.sin(a),.34,.12),K.R@V(math.sin(a)*1.1,.75,.95-.25*abs(a)),K.R@V(0,-1,.4),.66-.05*abs(i-4),.085,-.12))
+    h_.append(feathers('plume',fe,fm,3,.02));o+=tagname(h_,n,'head')
+    # cloak in three rows, longest behind
+    c=[];rows=((.45,1.6,.46,.11),(.5,1.4,.5,.115),(.53,1.17,.58,.12))
+    for r_,(R_,z,L,W) in enumerate(rows):
+        m=15+2*r_
+        for i in range(m): a=-.62+(math.pi+1.24)*i/(m-1);u=V(math.cos(a),math.sin(a)*.8,0);bk=max(0,math.sin(a));c.append((V(0,.04,z+.03*math.cos(2*a))+u*(R_+.08*abs(math.cos(a))),u*.42+V(0,0,-1),u,L*(1+.45*bk*(r_==2)),W,.1))
+    o+=tagname([feathers('cloak',c,featherm('#1d6f70','#144650','#e0702a',.66),7,.022)],n,'torso')
+    # bones round the neck
+    bn=S(.009);ro=[spl([V(.3*math.cos(a)*1.02,-.02+.4*math.sin(a)-.05,1.42+.17*math.sin(a)) for a in np.linspace(-3.3,.16,9)],50)]
+    for i in range(7): p=ro[0][6+i*6];bn.cone(p+V(0,-.03,.02),p+V(0,-.06,-.17-.05*(i==3)),.036,.01,k=.004)
+    bn.disp(lambda p:fbm(p,14,2,2)*.004,'nb');o+=tagname([bn.mesh('fangs',bone()),rope('cord',ro,.02,ropem())],n,'torso')
+    # staff: a crooked branch, a claw of bones, green fire, charms
+    x,y=hR[0],hR[1];w=S(.011);zt=2.12;w.tube([(x+.02,y,.02),(x-.03,y+.02,.55),(x,y,1.1),(x+.04,y,1.65),(x,y,zt)],[.055,.05,.05,.055,.085],30);w.tube([(x+.03,y,1.5),(x+.14,y-.05,1.68),(x+.13,y-.06,1.86)],[.04,.032,.015],10,k=.03);w.disp(lambda p:fbm(p,(9,9,3),4,1)*.018+ridge(p,(14,14,4),2,1)*.005,'st');W=[w.mesh('staff',wood(2,'#7a4e2c','#33200f'))]
+    q=S(.01);[q.tube([(x+math.cos(a)*.05,y+math.sin(a)*.05,zt-.06),(x+math.cos(a)*.19,y+math.sin(a)*.19,zt+.07),(x+math.cos(a)*.2,y+math.sin(a)*.2,zt+.26),(x+math.cos(a)*.1,y+math.sin(a)*.1,zt+.4)],[.042,.045,.035,.008],14) for a in (.3,1.87,3.44,5.01)];q.disp(lambda p:fbm(p,12,2,3)*.006,'cl');W.append(q.mesh('claw',bone()))
+    W.append(rope('bind',[[V(x+.075*math.cos(a),y+.075*math.sin(a),z+.006*a) for a in np.linspace(0,19,60)] for z in (1.9,1.32)],.02,ropem()));W.append(feathers('charm',[(V(x+s*.05,y-.07,1.9),V(s*.35,-.25,-1),V(0,-1,0),.4,.07,.08) for s in (-1,0,1)],fm,9,.018))
+    fire=V(x,y,zt+.08);o+=tagname(W,n,'weapon')+tagname([hflame('fl',fire,.62,.15,31)],n,'fire');ps=hL+V(.02,-.1,.16);o+=tagname([hflame('pf',ps,.36,.1,33)],n,'palm')
+    return place(o,pos,rt,sc,dict(joints(d),fire=fire+V(0,0,.2),ember=ps+V(0,0,.15)))

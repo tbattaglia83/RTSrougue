@@ -17,6 +17,7 @@ var _copy: Button
 var _seats: Array = []
 var _difficulty: Array = []
 var _start: Button
+var _saved: Button
 var _hint: Label
 
 
@@ -224,6 +225,16 @@ func _make_room() -> void:
 			b.pressed.connect(func(): Net.choose({diff = i}))
 			d.add_child(b)
 			_difficulty.append(b)
+		var saved := SaveGame.read()
+		_saved = null
+		if not saved.is_empty():
+			_saved = UI.button("Go on: " + SaveGame.title(saved), 20)
+			_saved.toggle_mode = true
+			_saved.custom_minimum_size = Vector2(250, 46)
+			_saved.add_theme_stylebox_override("pressed", UI.box("btn_blue"))
+			_saved.add_theme_stylebox_override("hover_pressed", UIFrame.make("btn_blue", -1.0, "_hover"))
+			_saved.pressed.connect(func(): Net.choose({diff = saved.difficulty, cont = true}))
+			d.add_child(_saved)
 		if not Net.settings.has("diff"):
 			Net.choose.call_deferred({diff = 1})
 	_hint = UI.label("", 20, UI.DIM)
@@ -244,6 +255,7 @@ func _make_room() -> void:
 
 func _fill_room() -> void:
 	var diff: int = clampi(int(Net.settings.get("diff", 1)), 0, 2)
+	var cont: bool = Net.settings.get("cont", false) == true
 	var away: Array = Net.waiting_for()
 	if _code != null:
 		var code: String = Net.code()
@@ -253,7 +265,9 @@ func _fill_room() -> void:
 		_code_note.text = "The join code service isn't answering. Trying again..." if Net.code_failed() else "Getting a code..."
 		_code_note.add_theme_color_override("font_color", UI.BAD if Net.code_failed() else UI.DIM)
 		for i in 3:
-			_difficulty[i].set_pressed_no_signal(i == diff)
+			_difficulty[i].set_pressed_no_signal(i == diff and not cont)
+		if is_instance_valid(_saved):
+			_saved.set_pressed_no_signal(cont)
 		_start.disabled = not Net.can_start()
 	var ids: Array = Net.players.keys()
 	ids.sort()
@@ -279,6 +293,6 @@ func _fill_room() -> void:
 	if hint == "" and Net.in_charge():
 		hint = "Waiting for friends to join." if ids.size() < 2 else "Friends can still join with the code after you start."
 	elif hint == "":
-		hint = "Difficulty: %s. Waiting for %s to start." % [DB.DIFFICULTY[diff].name, Net.name_of(1)]
+		hint = "%s: %s. Waiting for %s to start." % ["Going on with a saved run" if cont else "Difficulty", DB.DIFFICULTY[diff].name, Net.name_of(1)]
 	_hint.text = hint
 	_hint.add_theme_color_override("font_color", UI.GOLD if message != "" or not away.is_empty() else UI.DIM)

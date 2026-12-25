@@ -578,6 +578,99 @@ def barrage():
 		arrow((0, 0), 180, .9, None, RED, 1.2)
 		group(since(n), (x, y, 0), (0, 0, -18), s)
 
+def snowflake(s, m):
+	for i in range(6):
+		n = count()
+		tube([(0, 0), (0, .92)], .06, m, .16, False)
+		for sx in (-1, 1):
+			tube([(0, .42), (sx * .24, .66)], .045, m, .16, False)
+			tube([(0, .66), (sx * .16, .82)], .04, m, .16, False)
+		group(since(n), rot=(0, 0, 60 * i), scale=s)
+
+def cold():
+	disc(0, 0, .92, mat("cloth", "#1f4f9a"), 0, .06)
+	snowflake(.96, mat("glow", "#bfeaff", by=1.3))
+	poly(star(6, .24, .12), mat("glow", "#ffffff", by=1.4), .26, .06, .02)
+
+def rousing():
+	overdrive()
+	for x, y, s in ((-.82, .74, .26), (.74, .78, .3), (.98, .42, .18)):
+		spark(x, y, s)
+
+def volley():
+	n = count()
+	for i, a in enumerate((34, 17, 0, -17, -34)):
+		k = count()
+		arrow((0, .35), 0, .8, None, "#2f8f4a", 1.3)
+		group(since(k), (0, -.72, .1 * (i % 2)), (0, 0, a), 1.0)
+	ring(0, -.62, .16, .06, BRASS(), .3)
+
+def storm():
+	poly([(-.86, .3), (-.7, .66), (-.3, .72), (0, .94), (.4, .78), (.76, .72), (.92, .34), (.6, .12), (-.6, .12)], mat("cloth", "#40507e"), 0, .26, .1)
+	poly([(.12, .3), (-.34, -.28), (-.06, -.26), (-.26, -.94), (.42, -.08), (.12, -.1), (.36, .3)], mat("glow", "#ffe04a", by=1.5), .28, .12, .04)
+	poly([(-.5, .1), (-.72, -.24), (-.58, -.24), (-.7, -.6), (-.32, -.12), (-.46, -.12), (-.32, .1)], mat("glow", "#9fdcff", by=1.3), .2, .08, .03)
+
+# the ones that must be earned first
+def good_mortar():
+	for r in range(3):
+		for c in range(-1, 2):
+			box((c + (.25 if r % 2 else -.25) * .9) * .62, -.68 + r * .36, .56, .3, mat("paint", ("#a8452c", "#b85a38", "#96402a")[(r + c) % 3]), 0, .3, .05)
+	n = count()
+	poly([(0, .7), (.34, .1), (.2, -.12), (-.2, -.12), (-.34, .1)], STEEL(), .1, .07, .03)
+	tube([(0, -.1, .1), (0, -.3, .24), (0, -.36, .24)], .05, IRON(), .1)
+	tube([(0, -.36, .24), (0, -.8, .24)], .1, W("#9a6430", along="y"), .1)
+	group(since(n), (.2, .42, .3), (0, 0, 128), .95)
+
+def old_medal():
+	for s in (-1, 1):
+		poly([(s * .08, .95), (s * .56, .95), (s * .3, .05), (-s * .1, .05)], mat("cloth", BLUE if s < 0 else RED), .02 + .06 * (s > 0), .08, .02)
+	lathe([(0, .14), (.5, .12), (.56, .02), (.56, -.06), (0, -.06)], BRASS(), (0, -.36, .3))
+	poly(star(5, .38, .17), mat("glow", "#ffe89a", by=.9), .44, .06, .03, at=(0, -.36))
+
+def cold_coffee():
+	lathe([(0, 0), (.46, 0), (.56, .12), (.6, .95), (.5, .95), (.46, .2), (0, .16)], mat("paint", "#e8dcc0", shine=.5, wear=.1), (-.12, -.72, .1), (-62, 0, 0))
+	tube([(.4, -.1, .3), (.84, -.08, .3), (.8, -.52, .3), (.36, -.5, .3)], .08, mat("paint", "#e8dcc0", shine=.5, wear=.1), .1)
+	disc(-.12, .16, .48, mat("paint", "#3a2012", shine=.6, wear=0.0), .7, .05)
+	for x, y, s in ((-.24, .22, .22), (.1, .14, .18), (-.02, .34, .15)):
+		o = box(x, y, s * 1.3, s * 1.3, mat("glow", "#cdeeff", by=.9), .8, .2, .05, 24 + x * 80)
+	n = count()
+	snowflake(.34, mat("glow", "#bfeaff", by=1.3))
+	group(since(n), (.62, .66, .2))
+
+# clocks and pointing
+def freeze():
+	for x in (-.34, .34):
+		box(x, 0, .4, 1.5, mat("glow", "#8fd8ff", by=.9), 0, .3, .1)
+
+def slow():
+	poly([(-.5, .72), (.66, 0), (-.5, -.72)], mat("paint", "#6fb4e0", shine=.4), 0, .26, .1)
+
+def play():
+	poly([(-.5, .72), (.66, 0), (-.5, -.72)], mat("paint", "#5fb83a", shine=.4), 0, .26, .1)
+
+def fast():
+	for x in (-.34, .34):
+		poly([(-.42, .62), (.46, 0), (-.42, -.62)], mat("paint", "#ffa52a", shine=.4), 0 if x < 0 else .06, .26, .1, at=(x, 0))
+
+def ping_attack():
+	disc(0, 0, .9, mat("cloth", RED), 0, .06)
+	ring(0, 0, .9, .07, BRASS(), .06)
+	n = count()
+	sword((0, -.42), 0, .95)
+	group(since(n), (0, 0, .2), (0, 0, -40), .92)
+
+def ping_help():
+	disc(0, 0, .9, mat("cloth", "#1f6fae"), 0, .06)
+	ring(0, 0, .9, .07, BRASS(), .06)
+	bell(0, -.04, .95, None, .16, .2)
+
+def tear_down():
+	for x, y, a in ((-.4, -.6, 8), (.3, -.62, -12), (-.05, -.36, 30)):
+		box(x, y, .56, .28, mat("paint", "#8f8a84"), 0, .26, .06, a)
+	n = count()
+	cur_hammer()
+	group(since(n), (.08, .2, .3), (0, 0, 0), .8)
+
 # research
 def crossbow_arms():
 	n = count()

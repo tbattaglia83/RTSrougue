@@ -36,7 +36,7 @@ def size(c, k): return {n: ([(t, tuple(V(v) * k)) for t, v in q] if n in ("pel",
 def plus(q, add): return [(t, tuple(V(v) + V(add))) for t, v in q]
 
 
-SCALE = dict(raider=.76, goblin=.86, runner=.82, potter=.77, labourer=.75, tusker=.7, great_hall=.74, war_tent=.6, spike_tower=.72, vulture=.62, drum=.8, loot_pile=.62, hex_totem=.66, boss=.66, chest_small=1.35, chest_large=1.15, chest_legend=1.2)
+SCALE = dict(raider=.76, goblin=.86, runner=.82, potter=.77, labourer=.75, shaman=.79, tusker=.7, great_hall=.74, war_tent=.6, spike_tower=.72, vulture=.62, drum=.8, loot_pile=.62, hex_totem=.66, boss=.66, chest_small=1.35, chest_large=1.15, chest_legend=1.2)
 
 
 class Rig:
@@ -153,6 +153,20 @@ def potter(d):
     die = on(ORC["death"][2])
     c = dict(idle=(2.2, True, idle), walk=(.86, True, w), attack=(1.7, False, att), hit=ORC["hit"], death=(1.6, False, die))
     r = Biped(d, c, dict(pel=(0, 0, -.05), cr=(2, 0, 0), hr=(-20, 0, -4), fL=(.03, -.08, 0), fR=(-.04, .1, 0)), dict(rack=("chest", (0, .32, 1.2), (0, .55, 2.0), 4, .25, 12), jar=("handR", j["haR"], d["info"]["jar"], 4, .3, 1)), post=fly); return r
+
+
+def shaman(d):
+    """shakes the staff, throws the fire of his other hand, or slams the staff for the big curse"""
+    j = d["j"]; O = (0, 0, 0); f = lambda b, k=1.: wave(lambda a: six((.012 * s_(3 * a + b), .012 * c_(4 * a), 0), (7 * s_(4 * a + b) * k, 7 * c_(3 * a) * k, 0)))
+    idle = on(ORC["idle"][2], hr=[(0, (0, 0, -6)), (.25, (4, 5, 16)), (.5, (-4, -5, 4)), (.75, (4, 5, -18)), (1, (0, 0, -6))], hR=wave(lambda a: (0, 0, .03 * abs(s_(2 * a)))), hRr=wave(lambda a: (3 * s_(2 * a), 0, 0)), hL=wave(lambda a: (0, 0, .05 * s_(a))), fire=f(0), palm=f(1))
+    w = la.walk(dict(stride=.3, lift=.18, roll=1.7, lean=10)); w["hR"] = wave(lambda a: (0, .12 * c_(a), .07 * c_(2 * a) + .07), 13); w["hRr"] = wave(lambda a: (-8 * c_(a), 0, 0), 13); w["hL"] = wave(lambda a: (0, 0, .04 * c_(2 * a)), 13); w["fire"] = f(0, 1.6); w["palm"] = f(1, 1.6)
+    att = dict(pel=[(0, O), (.3, (0, .14, -.05)), (.45, (0, -.22, -.08)), (.62, (0, -.18, -.06)), (1, O)], pr=[(0, O), (.3, (0, 0, 20)), (.45, (6, 0, -22)), (.62, (4, 0, -16)), (1, O)], cr=[(0, (3, 0, 0)), (.3, (-12, 0, 34)), (.45, (18, 0, -34)), (.62, (12, 0, -24)), (1, (3, 0, 0))], hr=[(0, O), (.3, (4, 0, -30)), (.45, (-14, 0, 30)), (.62, (-10, 0, 20)), (1, O)],
+               hL=[(0, O), (.18, (.05, .3, .2)), (.3, (.1, .5, .55)), (.38, (-.1, -.2, .6)), (.45, (-.25, -.62, .3)), (.62, (-.22, -.5, .2)), (1, O)], hLr=[(0, O), (.3, (-30, 0, 0)), (.45, (50, 0, 0)), (.62, (40, 0, 0)), (1, O)], hR=[(0, O), (.3, (0, -.1, .12)), (.45, (-.05, .16, .06)), (1, O)], fR=[(0, O), (.3, O), (.4, (0, -.12, .16)), (.48, (0, -.24, 0)), (.74, (0, -.24, 0)), (.88, (0, -.1, .1)), (1, O)], fire=f(0, 2.), palm=[(0, six()), (.3, six((0, 0, .08))), (.44, six()), (1, six())])
+    slam = dict(pel=[(0, O), (.36, (0, .06, .12)), (.5, (0, -.1, -.24)), (.7, (0, -.08, -.2)), (1, O)], cr=[(0, (3, 0, 0)), (.36, (-22, 0, 0)), (.5, (26, 0, 0)), (.7, (20, 0, 0)), (1, (3, 0, 0))], hr=[(0, O), (.36, (-20, 0, 0)), (.5, (-10, 0, 0)), (.7, (-16, 0, 0)), (1, O)], hR=[(0, O), (.34, (.12, .0, .8)), (.4, (.12, 0, .84)), (.5, (.2, -.26, .0)), (.7, (.2, -.24, .04)), (1, O)],
+                hL=[(0, O), (.36, (.1, .1, .8)), (.5, (.3, -.1, .55)), (.7, (.3, -.1, .6)), (1, O)], hRr=[(0, O), (.36, (-10, 0, 0)), (.5, (4, 0, 0)), (1, O)], fire=[(0, six()), (.36, six((0, 0, .1), (0, 0, 0))), (.5, six((0, 0, -.05))), (.6, six((0, 0, .16))), (1, six())], palm=f(2, 2.))
+    away = {"attack": dict(palm=(.45, .8)), "death": dict(palm=(.12, 1), fire=(.5, 1))}
+    c = dict(idle=(2.6, True, idle), walk=(.86, True, w), attack=(1.2, False, att), cast=(1.3, False, slam), hit=ORC["hit"], death=(1.6, False, ORC["death"][2]))
+    I = d["info"]; return Biped(d, c, dict(pel=(0, 0, -.05), cr=(2, 0, 0), hr=(-20, 0, -4), fL=(.03, -.08, 0), fR=(-.04, .1, 0)), dict(fire=("handR", I["fire"] - V(0, 0, .2), I["fire"] + V(0, 0, .2), 5, .25, 26), palm=("handL", I["ember"] - V(0, 0, .15), I["ember"] + V(0, 0, .1), 5, .25, 26)), hide=away)
 
 
 def labourer(d):
@@ -434,11 +448,11 @@ SHOT = dict(head=[(0, six()), (.08, six((0, .04, 0), (-3, 0, 0))), (.12, six((0,
 
 
 def rig(name, d):
-    f = dict(raider=raider, goblin=goblin, runner=runner, potter=potter, labourer=labourer, tusker=tusker, vulture=vulture, drum=drum, boss=boss).get(name); shut = name.startswith("chest_"); r = f(d) if f else chest(name, d) if shut else Building(d, 8. if name in ("loot_pile", "hex_totem") else 4.)
+    f = dict(raider=raider, goblin=goblin, runner=runner, potter=potter, labourer=labourer, shaman=shaman, tusker=tusker, vulture=vulture, drum=drum, boss=boss).get(name); shut = name.startswith("chest_"); r = f(d) if f else chest(name, d) if shut else Building(d, 8. if name in ("loot_pile", "hex_totem") else 4.)
     names = list(r.clips) if f or shut else ["idle"]; r.info = dict(scale=SCALE.get(name, 1.), loops=[c for c in names if c in LOOPS])
-    hit = dict(raider=dict(attack=.57), goblin=dict(attack=.5), runner=dict(attack=.42), potter=dict(attack=.51), labourer=dict(attack=.57, work=.65, chop=.56), tusker=dict(attack=.75, stomp=.86, fire=.42), spike_tower=dict(attack=.18), vulture=dict(attack=.47), boss=dict(attack=.3, fire=.65, stomp=1.36)).get(name)
+    hit = dict(raider=dict(attack=.57), goblin=dict(attack=.5), runner=dict(attack=.42), potter=dict(attack=.51), shaman=dict(attack=.54, cast=.65), labourer=dict(attack=.57, work=.65, chop=.56), tusker=dict(attack=.75, stomp=.86, fire=.42), spike_tower=dict(attack=.18), vulture=dict(attack=.47), boss=dict(attack=.3, fire=.65, stomp=1.36)).get(name)
     if hit: r.info["hit"] = hit
-    if name in ("raider", "goblin", "runner", "potter", "labourer", "tusker", "boss"): r.info["stride"] = dict(raider=1.35, goblin=2.36, runner=2.16, potter=1.27, labourer=1.26, tusker=.99, boss=1.47)[name]
+    if name in ("raider", "goblin", "runner", "potter", "labourer", "shaman", "tusker", "boss"): r.info["stride"] = dict(shaman=1.27, raider=1.35, goblin=2.36, runner=2.16, potter=1.27, labourer=1.26, tusker=.99, boss=1.47)[name]
     if name == "spike_tower": r.info["turn"] = dict(bones=["head", "bolt"], at=[0, 0, 0])
     h = [b for b in ("head", "earL", "earR", "pan") if b in r.names]
     if "pelvis" in r.names and len(h) > 1: r.info["head"] = h

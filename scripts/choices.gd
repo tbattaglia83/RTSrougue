@@ -148,7 +148,93 @@ const STARTS := {
 		how = "Reach land 3 to unlock"},
 	"traders": {name = "Traders", icon = "purse", desc = "4 Villagers, 1 random common item and 220 gold, but no wood.", units = {villager = 4}, item = true, gold = 220, wood = 0,
 		how = "Open 12 chests in one run to unlock"},
+	"masons": {name = "Masons", icon = "tear_down", desc = "4 Villagers and 2 Crossbowmen behind a wall with two gates. Little gold.", units = {villager = 4, crossbow = 2}, walls = true, gold = 80, wood = 70,
+		how = "Build 25 pieces of wall in one run to unlock"},
+	"circle": {name = "Book club", icon = "cold", desc = "4 Villagers and 2 Wizards who came for the snacks. Hardly any wood.", units = {villager = 4, wizard = 2}, gold = 110, wood = 20,
+		how = "Reach land 5 to unlock"},
 }
+
+# ------------------------------------------------------------------------------ heroes
+## Who leads the run. The numbers of each are in db.gd.
+const HEROES := {
+	"marshal": {how = ""},
+	"ranger": {how = "Reach land 4 to unlock"},
+	"archmage": {how = "Train 10 Wizards in one run to unlock"},
+}
+const HERO_XP := [25, 75, 150, 250, 375, 525, 700, 900, 1125]     # for level 2, 3 ... 10. An orc is worth its cost
+const HERO_GROWS := 0.15        # health and damage, a level
+const HERO_FAR := 15.0          # nearer than this it learns all there is, further away half
+const HERO_BUILDING := 10       # what a building of the orcs teaches
+const HERO_BACK := 35.0         # seconds until it is back after a death
+const HERO_BACK_LEVEL := 5.0    # and more for every level
+
+
+static func hero_level(xp: float) -> int:
+	return 1 + HERO_XP.filter(func(x): return xp >= x).size()
+
+
+
+# ------------------------------------------------------------------------- after a land
+const GIFTS := 3                      # items to choose one of when the horde is broken
+const GIFT_ODDS := [0.4, 0.52, 0.08]
+
+
+# ---------------------------------------------------------------------------- unlocks
+## Items that are in no chest until they have been earned.
+const LOCKED_ITEMS := {
+	"good_mortar": "Land with 12 buildings, walls not counted",
+	"old_medal": "Bring a hero to level 6",
+	"cold_coffee": "Beat 4 champions in one run",
+}
+const WALLS_FOR_MASONS := 25
+
+
+## Everything a run can unlock: [part of the file, id, name, how, reached?]
+static func goals() -> Array:
+	var out := []
+	for s in STARTS:
+		if STARTS[s].how != "":
+			out.append(["starts", s, STARTS[s].name, STARTS[s].how.trim_suffix(" to unlock")])
+	for h in HEROES:
+		if HEROES[h].how != "":
+			out.append(["heroes", h, DB.UNITS[h].name, HEROES[h].how.trim_suffix(" to unlock")])
+	for i in LOCKED_ITEMS:
+		out.append(["items", i, DB.ITEMS[i].name, LOCKED_ITEMS[i]])
+	return out
+
+
+static func reached(id: String) -> bool:
+	match id:
+		"guard": return Run.stage >= 3
+		"traders": return Run.chests >= 12
+		"masons": return Run.made.get("wall", 0) >= WALLS_FOR_MASONS
+		"circle": return Run.stage >= 5
+		"ranger": return Run.stage >= 4
+		"archmage": return Run.made.get("wizard", 0) >= 10
+		"good_mortar": return Run.saved_buildings.filter(func(b): return not DB.BUILDINGS[b.type].has("wall")).size() >= 12
+		"old_medal": return Run.hero_level() >= 6
+		"cold_coffee": return Run.made.get("champion", 0) >= 4
+	return false
+
+
+static func open(part: String, id: String) -> bool:
+	return _file().get_value(part, id, false)
+
+
+## May this item turn up? The tests know them all.
+static func item_open(id: String) -> bool:
+	return not keep or not LOCKED_ITEMS.has(id) or open("items", id)
+
+
+static func hero_open(id: String) -> bool:
+	return HEROES.has(id) and (HEROES[id].how == "" or open("heroes", id))
+
+
+static func last_hero() -> String:
+	var h: String = str(_file().get_value("menu", "hero", "marshal"))
+	return h if hero_open(h) else "marshal"
+
+
 static var keep := false        # only the real game writes down what was unlocked, not the tests
 static var progress_path := "user://progress.cfg"
 
@@ -166,13 +252,18 @@ static func remember(start: String) -> void:
 	_save("menu", "start", start)
 
 
-## Looks whether the run has reached a goal. Returns the name of what it unlocked, or "".
-static func check_goals() -> String:
-	for g in [["guard", Run.stage >= 3], ["traders", Run.chests >= 12]]:
-		if g[1] and not unlocked(g[0]):
-			_save("starts", g[0], true)
-			return STARTS[g[0]].name
-	return ""
+static func remember_hero(id: String) -> void:
+	_save("menu", "hero", id)
+
+
+## Looks whether the run has reached goals. Returns a line of text for each thing it unlocked.
+static func check_goals() -> Array:
+	var out := []
+	for g in goals():
+		if reached(g[1]) and not open(g[0], g[1]):
+			_save(g[0], g[1], true)
+			out.append({"starts": "Unlocked for your next run: start as %s", "heroes": "Unlocked for your next run: %s", "items": "Unlocked: %s can turn up in chests from now on"}[g[0]] % g[2])
+	return out
 
 
 static func _file() -> ConfigFile:

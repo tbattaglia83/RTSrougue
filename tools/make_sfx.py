@@ -607,6 +607,100 @@ def spell(i):
     return reverb(mix((x * curve([(0, 0), (.04, 1), (d, 0)], d), 0, .7), (glide_bp(white(d), np.linspace(900, 5000, n_of(d)), 2) * curve([(0, 0), (.2, 1), (d, 0)], d), 0, .5)), "hall", .3)
 
 
+# ================================================================= wizards, shamans and heroes
+@sound(4, -20)
+def zap(i):
+    """A spark leaves a staff: a short falling whistle with a crackle on it."""
+    d = .32
+    t = T(d)
+    f = [880, 990, 784, 1046][i]
+    x = np.sin(2 * np.pi * np.cumsum(f * (1 + 1.6 * np.exp(-t * 22))) / SR) * np.exp(-t * 13)
+    return reverb(mix((x, 0, .45), (swish(.26, 900, 5200, 1.6, .3), 0, .8), (crackle(.2, 60, .2), .02, .35)), "yard", .25)
+
+
+@sound(3, -20)
+def zap_orc(i):
+    """The same trick by an orc: lower, wetter and with more spit."""
+    d = .36
+    t = T(d)
+    f = [330, 294, 370][i]
+    x = np.sin(2 * np.pi * np.cumsum(f * (1 + 1.2 * np.exp(-t * 16))) / SR + 1.6 * np.sin(2 * np.pi * 61 * t)) * np.exp(-t * 10)
+    return reverb(mix((x, 0, .55), (swish(.3, 300, 2200, 1.3, .35), 0, .8), (crackle(.22, 45, .3), .03, .4)), "yard", .25)
+
+
+@sound(4, -21)
+def zap_hit(i):
+    d = .22
+    t = T(d)
+    x = bp(white(d), 700, 5200, 1) * np.exp(-t * 26)
+    return reverb(mix((x, 0, 1.0), (np.sin(2 * np.pi * [220, 247, 196, 262][i] * t) * np.exp(-t * 24), 0, .6), (crackle(.18, 70, .2), .01, .35)), "yard", .2)
+
+
+@sound(3, -18)
+def frost(i):
+    """Water freezing all at once: glass, then a cold breath."""
+    g = [2093, 2349, 1865][i]
+    c = [(modes([g * k, g * k * 2.71], [.35, .15], [1, .4], .5, .001), u(0, .16), u(.2, .5)) for k in (1, 1.19, 1.5, 1.78, 2.24)]
+    return reverb(mix(*c, (glide_bp(white(.8), np.linspace(6500, 1100, n_of(.8)), 2) * curve([(0, 0), (.05, 1), (.8, 0)], .8), 0, .8), (crackle(.3, 90, .3), .02, .5)), "hall", .3)
+
+
+@sound(3, -18)
+def chant(i):
+    """An orc sings. It is one note and he means it."""
+    f = [82, 92, 74][i]
+    d = .95
+    x = orc(d, [(0, f), (.12, f * 1.5), (.5, f * 1.5), (d, f)], [(0, "o"), (.3, "a"), (.6, "u"), (d, "o")], [(0, 0), (.06, 1), (.7, .85), (d, 0)], 1.4)
+    return reverb(mix((x, 0, 1.0), (drum(70, .5, .35, .4, .4), 0, .6), (drum(78, .5, .35, .4, .4), .42, .5)), "yard", .3)
+
+
+@sound(2, -16)
+def marshal_shout(i):
+    """Brannoc puts the mug down and says it, and everybody shouts back."""
+    f = [98, 104][i]
+    a = man(.5, [(0, f), (.12, f * 1.7), (.5, f * 1.1)], [(0, "u"), (.1, "a"), (.35, "o"), (.5, "o")], [(0, 0), (.04, 1), (.36, .9), (.5, 0)], 1.18, effort=1.0, rough=.25, growl=.2, press=.35)
+    c = [(man(.4 * u(.85, 1.05), [(0, 125 * k), (.1, 170 * k), (.4, 120 * k)], [(0, "u"), (.08, "a"), (.4, "a")], [(0, 0), (.03, 1), (.26, .8), (.33, 0)], u(.95, 1.1), effort=1.0, rough=.2, growl=.12, press=.3), .5 + u(0, .05), u(.35, .6)) for k in (1, 1.12, .92, 1.26, 1.05)]
+    return reverb(mix((a, 0, 1.0), *c, (tilt(any_of("impact_wood_heavy", (0, 2), i), 900, 7), 0, .5)), "yard", .28)
+
+
+@sound(3, -21)
+def yes_wizard(i):
+    """Hm! Interesting."""
+    f = [168, 150, 180][i]
+    a = man(.16, [(0, f), (.16, f * 1.25)], [(0, "m"), (.16, "m")], [(0, 0), (.03, 1), (.12, .7), (.16, 0)], .98, effort=.35, breath=.1)
+    b = man(.34, [(0, f * 1.45), (.1, f * 1.6), (.34, f * .95)], [(0, "ae"), (.1, "a"), (.34, "m")], [(0, 0), (.03, 1), (.2, .7), (.34, 0)], .98, effort=.4, breath=.1)
+    return reverb(mix((a, 0, .7), (b, .18, 1.0)), "room", .25)
+
+
+@sound(3, -18)
+def yes_marshal(i):
+    """From the bottom of the barrel."""
+    f = [88, 96, 82][i]
+    d = [.28, .22, .34][i]
+    x = man(d, [(0, f), (d * .3, f * 1.35), (d, f * .8)], [(0, "uh"), (d * .4, ["a", "o", "aw"][i]), (d, "uh")], [(0, 0), (.02, 1), (d * .65, .85), (d, 0)], 1.2, effort=.9, rough=.24, growl=.2, press=.3)
+    return reverb(mix((x, 0, 1.0), (any_of("impact_metal_light", (0, 3), i), .03, .12)), "room", .22)
+
+
+@sound(3, -20)
+def yes_ranger(i):
+    """Short and rather pleased."""
+    f = [236, 262, 220][i]
+    a = man(.1, [(0, f), (.1, f * 1.2)], [(0, "m"), (.1, "m")], [(0, 0), (.02, 1), (.08, .6), (.1, 0)], .86, effort=.45, breath=.08)
+    b = man(.2, [(0, f * 1.35), (.05, f * 1.5), (.2, f * 1.15)], [(0, "ae"), (.12, "a"), (.2, "uh")], [(0, 0), (.02, 1), (.13, .75), (.2, 0)], .86, effort=.55, breath=.08)
+    return reverb(mix((a, 0, .7), (b, .11, 1.0)), "room", .22)
+
+
+@sound(1, -16)
+def ping_attack(i):
+    """A friend points: two quick notes on a horn."""
+    return reverb(mix((horn(293.7, .16, .02, .06), 0, .8), (horn(440, .3, .02, .14), .15, 1.0)), "yard", .25)
+
+
+@sound(1, -16)
+def ping_help(i):
+    """A friend is in trouble: a small bell, three times."""
+    return reverb(mix(*[(church_bell(784, .7, 1.1), .17 * k, 1.0) for k in range(3)]), "yard", .25)
+
+
 # ================================================================= big moments (stereo)
 @sound(3, -15)
 def ready(i):

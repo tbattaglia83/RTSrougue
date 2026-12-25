@@ -55,6 +55,8 @@ func train(unit: String) -> String:
 		return "Still under construction"
 	if queue.size() >= 5:
 		return "Queue is full"
+	if DB.UNITS.has(unit) and u.has("needs") and not w.has_ready(u.needs):
+		return "Build a %s first" % DB.info(u.needs).name
 	if DB.RESEARCH.has(unit) and w.next_research(u.line) != unit:
 		return "Already researched, or the level before it is missing"
 	if not Run.can_afford(u):
@@ -166,6 +168,10 @@ func _pulse(dt: float) -> void:
 
 func _finish_unit(unit: String) -> void:
 	var exit := pos + Vector2(0.6, radius + 0.9)
+	if team == DB.PLAYER:
+		Run.note(unit)
+		if unit == "wizard":
+			w._check_goals()
 	var u := w.spawn_unit(team, unit, exit if DB.UNITS[unit].get("air", false) else w.nearest_free(exit))
 	if u.is_worker() and is_instance_valid(rally_node) and w.by_id.has(rally_node.id):
 		u.give({k = "gather", n = rally_node, kind = rally_node.kind, at = rally_node.pos})

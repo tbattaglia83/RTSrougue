@@ -54,9 +54,13 @@ def walk(st):
 
 
 # what the game has to know: seconds until the blow lands, metres a second at which the feet of `walk` stand still
+SAME = dict(ranger="crossbow", archmage="wizard")            # who moves like whom
+
+
 def info(kind):
-    hit = dict(raider=.57, footman=.41, villager=.4, crossbow=.1, friar=.36).get(kind, .41)
-    S, on, T = dict(raider=(.46, .38, .62), friar=(.3, .45, .56)).get(kind, (.44, .38, .58)); return dict(hit={"attack": hit}, stride=round(2 * S / (on * T), 2))
+    kind = SAME.get(kind, kind)
+    hit = dict(raider=.57, footman=.41, villager=.4, crossbow=.1, friar=.36, wizard=.44, marshal=.52).get(kind, .41)
+    S, on, T = dict(raider=(.46, .38, .62), friar=(.3, .45, .56), wizard=(.3, .45, .56)).get(kind, (.44, .38, .58)); return dict(hit={"attack": hit} | ({"cast": dict(wizard=.57, marshal=.96)[kind]} if kind in ("wizard", "marshal") else {}), stride=round(2 * S / (on * T), 2))
 
 
 def key(*rows): return [(t, tuple(v)) for t, v in rows]
@@ -87,6 +91,22 @@ def folk(kind):
         lift = [(t, (0, 0, .018 * math.sin(L * t))) for t in n]; base["idle"][2].update(hR=lift, hL=lift, hRr=key((0, O), (1, O)))
         sway = [(t, (0, .03 * math.cos(L * t), .04 * math.cos(2 * L * t))) for t in T13]; base["walk"][2].update(hR=sway, hL=sway, hRr=[(t, (4 * math.cos(2 * L * t), 0, 0)) for t in T13])
         return base
+    if kind == "wizard":                                            # draws the staff back, then thrusts the crystal forward; `cast`: both arms high for the big spell
+        base["attack"] = (1.05, False, dict(
+            pel=key((0, O), (.28, (0, .1, -.04)), (.42, (0, -.16, -.03)), (.6, (0, -.13, -.02)), (1, O)), cr=key((0, O), (.28, (-10, 0, -24)), (.42, (12, 0, 24)), (.6, (9, 0, 18)), (1, O)), hr=key((0, O), (.28, (4, 0, 20)), (.42, (-8, 0, -20)), (.6, (-6, 0, -14)), (1, O)),
+            hR=key((0, O), (.28, (-.05, .2, .3)), (.42, (.16, -.42, .42)), (.6, (.14, -.36, .38)), (1, O)), hRr=key((0, O), (.28, (-24, 0, 0)), (.42, (34, 0, 0)), (.6, (28, 0, 0)), (1, O)),
+            hL=key((0, O), (.28, (.1, -.2, .3)), (.42, (.2, .16, .34)), (.6, (.18, .14, .28)), (1, O)), fL=key((0, O), (.3, O), (.4, (0, -.1, .1)), (.46, (0, -.2, 0)), (.74, (0, -.2, 0)), (.88, (0, -.08, .06)), (1, O))))
+        base["cast"] = (1.3, False, dict(
+            pel=key((0, O), (.24, (0, .03, -.1)), (.44, (0, -.02, .1)), (.74, (0, -.02, .09)), (1, O)), cr=key((0, O), (.24, (12, 0, 0)), (.44, (-16, 0, 0)), (.74, (-14, 0, 0)), (1, O)), hr=key((0, O), (.24, (6, 0, 0)), (.44, (-20, 0, 0)), (.74, (-18, 0, 0)), (1, O)),
+            hR=key((0, O), (.24, (.05, .02, -.1)), (.44, (.02, -.08, .78)), (.74, (.02, -.06, .74)), (1, O)), hRr=key((0, O), (.44, (8, 0, 0)), (.74, (6, 0, 0)), (1, O)), hL=key((0, O), (.24, (0, 0, -.1)), (.44, (.06, .02, .82)), (.74, (.08, .02, .78)), (1, O)), hLr=key((0, O), (.44, (-70, 0, 0)), (.74, (-66, 0, 0)), (1, O))))
+        base["walk"] = (.56, True, walk(dict(stride=.3, lift=.13, roll=1.2, lean=7, on=.45))); base["walk"][2].update(hRr=[(t, (5 * math.cos(L * t), 0, 0)) for t in np.linspace(0, 1, 13)]); return base
+    if kind == "marshal":                                           # the hammer comes from behind the shoulder; the mug stays level
+        att = dict(base["attack"][2]); att.update(hL=key((0, O), (.3, (.1, -.1, .12)), (.5, (.12, .14, .06)), (1, O)), hLr=key((0, O), (1, O)), hR=key((0, O), (.26, (0, .3, .85)), (.38, (.08, .4, .98)), (.47, (.2, -.36, .6)), (.54, (.34, -.5, -.06)), (.7, (.34, -.46, -.08)), (1, O)), hRr=key((0, O), (.26, (-44, 0, 0)), (.38, (-66, 0, 0)), (.47, (34, 0, 8)), (.54, (88, 0, 12)), (.7, (84, 0, 12)), (1, O)))
+        base["attack"] = (1.05, False, att); O2 = key((0, O), (1, O))
+        base["cast"] = (1.5, False, dict(                            # a long drink, then a shout
+            cr=key((0, O), (.2, (-10, 0, 0)), (.5, (-20, 0, 0)), (.64, (8, 0, 0)), (.8, (4, 0, 0)), (1, O)), hr=key((0, O), (.2, (-14, 0, 0)), (.5, (-34, 0, 0)), (.64, (-6, 0, 0)), (.8, (-10, 0, 0)), (1, O)), pel=key((0, O), (.5, (0, .04, .0)), (.64, (0, -.08, -.04)), (1, O)),
+            hL=key((0, O), (.2, (-.52, -.06, .6)), (.5, (-.56, -.06, .74)), (.64, (.1, -.14, .3)), (.8, (.08, -.1, .2)), (1, O)), hLr=key((0, O), (.2, (-30, 0, 0)), (.5, (-84, 0, 0)), (.64, (0, 0, 0)), (1, O)), hR=key((0, O), (.5, (0, 0, .05)), (.66, (-.02, -.1, .95)), (.82, (-.02, -.1, .9)), (1, O)), hRr=key((0, O), (.5, O), (.66, (-20, 0, 0)), (1, O))))
+        base["walk"][2]["hLr"] = O2; base["idle"][2]["hLr"] = O2; return base
     base["attack"] = (.95, False, dict(                              # the lantern goes up, the other hand blesses
         pel=key((0, O), (.38, (0, -.03, .05)), (.66, (0, -.03, .04)), (1, O)), cr=key((0, O), (.2, (6, 0, 0)), (.38, (-12, 0, 10)), (.66, (-10, 0, 8)), (1, O)), hr=key((0, O), (.38, (-12, 0, -8)), (.66, (-10, 0, -8)), (1, O)),
         hR=key((0, O), (.14, (0, 0, -.06)), (.38, (0, -.14, .56)), (.66, (0, -.12, .52)), (1, O)), hRr=key((0, O), (.38, (9, 0, 0)), (.5, (-6, 0, 0)), (.66, (4, 0, 0)), (1, O)),
@@ -97,7 +117,8 @@ def folk(kind):
 
 def clips(kind):
     """name -> (seconds, loops, channels). `kind` picks the fighting style."""
-    if kind in ("villager", "crossbow", "friar"): return folk(kind)
+    kind = SAME.get(kind, kind)
+    if kind in ("villager", "crossbow", "friar", "wizard", "marshal"): return folk(kind)
     orc = kind == "raider"
     L = math.pi * 2
     n = np.linspace(0, 1, 9)

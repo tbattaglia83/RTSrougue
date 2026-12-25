@@ -130,6 +130,18 @@ func _draw_marks() -> void:
 			var k := fmod(w.time * 0.45 + i * 0.25, 1.0)
 			var tip := from + dir * way * k
 			_marks.draw_polyline(PackedVector2Array([tip - dir * 5 + side, tip, tip - dir * 5 - side]), Color(1.0, 0.36, 0.3, sin(k * PI)), 2.5)
+	var lead := w.hero()
+	if lead != null:
+		_marks.draw_circle(_p(lead.pos), 5.0, Color(0.08, 0.04, 0.02))
+		_marks.draw_circle(_p(lead.pos), 3.6, UI.GOLD)
+	for x in w.pings:
+		var age: float = Time.get_ticks_msec() / 1000.0 - x.t
+		if age < World.PING_TIME:
+			var col: Color = World.PINGS[x.i].color
+			for i in 2:
+				var k := fmod(age * 1.1 + i * 0.5, 1.0)
+				_marks.draw_arc(_p(x.p), 4 + k * 20, 0, TAU, 24, Color(col, 1.0 - k), 2.5)
+			_marks.draw_texture_rect(UI.icon(World.PINGS[x.i].icon), Rect2(_p(x.p) - Vector2(11, 11), Vector2(22, 22)), false)
 	# camera outline
 	var vs := get_viewport_rect().size
 	var pts := PackedVector2Array()
@@ -156,6 +168,10 @@ func _gui_input(ev: InputEvent) -> void:
 		else:
 			c.focus = at
 		accept_event()
+
+
+func place_under_mouse() -> Vector2:
+	return _ground(get_local_mouse_position())
 
 
 func _ground(p: Vector2) -> Vector2:

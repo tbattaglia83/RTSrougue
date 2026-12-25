@@ -25,7 +25,7 @@ func _draw() -> void:
 			continue
 		var hurt: bool = e.hp < e.max_hp - 0.5
 		var building: bool = e.is_building and (e.progress < 1.0 or not e.queue.is_empty()) and e.team == DB.PLAYER
-		if not (hurt or building or is_instance_valid(c.hover) and c.hover == e or e.type == "runner" or (e is Unit and e.champ != "")):
+		if not (hurt or building or is_instance_valid(c.hover) and c.hover == e or e.type == "runner" or (e is Unit and (e.champ != "" or e.is_hero()))):
 			continue
 		var p := cam.unproject_position(e.position + Vector3(0, e.height + 0.6, 0))
 		if not view.has_point(p):
@@ -108,14 +108,38 @@ func _draw() -> void:
 			_pointer(w.under_attack_pos, "Base")
 		if hud and hud.incoming() != Vector2.INF:
 			_pointer(hud.incoming(), "Attack")
+	for x in w.pings:
+		_ping(x)
 	if c.dragging:
 		var r := Rect2(c.drag_from, Vector2.ZERO).expand(get_local_mouse_position())
 		draw_rect(r, Color(0.49, 1, 0.63, 0.12))
 		draw_rect(r, Color("a8e85c"), false, 1.5)
 
 
-## A red arrow towards a place that is off the screen. It moves on an ellipse that stays clear of the panels.
-func _pointer(to: Vector2, what: String) -> void:
+## Where a friend points: a sign that hops on the spot, or an arrow towards it.
+func _ping(x: Dictionary) -> void:
+	var age: float = Time.get_ticks_msec() / 1000.0 - x.t
+	if age > World.PING_TIME:
+		return
+	var kind: Dictionary = World.PINGS[x.i]
+	_pointer(x.p, "%s: %s" % [Run.player_name(x.who), kind.text], kind.color)
+	var p := c.cam.unproject_position(Vector3(x.p.x, 0.1, x.p.y))
+	if not get_rect().grow(-30).has_point(p):
+		return
+	var see := clampf((World.PING_TIME - age) * 2.0, 0.0, 1.0)
+	for i in 2:
+		var k := fmod(age * 0.9 + i * 0.5, 1.0)
+		draw_set_transform(p, 0.0, Vector2(1.0, 0.55))
+		draw_arc(Vector2.ZERO, 12.0 + 52.0 * k, 0, TAU, 40, Color(kind.color, (1.0 - k) * see), 4.0, true)
+	draw_set_transform(Vector2.ZERO)
+	var d := 58.0 * (1.0 + 0.5 * exp(-age * 7.0))
+	var up := 46.0 + absf(sin(age * 4.0)) * 14.0
+	draw_texture_rect(UI.icon(kind.icon), Rect2(p - Vector2(d / 2, d / 2 + up), Vector2(d, d)), false, Color(1, 1, 1, see))
+	_label(p - Vector2(0, up + d * 0.5 + 6), Run.player_name(x.who), Color(UI.PLAYERS[x.who % UI.PLAYERS.size()], see), 18)
+
+
+## An arrow towards a place that is off the screen. It moves on an ellipse that stays clear of the panels.
+func _pointer(to: Vector2, what: String, tint := Color("ff4a3c")) -> void:
 	var p := c.cam.unproject_position(Vector3(to.x, 0, to.y))
 	if get_rect().grow(-30).has_point(p):
 		return
@@ -126,10 +150,10 @@ func _pointer(to: Vector2, what: String) -> void:
 	var beat := 0.5 + 0.5 * sin(w.time * 7.0)
 	var side := dir.orthogonal()
 	at += dir * beat * 9.0
-	for pass_ in [[Color(0, 0, 0, 0.7), 5.0], [Color("ff4a3c").lightened(0.25 * beat), 0.0]]:
+	for pass_ in [[Color(0, 0, 0, 0.7), 5.0], [tint.lightened(0.25 * beat), 0.0]]:
 		var g: float = pass_[1]
 		draw_colored_polygon(PackedVector2Array([at + dir * (34 + g * 1.6), at + side * (24 + g * 1.4) - dir * (12 + g), at - dir * (2 + g), at - side * (24 + g * 1.4) - dir * (12 + g)]), pass_[0])
-	_label(at - dir * 42.0 + Vector2(0, 6), what, Color("ff8a7a"), 19)
+	_label(at - dir * 42.0 + Vector2(0, 6), what, tint.lightened(0.3), 19)
 
 
 func _line(a: Vector2, b: Vector2, col: Color) -> void:

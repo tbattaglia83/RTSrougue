@@ -251,6 +251,8 @@ func wreck(e: Entity) -> void:
 ## What each kind drops: a list of [thing, how many, size].
 const GEAR := {
 	footman = [["shield", 1, 1.0], ["helmet", 1, 0.9], ["sword", 1, 0.9]], crossbow = [["crossbow", 1, 1.0], ["helmet", 1, 0.8]], villager = [["hat", 1, 1.0]],
+	wizard = [["hat", 1, 1.0]], marshal = [["helmet", 1, 1.1], ["shield", 1, 1.0]], ranger = [["crossbow", 1, 1.0], ["hat", 1, 0.9]], archmage = [["hat", 1, 1.1]],
+	shaman = [["cap", 1, 1.0], ["chip", 5, 0.9]],
 	wagon = [["wheel", 4, 1.0], ["beam", 3, 0.8], ["chip", 8, 1.3]], owl = [["helmet", 1, 1.0], ["lance", 1, 0.8]],
 	goblin = [["cap", 1, 0.85], ["cleaver", 1, 0.6]], raider = [["door", 1, 0.95], ["cleaver", 1, 0.9], ["cap", 1, 1.1]], potter = [["shard", 7, 1.2], ["cap", 1, 1.1]],
 	tusker = [["tusk", 2, 1.1], ["door", 1, 1.1], ["chip", 5, 1.2]], vulture = [["cap", 1, 1.1], ["shard", 4, 1.0]], labourer = [["cap", 1, 1.0]], runner = [["coin", 16, 1.0], ["cap", 1, 1.0]],
@@ -599,6 +601,10 @@ func slow(sec: float, pace := 0.3) -> void:
 		_slow_until = Time.get_ticks_msec() + int(sec * 1000.0)
 
 
+func is_slow() -> bool:
+	return _slow_until > 0
+
+
 func _exit_tree() -> void:
 	if _slow_until > 0:
 		Engine.time_scale = 1.0
@@ -677,7 +683,7 @@ func _yaw(e: Entity) -> float:
 ## How each kind of shot of the rules looks: what flies, how large, how fast it tumbles.
 const SHOTS := {
 	cluster = ["boulder", 0.62, 7.0], mortar = ["boulder", 0.95, 5.0], rocket = ["rocket", 0.95, 0.0], missile = ["rocket", 1.25, 0.0],
-	dagger = ["dagger", 1.5, 0.0], jar = ["jar", 0.62, 8.0], spear = ["lance", 0.95, 0.0],
+	dagger = ["dagger", 1.5, 0.0], jar = ["jar", 0.62, 8.0], spear = ["lance", 0.95, 0.0], magic = ["", 1.0, 0.0],
 }
 
 
@@ -687,7 +693,7 @@ func shot(look: String, p: Dictionary) -> Dictionary:
 	var tint := Color.WHITE
 	if look in ["missile", "dagger"]:
 		tint = Color(World.GLOW[p.team].lerp(Color.WHITE, 0.35), 0.4)
-	var n: Dictionary = {kind = s[0], i = bits.put(s[0], 30.0, tint), aim = -1, axis = _dice.randf() * TAU, puff = 0.0}
+	var n: Dictionary = {kind = s[0], i = bits.put(s[0], 30.0, tint) if s[0] != "" else -1, aim = -1, axis = _dice.randf() * TAU, puff = 0.0}
 	if s[0] == "boulder":
 		n.aim = mark(AIM, Vector2(p.to.x, p.to.z), maxf(1.0, p.splash), maxf(0.1, p.dur - p.t), Color(Color("ff5a3a") if p.team == DB.ENEMY else Color("ffe08a"), 0.8 if look == "mortar" else 0.45))
 	return n
@@ -701,7 +707,8 @@ func aim_shot(n: Dictionary, look: String, at: Vector3, way: Vector3, p: Diction
 	else:
 		b = Basis.looking_at(way, Vector3.UP if absf(way.normalized().y) < 0.98 else Vector3.RIGHT)
 	var big: float = s[1] * (1.35 if look == "cluster" and p.splash > 2.0 else 1.0)
-	bits.place(n.kind, n.i, Transform3D(b.scaled(Vector3.ONE * big), at))
+	if n.kind != "":
+		bits.place(n.kind, n.i, Transform3D(b.scaled(Vector3.ONE * big), at))
 	if n.aim >= 0:
 		_marks.multimesh.set_instance_transform(n.aim, _flat(Vector2(p.to.x, p.to.z), maxf(1.0, p.splash), 0.06))
 	n.puff -= delta
@@ -709,6 +716,13 @@ func aim_shot(n: Dictionary, look: String, at: Vector3, way: Vector3, p: Diction
 		return
 	n.puff = 0.03 if _flying < 30 else 0.09
 	match look:
+		"magic":
+			var col: Color = World.MAGIC[p.team]
+			var k := 1.5 if p.splash > 0.5 else 1.0
+			puff(false, at, Vector3.ZERO, 0.3 * k, 0.26 * k, 0.05, col.lightened(0.65))
+			puff(false, at, _around(0.7, 0.2), 0.26 * k, 0.05, 0.36, Color(col, 0.8))
+			if _dice.randf() < 0.35:
+				glyph(TWINKLE, at + _around(0.25, 0.0), 0.24 * k, 0.35, col.lightened(0.4), 0.0, Vector3(0, -0.8, 0), 0.05)
 		"jar":
 			flame(at + Vector3(0, 0.1, 0), 0.42, 0.75, 0.24)
 			if _dice.randf() < 0.4:
@@ -725,7 +739,7 @@ func aim_shot(n: Dictionary, look: String, at: Vector3, way: Vector3, p: Diction
 
 
 func drop_shot(n: Variant) -> void:
-	if n is Dictionary:
+	if n is Dictionary and n.kind != "":
 		bits.drop(n.kind, n.i)
 
 
@@ -741,6 +755,20 @@ func impact(look: String, at: Vector3, splash: float, p: Dictionary) -> void:
 			fire(ground, maxf(0.8, splash * 0.85), 1.1)
 			mark(STAIN, ground, maxf(0.8, splash), 5.0, Color("20140e"))
 			_scatter(ground, maxf(0.8, splash), 0.22, p.team)
+		"magic":
+			var col: Color = World.MAGIC[p.team]
+			var k := maxf(0.7, splash)
+			if Entity.ok(p.target):
+				_struck(p.target, at, way, 0.5, p.team)
+			if not _room(1.0, splash > 0.5):
+				return
+			puff(false, at, Vector3.ZERO, 0.35 * k, 1.0 * k, 0.2, Color(col.lightened(0.4), 0.85))
+			for i in 7 if crowd < 50 else 3:
+				puff(false, at, _around(3.4 * k, _dice.randf_range(0.5, 3.0)), 0.13, 0.03, 0.45, col.lightened(0.3), 7.0, 1.2)
+			glyph(STAR, at, 0.45 * k, 0.16, col.lightened(0.5))
+			if splash > 0.5:
+				mark(WAVE, ground, splash * 1.2, 0.3, Color(col, 0.7))
+				flash(at, col, 2.5, 0.8, 0.12)
 		"spear":
 			var on := Entity.ok(p.target)
 			if on:
@@ -1000,6 +1028,21 @@ func cue(item: String, at: Vector3, team: int) -> void:
 		"dice":
 			bits.toss("die", at + Vector3(0, 0.5, 0), _around(1.6, 7.0), 0.8, 2.0, 15.0, 0.5)
 			bits.toss("die", at + Vector3(0, 0.5, 0), _around(1.6, 8.0), 0.8, 2.0, 13.0, 0.5)
+		"cold":
+			mark(WAVE, p, 3.6, 0.6, Color("bfeaff"))
+			for i in 10:
+				puff(true, Vector3(at.x, 0.4, at.z) + _around(1.8, 0.2), _around(1.4, 0.8), 0.5, 1.2, 1.1, Color(0.86, 0.95, 1.0, 0.5))
+				glyph(TWINKLE, Vector3(at.x, 0.7, at.z) + _around(2.4, 0.6), 0.36, 0.8, Color("e4f8ff"), 0.0, Vector3(0, 0.7, 0), 0.03 * i)
+		"rousing":
+			glyph(PILLAR, Vector3(at.x, 2.8, at.z), 2.8, 0.7, Color(Color("ffb03a"), 0.6))
+			for i in 8:         # beer
+				puff(true, at + Vector3(0, 1.1, 0), _around(2.6, _dice.randf_range(2.0, 4.5)), 0.14, 0.05, 0.7, Color("fff2cc"), 11.0, 0.6)
+		"volley":
+			glyph(STAR, at + Vector3(0, 0.7, 0), 1.1, 0.3, Color("a8ffb0"))
+		"storm":
+			glyph(STAR, at + Vector3(0, 1.6, 0), 1.6, 0.4, Color("9fdcff"))
+			for i in 6:
+				glyph(TWINKLE, at + _around(0.9, 0.8), 0.4, 0.9, Color("bfe4ff"), 0.0, Vector3(0, 2.4, 0), 0.06 * i)
 		"contagion":
 			for i in 4:
 				glyph(TWINKLE, at + _around(0.6, 0.4), 0.24, 0.6, Color("ffe070"), 0.0, Vector3(0, 2.0, 0), 0.06 * i)

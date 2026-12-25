@@ -83,7 +83,7 @@ func _on_started(settings: Dictionary) -> void:
 	loading = true
 	_queue = []
 	if Net.in_charge():
-		main.start_run(clampi(int(settings.get("diff", 1)), 0, DB.DIFFICULTY.size() - 1))
+		main.start_run(clampi(int(settings.get("diff", 1)), 0, DB.DIFFICULTY.size() - 1), settings.get("cont") == true)
 
 
 func _on_ended(message: String) -> void:

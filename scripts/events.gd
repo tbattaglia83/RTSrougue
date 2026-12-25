@@ -23,9 +23,11 @@ extends RefCounted
 ##   FLAG at u8          a Victory Banner of this team
 ##   ROCKFALL at u8      a rock from the horn of command, delay in 1/50 s
 ##   CUE at u8 string u8   a legendary item or an ability does its work here: which one, and for which side
+##   CAST id             it raises its arms for a spell
+##   PING u8 at u8       a player points at a place: attack here, or help
 ##   ORDER u8 at         where a player sent something; everyone else sees their name there
 
-enum { NONE, SHOT, ROCKET, HEAL, DIED, TRACER, BURST, RING, CIRCLE, BEAM, TEXT, SOUND, SOUND_ALL, MESSAGE, ITEM, REFUSED, OVER, LEFT, HOMING, BUBBLE, FLAG, ORDER, CUE, ROCKFALL }
+enum { NONE, SHOT, ROCKET, HEAL, DIED, TRACER, BURST, RING, CIRCLE, BEAM, TEXT, SOUND, SOUND_ALL, MESSAGE, ITEM, REFUSED, OVER, LEFT, HOMING, BUBBLE, FLAG, ORDER, CUE, ROCKFALL, CAST, PING }
 
 static var SOUNDS: Array = Sfx.KINDS.keys()     # a sound travels as its number in here: every copy has the same table
 const PLENTY := 9000           # bytes waiting: from here on, no more things that are only pretty
@@ -176,6 +178,18 @@ func rockfall(p: Vector2, delay: float) -> void:
 		byte(delay * 50.0)
 
 
+func cast(id: int) -> void:
+	if start(CAST):
+		buf.put_u16(id)
+
+
+func ping(player: int, p: Vector2, i: int) -> void:
+	if start(PING, true):
+		buf.put_u8(player)
+		at(p)
+		buf.put_u8(i)
+
+
 func died(id: int) -> void:
 	if start(DIED, true):
 		buf.put_u16(id)
@@ -261,6 +275,14 @@ static func play(w: World, b: StreamPeerBuffer, n: int) -> bool:
 				var t: Variant = w.find(b.get_u16())
 				if a is Unit and t is Entity:
 					w.show_heal(a, t)
+			CAST:
+				var e: Variant = w.find(b.get_u16())
+				if e is Unit:
+					e.cast()
+			PING:
+				var who := b.get_u8()
+				var p := _at(b)
+				w.show_ping(who, p, b.get_u8() & 1)
 			DIED:
 				var e: Variant = w.find(b.get_u16())
 				if e is Entity:
