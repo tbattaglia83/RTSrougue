@@ -2518,7 +2518,7 @@ func _features() -> void:
 	# the hero flies along, also when it is dead at lift-off
 	await arena()
 	Run.hero = "marshal"
-	Run.hero_xp = 120.0
+	Run.hero_xp = Choices.HERO_XP[1] + 1.0
 	w.kill(w.place_building(DB.ENEMY, "great_hall", Vector2(90.5, 40.5)), null)
 	await next_stage()
 	ok("The hero comes along to the next land", w.hero() != null and Run.hero_level() == 3)
@@ -2629,7 +2629,7 @@ func _features() -> void:
 	SaveGame.path = "user://run_test.sav"
 	await arena()
 	Run.hero = "marshal"
-	Run.hero_xp = 120.0
+	Run.hero_xp = Choices.HERO_XP[1] + 1.0
 	Run.items = {scope = 2}
 	w.place_building(DB.PLAYER, "wall", World.START + Vector2(8.5, 0.5))
 	w.place_building(DB.PLAYER, "cottage", World.START + Vector2(-7.5, 5.5))

@@ -735,7 +735,7 @@ func _choices() -> void:
 func _news() -> void:
 	await table(2)
 	Run.hero = "marshal"
-	Run.hero_xp = 120.0
+	Run.hero_xp = Choices.HERO_XP[1] + 1.0
 	host.spawn_unit(DB.PLAYER, "marshal", host.nearest_free(World.START + Vector2(5, 4)))
 	host.spawn_unit(DB.PLAYER, "wizard", host.nearest_free(World.START + Vector2(7, 4)))
 	host.spawn_unit(DB.ENEMY, "shaman", host.nearest_free(World.START + Vector2(12, 4)))
