@@ -23,13 +23,13 @@ var _hint: Label
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var bg := ColorRect.new()
-	bg.color = Color(0.01, 0.015, 0.03, 0.8)
+	bg.color = UI.SHADE
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(bg)
 	var cc := CenterContainer.new()
 	cc.set_anchors_preset(Control.PRESET_FULL_RECT)
 	bg.add_child(cc)
-	var p := UI.panel(Color(0.04, 0.055, 0.09, 0.97), UI.ORANGE, 2, 16, 34)
+	var p := UI.board("panel")
 	cc.add_child(p)
 	_box = VBoxContainer.new()
 	_box.custom_minimum_size.x = 640
@@ -103,14 +103,16 @@ func _field(text: String, hint: String, size_: int, most: int) -> LineEdit:
 	e.add_theme_font_override("font", UI.bold)
 	e.add_theme_color_override("font_color", UI.TEXT)
 	e.add_theme_color_override("font_placeholder_color", Color(UI.DIM, 0.6))
-	e.add_theme_stylebox_override("normal", UI.box(Color(0.02, 0.03, 0.05, 1), UI.LINE, 1, 7, 9))
-	e.add_theme_stylebox_override("focus", UI.box(Color(0.02, 0.03, 0.05, 0), UI.ORANGE, 2, 7, 9))
+	e.add_theme_stylebox_override("normal", UI.box("inset"))
+	var lit := UI.box("inset")
+	lit.tint = Color(1.7, 1.5, 1.1)
+	e.add_theme_stylebox_override("focus", lit)
 	return e
 
 
 # --------------------------------------------------------------------- host or join
 func _make_door() -> void:
-	_box.add_child(UI.label("Play with friends", 44, UI.TEXT, true))
+	_box.add_child(UI.label("Play with friends", 46, UI.GOLD, true))
 	_box.add_child(UI.label("Up to three players share one base. One of you hosts and reads out a code.", 18, UI.DIM))
 	_space(6)
 	var who := _row()
@@ -121,7 +123,7 @@ func _make_door() -> void:
 	_name.custom_minimum_size.x = 280
 	who.add_child(_name)
 	_space(6)
-	var h := UI.button("Host a game", 24, UI.ORANGE, true)
+	var h := UI.button("Host a game", 24, "blue")
 	h.custom_minimum_size = Vector2(250, 58)
 	h.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	h.pressed.connect(func():
@@ -134,7 +136,7 @@ func _make_door() -> void:
 	_typed.custom_minimum_size = Vector2(250, 58)
 	_typed.text_submitted.connect(func(_t): _join())
 	j.add_child(_typed)
-	var b := UI.button("Join", 24, UI.GOLD)
+	var b := UI.button("Join", 24)
 	b.custom_minimum_size = Vector2(130, 58)
 	b.pressed.connect(_join)
 	j.add_child(b)
@@ -146,7 +148,7 @@ func _make_door() -> void:
 	_error.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_error.custom_minimum_size.y = 58
 	_box.add_child(_error)
-	var back := UI.button("Back", 19, UI.LINE)
+	var back := UI.button("Back", 19)
 	back.custom_minimum_size = Vector2(120, 46)
 	back.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	back.pressed.connect(_back)
@@ -168,7 +170,7 @@ func _join() -> void:
 func _make_joining() -> void:
 	_box.add_child(UI.label("Joining your friend's game...", 34, UI.TEXT, true))
 	_space(10)
-	var b := UI.button("Cancel", 19, UI.LINE)
+	var b := UI.button("Cancel", 19)
 	b.custom_minimum_size = Vector2(120, 46)
 	b.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	b.pressed.connect(_back)
@@ -187,7 +189,7 @@ func _make_room() -> void:
 		var h := _row(20)
 		_code = UI.label("", 92, UI.GOLD, true)
 		h.add_child(_code)
-		_copy = UI.button("Copy", 19, UI.LINE)
+		_copy = UI.button("Copy", 19)
 		_copy.custom_minimum_size = Vector2(110, 46)
 		_copy.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		_copy.pressed.connect(func():
@@ -200,7 +202,7 @@ func _make_room() -> void:
 		_box.add_child(UI.label("%s's game" % Net.name_of(1), 40, UI.TEXT, true))
 	_seats = []
 	for i in Net.MAX_PLAYERS:
-		var p := UI.panel(Color(0.07, 0.095, 0.145, 1), UI.LINE, 1, 7, 12)
+		var p := UI.board("inset")
 		var row := HBoxContainer.new()
 		p.add_child(row)
 		var who := UI.label("", 24, UI.TEXT, true)
@@ -214,13 +216,11 @@ func _make_room() -> void:
 	var d := _row(10)
 	if hosting:
 		for i in 3:
-			var b := UI.button(DB.DIFFICULTY[i].name, 20, UI.ORANGE)
+			var b := UI.button(DB.DIFFICULTY[i].name, 20)
 			b.toggle_mode = true
 			b.custom_minimum_size = Vector2(140, 46)
-			b.add_theme_stylebox_override("pressed", UI.box(UI.ORANGE, UI.ORANGE, 1, 7, 9))
-			b.add_theme_stylebox_override("hover_pressed", UI.box(UI.ORANGE, UI.ORANGE, 1, 7, 9))
-			b.add_theme_color_override("font_pressed_color", Color("10151f"))
-			b.add_theme_color_override("font_hover_pressed_color", Color("10151f"))
+			b.add_theme_stylebox_override("pressed", UI.box("btn_blue"))
+			b.add_theme_stylebox_override("hover_pressed", UIFrame.make("btn_blue", -1.0, "_hover"))
 			b.pressed.connect(func(): Net.choose({diff = i}))
 			d.add_child(b)
 			_difficulty.append(b)
@@ -232,11 +232,11 @@ func _make_room() -> void:
 	_box.add_child(_hint)
 	var foot := _row()
 	if hosting:
-		_start = UI.button("Start", 24, UI.ORANGE, true)
+		_start = UI.button("Start", 24, "blue")
 		_start.custom_minimum_size = Vector2(200, 58)
 		_start.pressed.connect(Net.start)
 		foot.add_child(_start)
-	var out := UI.button("Leave", 19, UI.LINE)
+	var out := UI.button("Leave", 19, "red")
 	out.custom_minimum_size = Vector2(120, 58 if hosting else 46)
 	out.pressed.connect(_back)
 	foot.add_child(out)

@@ -6,16 +6,16 @@ extends Node
 
 const STEP := 1.0 / 30.0
 const LIMIT := 900.0
-const FULL := {worker = 20, trooper = 35, mender = 6, crawler = 8, gunship = 5}
+const FULL := {villager = 20, crossbow = 35, friar = 6, wagon = 8, owl = 5}
 
-# items/hive: item counts. ore/flux: starting stock. fight = false leaves the army standing where it landed.
+# items/hive: item counts. gold/wood: starting stock. fight = false leaves the army standing where it landed.
 const SCENARIOS := {
-	good = {units = FULL, sentries = 6, makers = 4, items = 35, hive = 15, minutes = 35, ore = 1200, flux = 500, dodge = 0.7},
-	fair = {units = {worker = 16, trooper = 26, mender = 4, crawler = 5, gunship = 3}, sentries = 5, makers = 3, items = 25, hive = 15, minutes = 35, ore = 800, flux = 300, dodge = 0.6},
-	weak = {units = {worker = 12, trooper = 16, mender = 2, crawler = 2, gunship = 1}, sentries = 3, makers = 2, items = 14, hive = 18, minutes = 35, ore = 400, flux = 100, dodge = 0.5},
-	strong = {units = {worker = 24, trooper = 50, mender = 9, crawler = 12, gunship = 9}, sentries = 8, makers = 6, items = 55, hive = 12, minutes = 40, ore = 2500, flux = 1200, dodge = 0.8},
-	sentries = {units = {worker = 20}, sentries = 24, makers = 2, items = 35, hive = 15, minutes = 35, ore = 0, flux = 0, dodge = 0.0, fight = false},
-	still = {units = FULL, sentries = 6, makers = 4, items = 35, hive = 15, minutes = 35, ore = 1200, flux = 500, dodge = 0.0, fight = false},
+	good = {units = FULL, sentries = 6, makers = 4, items = 35, hive = 15, minutes = 35, gold = 1200, wood = 500, dodge = 0.7},
+	fair = {units = {villager = 16, crossbow = 26, friar = 4, wagon = 5, owl = 3}, sentries = 5, makers = 3, items = 25, hive = 15, minutes = 35, gold = 800, wood = 300, dodge = 0.6},
+	weak = {units = {villager = 12, crossbow = 16, friar = 2, wagon = 2, owl = 1}, sentries = 3, makers = 2, items = 14, hive = 18, minutes = 35, gold = 400, wood = 100, dodge = 0.5},
+	strong = {units = {villager = 24, crossbow = 50, friar = 9, wagon = 12, owl = 9}, sentries = 8, makers = 6, items = 55, hive = 12, minutes = 40, gold = 2500, wood = 1200, dodge = 0.8},
+	sentries = {units = {villager = 20}, sentries = 24, makers = 2, items = 35, hive = 15, minutes = 35, gold = 0, wood = 0, dodge = 0.0, fight = false},
+	still = {units = FULL, sentries = 6, makers = 4, items = 35, hive = 15, minutes = 35, gold = 1200, wood = 500, dodge = 0.0, fight = false},
 }
 
 var w: World
@@ -56,20 +56,20 @@ func setup(diff: int) -> void:
 	Run.reset(diff)
 	Run.stage = 6
 	Run.time = sc.minutes * 60.0
-	Run.ore = sc.ore
-	Run.flux = sc.flux
+	Run.gold = sc.gold
+	Run.wood = sc.wood
 	for i in sc.items:
 		Run.add_item(Run.roll_item(DB.CHESTS[["small", "small", "large"][i % 3] if i % 17 != 16 else "legend"].odds))
 	for i in sc.hive:
 		Run.add_item(Run.roll_item(DB.CHESTS["small" if i % 3 else "large"].odds), true)
 	var front := Vector2(1, -1).normalized()
-	var list := [{type = "core", off = Vector2.ZERO}]
+	var list := [{type = "keep", off = Vector2.ZERO}]
 	for i in sc.makers:
-		list.append({type = ["foundry", "airfield"][i / 4 % 2] if i % 4 == 3 else "barracks", off = Vector2.from_angle(-1.6 + i * 0.7) * 10.0})
+		list.append({type = ["siege_yard", "roost"][i / 4 % 2] if i % 4 == 3 else "barracks", off = Vector2.from_angle(-1.6 + i * 0.7) * 10.0})
 	for i in 14:
-		list.append({type = "habitat", off = Vector2(-9 + (i % 7) * 3, 9 + (i / 7) * 3)})
+		list.append({type = "cottage", off = Vector2(-9 + (i % 7) * 3, 9 + (i / 7) * 3)})
 	for i in sc.sentries:
-		list.append({type = "turret", off = front * 15.0 + front.orthogonal() * (i - sc.sentries * 0.5) * (2.6 if sc.sentries < 12 else 1.8)})
+		list.append({type = "watchtower", off = front * 15.0 + front.orthogonal() * (i - sc.sentries * 0.5) * (2.6 if sc.sentries < 12 else 1.8)})
 	for b in list:
 		b.hp = 1.0
 		b.progress = 1.0
@@ -148,7 +148,7 @@ func fight(name_: String, seed_: int, diff: int) -> Dictionary:
 					problems["%s stuck" % e.type] = e.pos
 	_count()
 	var secs := w.time - fight_from if fight_from >= 0 else 0.0
-	print("\n%s seed %d: %s after %d s of fighting (boss %d hp, %d%% left, closest to core %.0f)" % [name_, seed_,
+	print("\n%s seed %d: %s after %d s of fighting (boss %d hp, %d%% left, closest to keep %.0f)" % [name_, seed_,
 		"WON" if over[1] else ("LOST" if over[0] else "TIMEOUT"), roundi(secs), top_hp, roundi((0.0 if over[1] else end_boss) * 100), reach])
 	print("  phases: ", ", ".join(phases))
 	var parts := []
@@ -185,25 +185,25 @@ func _count() -> void:
 # ---------------------------------------------------------------- the player
 func _play() -> void:
 	for b in w.mine():
-		if b.is_building and b.ready_to_use() and b.queue.size() < 2 and b.d.has("trains") and b.type != "core":
+		if b.is_building and b.ready_to_use() and b.queue.size() < 2 and b.d.has("trains") and b.type != "keep":
 			b.rally = rally - Vector2(4, -4)
-			b.train(["trooper", "trooper", "mender"].pick_random() if b.type == "barracks" else b.d.trains.pick_random())
+			b.train(["crossbow", "crossbow", "friar"].pick_random() if b.type == "barracks" else b.d.trains.pick_random())
 	if not sc.get("fight", true):
 		return
 	var army := w.mine().filter(func(e): return not e.is_building and not e.is_worker())
 	var boss = w.boss
 	var up: bool = Entity.ok(boss)
 	var hot: bool = up and boss.pos.distance_to(rally) < 26.0 or up and w.main_core() and boss.dist_to(w.main_core()) < 24.0
-	var pods := w.ents.filter(func(e): return e.type == "pod" and not e.dead)
+	var drums := w.ents.filter(func(e): return e.type == "drum" and not e.dead)
 	if up:
 		for m in boss.pending:
 			if not m.has("born"):
 				m.born = w.time
 				m.noticed = {}
-	# four Rigs repair, the rest mine
+	# four Villagers repair, the rest mine
 	var hurt := w.mine().filter(func(e): return e.is_building and e.hp < e.max_hp * 0.7)
 	if not hurt.is_empty():
-		for r in w.mine("worker").slice(0, 4):
+		for r in w.mine("villager").slice(0, 4):
 			if r.order_kind() != "build":
 				r.give({k = "build", b = hurt.pick_random()})
 	for u in army:
@@ -213,7 +213,7 @@ func _play() -> void:
 			if u.pos.distance_to(rally) > 9.0 and u.order_kind() != "amove":
 				u.give({k = "amove", p = rally + Vector2.from_angle(randf() * TAU) * randf_range(0, 6)})
 			continue
-		_fight(u, boss, pods)
+		_fight(u, boss, drums)
 
 
 func _dodge(u: Unit, boss: Unit) -> bool:
@@ -242,31 +242,31 @@ func _dodge(u: Unit, boss: Unit) -> bool:
 	return false
 
 
-func _fight(u: Unit, boss: Unit, pods: Array) -> void:
+func _fight(u: Unit, boss: Unit, drums: Array) -> void:
 	var gap := u.dist_to(boss)
 	match u.type:
-		"trooper":
+		"crossbow":
 			if gap < 7.0 and u.hp > u.max_hp * 0.7:
 				u.use_ability()
-		"gunship":
+		"owl":
 			if gap < 9.0:
 				u.use_ability()
-		"mender":
+		"friar":
 			if w.near(u.pos, 6.0).filter(func(e): return e.team == DB.PLAYER and e.hp < e.max_hp * 0.8).size() > 2:
 				u.use_ability()
 			if u.order_kind() != "amove" or u.orders[0].p.distance_to(boss.pos) > 14.0:
 				u.give({k = "amove", p = boss.pos + (rally - boss.pos).normalized() * 9.0})
 			return
-		"crawler":
+		"wagon":
 			if not u.sieged and gap < 10.0 and u.ability_cd <= 0 and boss.pending.is_empty():
 				u.use_ability()
 			elif u.sieged and gap > 13.0:
 				u.toggle_siege()
 	var t: Entity = boss
-	for p in pods:
+	for p in drums:
 		if t == boss or u.pos.distance_to(p.pos) < u.pos.distance_to(t.pos):
 			t = p
-	if w.near(u.pos, 5.0).any(func(e): return e.team == DB.ENEMY and e != boss and e.type != "pod"):
+	if w.near(u.pos, 5.0).any(func(e): return e.team == DB.ENEMY and e != boss and e.type != "drum"):
 		if u.order_kind() != "amove":
 			u.give({k = "amove", p = boss.pos})
 	elif u.order_kind() != "attack" or u.orders[0].t != t:
@@ -293,7 +293,7 @@ func pictures(out: String) -> void:
 	b.hp = b.max_hp * 0.6
 	_steps(1.4)
 	await _snap(out + "/shell.png")
-	for p in b.pods.duplicate():
+	for p in b.drums.duplicate():
 		w.kill(p, null)
 	_steps(0.2)
 	b.stage_no = 3

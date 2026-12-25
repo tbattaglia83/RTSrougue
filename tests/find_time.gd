@@ -1,5 +1,5 @@
 extends Node
-## How long the hive takes to find the player, over some maps. Nobody plays; the Rigs just stand there.
+## How long the hive takes to find the player, over some maps. Nobody plays; the Villagers just stand there.
 ## godot --headless --fixed-fps 30 --path . res://tests/find_time.tscn -- <stage>
 func _ready() -> void:
 	Engine.max_fps = 0

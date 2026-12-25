@@ -112,7 +112,7 @@ func _play_stage() -> void:
 	w.cleared.connect(func(): _event("cleared", [0.3, 1.2, 2.5, 4.0]))
 	w.message.connect(func(t, _c):
 		print("  [%s] %s" % [_clock(w.time), t])
-		if t.begins_with("The hive is attacking"):
+		if t.begins_with("The orcs are attacking"):
 			_event("attack", [0.3, 1.5, 3.0])
 			for i in 5:
 				get_tree().create_timer(1.0 + 3.0 * i).timeout.connect(func():
@@ -120,8 +120,8 @@ func _play_stage() -> void:
 		elif t.contains("under attack"):
 			_go(w.under_attack_pos, 5.0)
 			_event("under_attack", [0.6, 1.8])
-		elif t.contains("Courier"):
-			_event("courier", [0.6, 2.0])
+		elif t.contains("Loot runner"):
+			_event("runner", [0.6, 2.0])
 		elif t.contains("ready"):
 			_event("ready", [0.3])
 		elif t.contains("destroyed"):
@@ -131,7 +131,6 @@ func _play_stage() -> void:
 	get_tree().create_timer(9.0).timeout.connect(main.hud.step_done.bind("mine"))
 	var n := 0
 	var next := gap
-	var money := 0
 	var left := 0
 	while result == "":
 		await get_tree().physics_frame
@@ -151,7 +150,7 @@ func _play_stage() -> void:
 		if w.phase == World.Phase.LIFTOFF and n % 24 == 5:
 			await _snap("liftoff")
 		if n == 1300:       # what a button says when the pointer rests on it
-			main.controls.select(w.mine("worker").slice(0, 1))
+			main.controls.select(w.mine("villager").slice(0, 1))
 			_go(World.START, 3.0)
 			await _wait(0.4)
 			main.hud._slots[2].mouse_entered.emit()
@@ -160,9 +159,6 @@ func _play_stage() -> void:
 			main.hud._drop_tip()
 		if lose and w.time > 100 and w.phase == World.Phase.PLAY:
 			w.hit(w.main_core(), 1e6, null)
-		if Run.credits > money and is_instance_valid(main.hud):
-			main.hud.step_done("sell")
-		money = Run.credits
 		look_t -= dt
 		var c: Controls = main.controls
 		if w.phase in [World.Phase.PLAY, World.Phase.CLEARED]:
@@ -193,6 +189,6 @@ func _direct() -> void:
 			c.select(men)
 	else:
 		_go(World.START + Vector2(5, -3), 2.0, 34.0)
-		var bs := w.mine("barracks") if w.has_ready("barracks") and int(w.time / 12) % 2 else w.mine("worker").slice(0, 1) if int(w.time / 6) % 2 else w.mine("core")
+		var bs := w.mine("barracks") if w.has_ready("barracks") and int(w.time / 12) % 2 else w.mine("villager").slice(0, 1) if int(w.time / 6) % 2 else w.mine("keep")
 		if c.sel != bs:
 			c.select(bs)

@@ -1,0 +1,21 @@
+{
+	"scale": 0.7,
+	"loops": [
+		"idle",
+		"walk",
+		"charge"
+	],
+	"hit": {
+		"attack": 0.75,
+		"stomp": 0.86,
+		"fire": 0.42
+	},
+	"stride": 0.99,
+	"points": {
+		"fire": [
+			-0.0,
+			5.09,
+			1.53
+		]
+	}
+}

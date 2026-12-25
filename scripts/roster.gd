@@ -7,7 +7,7 @@ var _shown := ""
 
 
 func _init() -> void:
-	add_theme_stylebox_override("panel", UI.box())
+	add_theme_stylebox_override("panel", UI.box("tab"))
 	_rows = VBoxContainer.new()
 	_rows.add_theme_constant_override("separation", 2)
 	add_child(_rows)
@@ -39,4 +39,4 @@ func _process(_delta: float) -> void:
 			row.add_child(UI.label("you", 15, UI.DIM))
 		_rows.add_child(row)
 	if code != "":
-		_rows.add_child(UI.label("Code to join: %s" % code, 15, UI.DIM))
+		_rows.add_child(UI.label("Code to join: %s" % code, 17, UI.DIM))

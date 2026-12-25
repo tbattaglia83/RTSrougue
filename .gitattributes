@@ -4,3 +4,5 @@
 *.ogg binary
 *.wav binary
 *.png binary
+*.jpg binary
+*.webp binary

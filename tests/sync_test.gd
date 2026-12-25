@@ -40,7 +40,7 @@ func _ready() -> void:
 			seed(int(a.trim_prefix("seed=")))
 		elif not "=" in a:
 			only.append(a)
-	for s in ["maps", "strangers", "votes", "damaged", "fight", "items", "boss", "screen"]:
+	for s in ["maps", "strangers", "votes", "choices", "damaged", "fight", "items", "boss", "screen"]:
 		if only.is_empty() or s in only:
 			print("== ", s)
 			var before := errors.list.size()
@@ -200,7 +200,7 @@ func table(stage: int, diff := 1) -> void:
 	for n in names_in_run():
 		var v: Variant = Run.get(n)
 		others[n] = v.duplicate(true) if v is Dictionary or v is Array else v
-	others.merge({me = 1, hosting = false, ore = 9999, credits = -5, items = {scope = 7}, stage = 3, difficulty = 0, time = 5000.0, kills = 77}, true)
+	others.merge({me = 1, hosting = false, gold = 9999, items = {scope = 7}, stage = 3, difficulty = 0, time = 5000.0, kills = 77}, true)
 	new_host()
 	new_guest(Snapshot.full(host))
 
@@ -249,11 +249,11 @@ func differences() -> Array:
 	var out := []
 	var say := func(t: String) -> void: out.append("%.1f s: %s" % [host.time, t])
 	var g: Dictionary = others
-	for k in ["ore", "flux", "credits", "kills", "chests", "enemy_chests", "stage", "difficulty", "items", "enemy_items", "research", "uplinks"]:
+	for k in ["gold", "wood", "kills", "chests", "enemy_chests", "stage", "difficulty", "items", "enemy_items", "research", "beacons"]:
 		if Run.get(k) != g[k]:
 			say.call("Run.%s is %s, not %s" % [k, g[k], Run.get(k)])
-	if absf(Run.time - g.time) > 0.01 or absf(Run.market.ore - g.market.ore) > 0.001:
-		say.call("run time or prices")
+	if absf(Run.time - g.time) > 0.01:
+		say.call("run time")
 	if host.phase != guest.phase or absf(host.phase_t - guest.phase_t) > 0.01 or absf(host.ai.wave_t - guest.ai.wave_t) > 0.01:
 		say.call("phase %d, not %d" % [guest.phase, host.phase])
 	if host.ents.size() != guest.ents.size():
@@ -276,8 +276,8 @@ func differences() -> Array:
 				say.call("%s %d: progress, queue or rally" % [e.type, e.id])
 		else:
 			var idle: bool = e.orders.is_empty() == o.orders.is_empty() or e.team == DB.ENEMY
-			if not idle or o.cargo != e.cargo or (e.type != "boss" and o.sieged != e.sieged) or o.moving != e.moving or absf(angle_difference(o.facing, e.facing)) > 0.03 \
-					or (e.team == DB.PLAYER and absf(o.ability_cd - e.ability_cd) > 0.1) or o.carried_credits != e.carried_credits:
+			if not idle or o.cargo != e.cargo or o.inside != e.inside or (e.type != "boss" and o.sieged != e.sieged) or o.moving != e.moving or absf(angle_difference(o.facing, e.facing)) > 0.03 \
+					or (e.team == DB.PLAYER and absf(o.ability_cd - e.ability_cd) > 0.1) or (o.carried_credits != e.carried_credits and (e.type == "runner" or e.champ != "")):
 				say.call("%s %d: orders, cargo, facing or ability" % [e.type, e.id])
 			if e is Boss and absf(e.shell_t - o.shell_t) > 0.11:
 				say.call("boss shell")
@@ -285,6 +285,16 @@ func differences() -> Array:
 	ores[1].sort()
 	if ores[0] != ores[1]:
 		say.call("resource nodes")
+	if host.ents.any(func(e): return not e.is_building and guest.find(e.id) is Unit and (guest.find(e.id).champ != e.champ or guest.find(e.id).title() != e.title())):
+		say.call("champions")
+	var lying := func(x: World) -> Array:
+		var l := x.finds.map(func(f): return [f.id, f.kind, f.known, f.met, f.goods])
+		l.sort()
+		return l
+	if lying.call(host) != lying.call(guest):
+		say.call("things to find")
+	if [host.offers, host.offer_pick, host.learn, host.twist] != [guest.offers, guest.offer_pick, guest.learn, guest.twist] or Run.horns != g.horns:
+		say.call("choices")
 	if host.chests.map(func(c): return [c.id, c.tier, c.cost, c.known]) != guest.chests.map(func(c): return [c.id, c.tier, c.cost, c.known]):
 		say.call("chests")
 	var solid := 0
@@ -339,27 +349,25 @@ func _fight() -> void:
 	ok("Landing and first mining", bad.is_empty() and guest.phase == World.Phase.PLAY, str(bad.slice(0, 4)))
 
 	# the guest plays: every order starts in the guest's world, with the guest's numbers
-	Run.ore = 2000
-	Run.flux = 900
-	Run.credits = 200
+	Run.gold = 2000
+	Run.wood = 900
 	bad = await play(1.0)
-	var rigs := guest.mine("worker").map(func(u): return u.id)
-	guest_orders([{k = "sell", r = "ore", n = 50},
-		{k = "train", u = [guest.main_core().id], b = "worker", n = 3},
+	var rigs := guest.mine("villager").map(func(u): return u.id)
+	guest_orders([{k = "train", u = [guest.main_core().id], b = "villager", n = 3},
 		{k = "rally", u = [guest.main_core().id], x = 40.0, y = 90.0, t = 0},
-		{k = "build", u = rigs, b = "habitat", x = guest_spot("habitat").x, y = guest_spot("habitat").y, q = 0},
+		{k = "build", u = rigs, b = "cottage", x = guest_spot("cottage").x, y = guest_spot("cottage").y, q = 0},
 		{k = "smart", u = rigs.slice(1, 3), x = 50.0, y = 100.0, t = 0, q = 0}])
 	bad.append_array(await play(0.5))
-	ok("A guest's orders work", host.main_core().queue.size() == 3 and host.main_core().rally == Vector2(40, 90) and host.mine("habitat").size() == 1
-			and host.find(rigs[1]).order_kind() == "move" and Run.credits > 200, "%s" % [said[1]])
+	ok("A guest's orders work", host.main_core().queue.size() == 3 and host.main_core().rally == Vector2(40, 90) and host.mine("cottage").size() == 1
+			and host.find(rigs[1]).order_kind() == "move", "%s" % [said[1]])
 	bad.append_array(await play(30.0))
-	ok("Building and training look the same", bad.is_empty() and guest.has_ready("habitat"), str(bad.slice(0, 4)))
+	ok("Building and training look the same", bad.is_empty() and guest.has_ready("cottage"), str(bad.slice(0, 4)))
 
 	# a chest, bought by the guest
 	var ch: Chest = host.chests[0]
 	ch.known = true
-	Run.credits = 500
-	var men := army(DB.PLAYER, ch.pos + Vector2(3, 0), 1, ["trooper"])
+	Run.gold = 900
+	var men := army(DB.PLAYER, ch.pos + Vector2(3, 0), 1, ["crossbow"])
 	await play(0.3)
 	guest_orders([{k = "smart", u = [men[0].id], x = ch.pos.x, y = ch.pos.y, t = ch.id, q = 0}])
 	bad = await play(4.0)
@@ -369,8 +377,8 @@ func _fight() -> void:
 	Run.items = {twin_barrels = 1, arc_coil = 2, cluster = 1, volatile = 1, second_wind = 1, orbital = 1, plating = 2, leech = 1}
 	Run.enemy_items = {plating = 2, glands = 1, dressing = 1}
 	Run.items_changed.emit()
-	army(DB.PLAYER, C - Vector2(20, 5), 100, ["trooper", "trooper", "trooper", "mender", "crawler", "gunship"])
-	for u in army(DB.ENEMY, C + Vector2(5, -5), 140, ["skitter", "skitter", "spitter", "brute", "wasp"]):
+	army(DB.PLAYER, C - Vector2(20, 5), 100, ["crossbow", "crossbow", "crossbow", "friar", "wagon", "owl"])
+	for u in army(DB.ENEMY, C + Vector2(5, -5), 140, ["goblin", "goblin", "potter", "tusker", "vulture"]):
 		u.give({k = "amove", p = C - Vector2(14, 0)})
 	bad = await play(45.0, stir)
 	ok("45 s of battle, compared once every 4 s", bad.is_empty(), "%d differences %s" % [bad.size(), bad.slice(0, 5)])
@@ -403,7 +411,7 @@ func _fight() -> void:
 	said = [[], []]
 	host.events.open()
 	for e in host.ents.duplicate():
-		if Entity.ok(e) and e.team == DB.ENEMY and e.type in ["heart", "spawner"]:
+		if Entity.ok(e) and e.team == DB.ENEMY and e.type in ["great_hall", "war_tent"]:
 			host.kill(e, null)
 	host.events.close()
 	bad = await play(1.0)
@@ -434,7 +442,7 @@ func _fight() -> void:
 	# losing
 	said = [[], []]
 	host.events.open()
-	for b in host.mine("core"):
+	for b in host.mine("keep"):
 		host.kill(b, null)
 	host.events.close()
 	var end := Snapshot.update(host)
@@ -449,27 +457,27 @@ func _items() -> void:
 	ok("The item list travels whole", Snapshot.item_ids() == DB.ITEMS.keys(), "%d ids" % Snapshot.item_ids().size())
 	await table(2)
 	await play(4.0)
-	var core := host.main_core().pos
-	var shop := host.place_building(DB.PLAYER, "workshop", host.find_spot("workshop", core + Vector2(8, -6)))
-	for t in ["barracks", "airfield", "uplink", "mortar", "mortar", "turret", "turret"]:
-		host.place_building(DB.PLAYER, t, host.find_spot(t, core + Vector2(6, 6)))
-	Run.ore = 3000
-	Run.flux = 3000
+	var keep := host.main_core().pos
+	var shop := host.place_building(DB.PLAYER, "smithy", host.find_spot("smithy", keep + Vector2(8, -6)))
+	for t in ["barracks", "roost", "beacon", "catapult", "catapult", "watchtower", "watchtower"]:
+		host.place_building(DB.PLAYER, t, host.find_spot(t, keep + Vector2(6, 6)))
+	Run.gold = 3000
+	Run.wood = 3000
 	var bad: Array = await play(1.0)
-	ok("New buildings arrive", bad.is_empty() and others.uplinks == 1 and guest.mine("mortar").size() == 2, str(bad.slice(0, 4)))
-	guest_orders([{k = "train", u = [shop.id], b = "trooper_arms_1", n = 1}])
+	ok("New buildings arrive", bad.is_empty() and others.beacons == 1 and guest.mine("catapult").size() == 2, str(bad.slice(0, 4)))
+	guest_orders([{k = "train", u = [shop.id], b = "crossbow_arms_1", n = 1}])
 	bad = await play(1.0)
-	ok("A guest orders research", shop.queue == ["trooper_arms_1"] and guest.find(shop.id).queue == ["trooper_arms_1"] and bad.is_empty(), "%s %s" % [shop.queue, bad.slice(0, 3)])
-	guest_orders([{k = "train", u = [shop.id], b = "trooper_arms_3", n = 1}])
+	ok("A guest orders research", shop.queue == ["crossbow_arms_1"] and guest.find(shop.id).queue == ["crossbow_arms_1"] and bad.is_empty(), "%s %s" % [shop.queue, bad.slice(0, 3)])
+	guest_orders([{k = "train", u = [shop.id], b = "crossbow_arms_3", n = 1}])
 	await play(0.5)
 	ok("But not a level whose turn it isn't", shop.queue.size() == 1 and said[1].any(func(t): return t.begins_with("refused Already")), str(said[1].slice(-2)))
-	bad = await play(DB.RESEARCH.trooper_arms_1.time)
-	ok("Finished research counts for both", Run.research.has("trooper_arms_1") and others.research == Run.research
-			and is_equal_approx(guest.stats[0].trooper.dmg, host.stats[0].trooper.dmg) and guest.stats[0].trooper.dmg > DB.UNITS.trooper.dmg and bad.is_empty(), str(bad.slice(0, 3)))
+	bad = await play(DB.RESEARCH.crossbow_arms_1.time)
+	ok("Finished research counts for both", Run.research.has("crossbow_arms_1") and others.research == Run.research
+			and is_equal_approx(guest.stats[0].crossbow.dmg, host.stats[0].crossbow.dmg) and guest.stats[0].crossbow.dmg > DB.UNITS.crossbow.dmg and bad.is_empty(), str(bad.slice(0, 3)))
 
 	# effects that guests have to draw by themselves
 	host.events.open()
-	var foe := host.spawn_unit(DB.ENEMY, "brute", C)
+	var foe := host.spawn_unit(DB.ENEMY, "tusker", C)
 	host.homing("missile", Vector3(C.x - 9, 1, C.y), DB.PLAYER, foe, 1.0)
 	host.homing("dagger", Vector3(C.x - 9, 1, C.y), DB.PLAYER, foe, 1.0, null, 1.0)
 	host._plant_flag(DB.ENEMY, C)
@@ -479,16 +487,16 @@ func _items() -> void:
 	var tags := {}
 	await play(0.4, func(_i): for p in guest.projectiles: tags[p.tag] = p.team)
 	ok("Guests see missiles and daggers", tags.get("missile") == 0 and tags.get("dagger") == 0, str(tags))
-	ok("Guests see Rally Flags", guest._flags.size() == 1 and guest._flags[0].team == DB.ENEMY and guest._flags[0].p.distance_to(C) < 0.02)
-	ok("Guests hear of Panic Shutters", said[1].any(func(t): return "Panic Shutters" in t))
+	ok("Guests see Victory Banners", guest._flags.size() == 1 and guest._flags[0].team == DB.ENEMY and guest._flags[0].p.distance_to(C) < 0.02)
+	ok("Guests hear of Bolted Doors", said[1].any(func(t): return "Bolted Doors" in t))
 
 	# everything at once, on both sides
 	for id in DB.ITEMS:
 		Run.items[id] = 1
 		Run.enemy_items[id] = 1
 	Run.items_changed.emit()
-	army(DB.PLAYER, C - Vector2(20, 5), 70, ["trooper", "trooper", "trooper", "mender", "crawler", "gunship"])
-	for u in army(DB.ENEMY, C + Vector2(5, -5), 90, ["skitter", "skitter", "spitter", "brute", "wasp"]):
+	army(DB.PLAYER, C - Vector2(20, 5), 70, ["crossbow", "crossbow", "crossbow", "friar", "wagon", "owl"])
+	for u in army(DB.ENEMY, C + Vector2(5, -5), 90, ["goblin", "goblin", "potter", "tusker", "vulture"]):
 		u.give({k = "amove", p = C - Vector2(14, 0)})
 	sizes = []
 	var ghosts := [0, 0]
@@ -497,7 +505,7 @@ func _items() -> void:
 		for w in 2:
 			ghosts[w] = maxi(ghosts[w], [host, guest][w].ents.filter(func(e): return e.summon).size()), 15)
 	ok("40 s of battle with every item on both sides", bad.is_empty(), "%d differences %s" % [bad.size(), bad.slice(0, 5)])
-	ok("Ghosts and Guard Dogs show on both", ghosts[0] > 0 and ghosts[1] > 0, str(ghosts))
+	ok("Ghosts and Flat-Packed Towers show on both", ghosts[0] > 0 and ghosts[1] > 0, str(ghosts))
 	ok("Veteran ranks travel", host.stats_vets[0].size() > 0 and others.veterans == host.stats_vets, str(others.veterans))
 	report("All items")
 	new_guest(Snapshot.full(host))
@@ -528,11 +536,10 @@ func guest_spot(type: String) -> Vector2:
 func stir(i: int) -> void:
 	if i % 20 != 0:
 		return
-	var core := host.main_core()
-	core.hp = core.max_hp
-	Run.ore += 200
-	Run.flux += 80
-	Run.credits += 30
+	var keep := host.main_core()
+	keep.hp = keep.max_hp
+	Run.gold += 200
+	Run.wood += 80
 	var mine := guest.mine().filter(func(e): return not e.is_building and not e.is_worker())
 	mine.shuffle()
 	var some := mine.slice(0, 25).map(func(e): return e.id)
@@ -545,8 +552,8 @@ func stir(i: int) -> void:
 		[{k = "ability", u = some, a = ["overdrive", "pulse", "siege", "barrage"].pick_random()}],
 		[{k = "hold", u = some}],
 		[{k = "stop", u = some}],
-		[{k = "train", u = guest.mine().filter(func(e): return e.is_building).map(func(e): return e.id), b = ["worker", "trooper", "crawler"].pick_random(), n = 2}],
-		[{k = "build", u = guest.mine("worker").map(func(e): return e.id), b = "habitat", x = at.x, y = World.START.y + randf_range(-9, 9), q = 1}],
+		[{k = "train", u = guest.mine().filter(func(e): return e.is_building).map(func(e): return e.id), b = ["villager", "crossbow", "wagon"].pick_random(), n = 2}],
+		[{k = "build", u = guest.mine("villager").map(func(e): return e.id), b = "cottage", x = at.x, y = World.START.y + randf_range(-9, 9), q = 1}],
 	].pick_random())
 	if randf() < 0.3:
 		for u in host.ai.army():
@@ -561,7 +568,7 @@ func _boss() -> void:
 	said = [[], []]
 	Run.time = 1500.0
 	Run.add_item("scope")
-	army(DB.PLAYER, Vector2(76, 50), 90, ["trooper", "trooper", "crawler", "mender", "gunship"])
+	army(DB.PLAYER, Vector2(76, 50), 90, ["crossbow", "crossbow", "wagon", "friar", "owl"])
 	host.events.open()
 	host.ai.wake_boss()
 	host.events.close()
@@ -570,7 +577,7 @@ func _boss() -> void:
 	ok("The boss arrives", Entity.ok(guest.boss) and "boss" in said[1] and guest.boss.id == host.boss.id)
 	host.boss.hp = host.boss.max_hp * 0.6
 	bad.append_array(await play(6.0, func(i): if i % 60 == 0: _charge_boss()))
-	ok("Its shell closes for the guest too", host.boss.shell_t > 0 and guest.boss.shell_t > 0 and guest.ents.any(func(e): return e.type == "pod"))
+	ok("Its shell closes for the guest too", host.boss.shell_t > 0 and guest.boss.shell_t > 0 and guest.ents.any(func(e): return e.type == "drum"))
 	bad.append_array(await play(25.0, func(i): if i % 60 == 0: _charge_boss()))
 	ok("A minute with the boss", bad.is_empty(), "%d differences %s" % [bad.size(), bad.slice(0, 4)])
 	report("Boss")
@@ -594,94 +601,129 @@ func _charge_boss() -> void:
 
 # --------------------------------------------------------------------- strangers
 func junk() -> Variant:
-	return [null, true, -1, 0, 1, 3, 999999999, 1 << 62, NAN, INF, -INF, 1.5, 2.0, "", "core", "heart", "worker", "ore", "smart", [], [1, 2], [[1], {}, null, "x", NAN], {}, {k = 1},
+	return [null, true, -1, 0, 1, 3, 999999999, 1 << 62, NAN, INF, -INF, 1.5, 2.0, "", "keep", "great_hall", "villager", "gold", "smart", [], [1, 2], [[1], {}, null, "x", NAN], {}, {k = 1},
 		Vector2(3, 3), host.main_core().id, [host.main_core().id], host.mine().map(func(e): return e.id), host.ents.map(func(e): return e.id), host, range(5000)].pick_random()
 
 
 func _strangers() -> void:
 	await table(1)
 	await play(4.0)
-	Run.ore = 1000
-	Run.flux = 500
+	Run.gold = 1000
+	Run.wood = 500
 	# nothing but rubbish
-	var before := [Run.ore, Run.flux, Run.credits, host.ents.size(), host.phase]
+	var before := [Run.gold, Run.wood, host.ents.size(), host.phase]
 	var rich := 0
 	for i in 20000:
-		var cmd := {k = ["smart", "attack", "stop", "hold", "ability", "build", "rally", "train", "untrain", "cancel", "sell", "lift", "nonsense", junk()].pick_random()}
-		for key in ["u", "x", "y", "t", "q", "b", "a", "n", "r", "on"]:
+		var cmd := {k = ["smart", "attack", "stop", "hold", "ability", "build", "rally", "train", "untrain", "cancel", "sell", "lift", "fly", "learn", "horn", "trade", "nonsense", junk()].pick_random()}
+		for key in ["u", "x", "y", "t", "q", "b", "a", "n", "r", "on", "i", "p"]:
 			if randf() < 0.6 and cmd.size() < 8:
 				cmd[key] = junk()
 		host.command([1, 2, 0, 7, -1].pick_random(), cmd if randf() < 0.95 else junk())
-		if Run.ore < 0 or Run.flux < 0:
+		if Run.gold < 0 or Run.wood < 0:
 			rich += 1
 		if i % 500 == 0:
 			host._physics_process(DT)
 			for e in host.ents:
 				if not e.pos.is_finite():
 					rich += 1
-	ok("20000 nonsense orders do no harm", rich == 0 and host.phase == World.Phase.PLAY, str([before, Run.ore, host.ents.size()]))
+	ok("20000 nonsense orders do no harm", rich == 0 and host.phase == World.Phase.PLAY, str([before, Run.gold, host.ents.size()]))
 	Snapshot.unpack_command(PackedByteArray([1, 2, 3]))
 	ok("Damaged order bytes are refused", not host.command(1, Snapshot.unpack_command(PackedByteArray([1, 2, 3]))))
 
 	await table(1)
 	await play(4.0)
-	var core := host.main_core()
-	var rig: Unit = host.mine("worker")[0]
+	var keep := host.main_core()
+	var rig: Unit = host.mine("villager")[0]
 	var foe: Entity = host.ents.filter(func(e): return e.team == DB.ENEMY and not e.is_building)[0]
-	var heart: Entity = host.ents.filter(func(e): return e.type == "heart")[0]
+	var great_hall: Entity = host.ents.filter(func(e): return e.type == "great_hall")[0]
 	var spot := host.find_spot("barracks", World.START + Vector2(9, -5))
 	var no := func(what: String, cmd: Variant, player := 1) -> void:
-		var was := [Run.ore, Run.flux, Run.credits, host.ents.size(), rig.orders.duplicate(), foe.orders.duplicate(), core.queue.duplicate(), core.rally]
+		var was := [Run.gold, Run.wood, host.ents.size(), rig.orders.duplicate(), foe.orders.duplicate(), keep.queue.duplicate(), keep.rally]
 		var got := host.command(player, cmd)
-		ok("Refused: " + what, not got and was == [Run.ore, Run.flux, Run.credits, host.ents.size(), rig.orders, foe.orders, core.queue, core.rally])
-	Run.ore = 1000
-	Run.flux = 500
-	no.call("a player who isn't here", {k = "sell", r = "ore", n = 10}, 5)
+		ok("Refused: " + what, not got and was == [Run.gold, Run.wood, host.ents.size(), rig.orders, foe.orders, keep.queue, keep.rally])
+	Run.gold = 1000
+	Run.wood = 500
+	no.call("a player who isn't here", {k = "train", u = [keep.id], b = "villager", n = 1}, 5)
 	no.call("orders to the hive's units", {k = "smart", u = [foe.id], x = 50, y = 50, t = 0, q = 0})
-	no.call("a target nobody has seen", {k = "smart", u = [rig.id], x = 50, y = 50, t = heart.id, q = 0})
+	no.call("a target nobody has seen", {k = "smart", u = [rig.id], x = 50, y = 50, t = great_hall.id, q = 0})
 	no.call("a target that doesn't exist", {k = "smart", u = [rig.id], x = 50, y = 50, t = 60000, q = 0})
 	no.call("a place that is no number", {k = "smart", u = [rig.id], x = NAN, y = 50, t = 0, q = 0})
 	no.call("a place far away", {k = "smart", u = [rig.id], x = 1e30, y = 50, t = 0, q = 0})
-	no.call("training a Trooper in a Core", {k = "train", u = [core.id], b = "trooper", n = 1})
-	no.call("training minus one Rig", {k = "train", u = [core.id], b = "worker", n = -1})
-	no.call("building a Hive Heart", {k = "build", u = [rig.id], b = "heart", x = spot.x, y = spot.y, q = 0})
-	no.call("a Foundry without a Barracks", {k = "build", u = [rig.id], b = "foundry", x = spot.x, y = spot.y, q = 0})
-	no.call("building on the Core", {k = "build", u = [rig.id], b = "barracks", x = core.pos.x, y = core.pos.y, q = 0})
-	no.call("a building as builder", {k = "build", u = [core.id], b = "barracks", x = spot.x, y = spot.y, q = 0})
-	no.call("selling a negative amount", {k = "sell", r = "ore", n = -50})
-	no.call("buying a negative amount of ore", {k = "buy_ore", n = -50})
-	no.call("selling credits", {k = "sell", r = "credits", n = 50})
+	no.call("training a Crossbowman in a Keep", {k = "train", u = [keep.id], b = "crossbow", n = 1})
+	no.call("training minus one Villager", {k = "train", u = [keep.id], b = "villager", n = -1})
+	no.call("building a Great hall", {k = "build", u = [rig.id], b = "great_hall", x = spot.x, y = spot.y, q = 0})
+	no.call("a Siege yard without a Barracks", {k = "build", u = [rig.id], b = "siege_yard", x = spot.x, y = spot.y, q = 0})
+	no.call("building on the Keep", {k = "build", u = [rig.id], b = "barracks", x = keep.pos.x, y = keep.pos.y, q = 0})
+	no.call("a building as builder", {k = "build", u = [keep.id], b = "barracks", x = spot.x, y = spot.y, q = 0})
+	no.call("selling, which nobody does any more", {k = "sell", r = "gold", n = 50})
 	no.call("an ability the unit lacks", {k = "ability", u = [rig.id], a = "siege"})
-	no.call("cancelling a finished building", {k = "cancel", u = [core.id]})
+	no.call("cancelling a finished building", {k = "cancel", u = [keep.id]})
 	no.call("lifting off too early", {k = "lift"}, 0)
-	Run.ore = 10
-	no.call("building without ore", {k = "build", u = [rig.id], b = "barracks", x = spot.x, y = spot.y, q = 0})
-	no.call("training without ore", {k = "train", u = [core.id], b = "worker", n = 1})
-	ok("The reason is given", host.why == "Not enough ore", host.why)
-	Run.ore = 1000
-	ok("The same with ore, sent as JSON", host.command(1, JSON.parse_string(JSON.stringify({k = "build", u = [rig.id], b = "barracks", x = spot.x, y = spot.y, q = 0})))
+	Run.gold = 10
+	no.call("building without gold", {k = "build", u = [rig.id], b = "barracks", x = spot.x, y = spot.y, q = 0})
+	no.call("training without gold", {k = "train", u = [keep.id], b = "villager", n = 1})
+	ok("The reason is given", host.why == "Not enough gold", host.why)
+	Run.gold = 1000
+	ok("The same with gold, sent as JSON", host.command(1, JSON.parse_string(JSON.stringify({k = "build", u = [rig.id], b = "barracks", x = spot.x, y = spot.y, q = 0})))
 			and host.mine("barracks").size() == 1 and rig.order_kind() == "build")
 	for i in 100:
 		host.command(1, {k = "smart", u = [rig.id], x = 50, y = 90, t = 0, q = 1})
 	ok("A unit remembers only so many orders", rig.orders.size() <= Commands.MAX_QUEUE, str(rig.orders.size()))
 	var half: Building = host.mine("barracks")[0]
 	ok("Cancelling a foundation", host.command(2, {k = "cancel", u = [half.id]}) and not Entity.ok(half) and host.find(half.id if is_instance_valid(half) else 0) == null)
-	ok("Anyone trains, anyone takes it back", host.command(1, {k = "train", u = [core.id], b = "worker", n = 2}) and core.queue.size() == 2 and host.command(2, {k = "untrain", u = [core.id]}) and core.queue.size() == 1)
+	ok("Anyone trains, anyone takes it back", host.command(1, {k = "train", u = [keep.id], b = "villager", n = 2}) and keep.queue.size() == 2 and host.command(2, {k = "untrain", u = [keep.id]}) and keep.queue.size() == 1)
 	# a refusal finds its way back to the player who asked, and only to him
 	said = [[], []]
-	guest_orders([{k = "train", u = [core.id], b = "worker", n = 1}])
-	Run.ore = 0
+	guest_orders([{k = "train", u = [keep.id], b = "villager", n = 1}])
+	Run.gold = 0
 	await play(0.5)
-	ok("The guest is told why", "refused Not enough ore" in said[1], str(said[1]))
+	ok("The guest is told why", "refused Not enough gold" in said[1], str(said[1]))
 	said = [[], []]
-	host.command(2, {k = "sell", r = "ore", n = 10})
-	Run.ore = 0
-	host.command(2, {k = "train", u = [core.id], b = "worker", n = 1})
+	host.command(2, {k = "train", u = [keep.id], b = "villager", n = 1})
 	await play(0.5)
 	ok("But not about other people's orders", not said[1].any(func(t): return t.begins_with("refused")), str(said[1]))
 
 
 # ------------------------------------------------------------- votes and pausing
+func _choices() -> void:
+	await table(2)
+	var bad: Array = await play(4.0)
+	ok("The choice of a horn arrives", bad.is_empty() and guest.learn == Choices.FIRST_HORNS, str(bad.slice(0, 4)))
+	guest_orders([{k = "learn", p = "arms"}])
+	bad = await play(0.6)
+	ok("One guest alone doesn't choose it", Run.horns.is_empty() and bad.is_empty(), str(bad.slice(0, 4)))
+	host.command(2, {k = "learn", p = "rocks"})
+	ok("Two who disagree don't either", Run.horns.is_empty())
+	host.command(2, {k = "learn", p = "arms"})
+	ok("Two of three do", Run.horns == ["arms"])
+	host.command(0, {k = "horn", i = 0, x = World.START.x + 6, y = World.START.y - 6})
+	var f := host.add_find("merchant", host.nearest_free(World.START + Vector2(8, -8)))
+	f.goods = ["scope", "leech", "dice"]
+	f.met = true
+	host.add_find("cage", host.nearest_free(World.START + Vector2(-2, -12)))
+	for t in Choices.TRAITS:
+		host.spawn_unit(DB.ENEMY, "raider", host.nearest_free(World.START + Vector2(14, -14))).crown(t, 3)
+	bad = await play(3.0)
+	ok("Champions, finds and the horn look the same everywhere", bad.is_empty() and guest.finds.size() == host.finds.size(), str(bad.slice(0, 4)))
+	Run.gold = 4000
+	guest_orders([{k = "trade", t = f.id, i = 2}])
+	bad = await play(0.6)
+	ok("A guest can buy from the merchant", Run.items.get("dice", 0) == 1 and bad.is_empty(), str(bad.slice(0, 4)))
+	Run.horns = ["rocks"]
+	host.command(1, {k = "horn", i = 0, x = World.START.x + 12, y = World.START.y - 12})
+	bad = await play(5.0)
+	ok("Rocks fall for everyone", bad.is_empty(), str(bad.slice(0, 4)))
+	for e in host.ents.duplicate():
+		if e.team == DB.ENEMY and e.type in ["great_hall", "war_tent"]:
+			host.kill(e, null)
+	bad = await play(0.6)
+	ok("Everyone sees the two flights", bad.is_empty() and guest.offers.size() == 2, str(bad.slice(0, 4)))
+	host.command(1, {k = "fly", i = 1})
+	host.command(2, {k = "fly", i = 1})
+	bad = await play(0.6)
+	ok("Two guests can choose one", host.offer_pick == 1 and guest.offer_pick == 1 and bad.is_empty())
+
+
 func _votes() -> void:
 	await table(1)
 	await play(4.0)
@@ -741,7 +783,7 @@ func _damaged() -> void:
 	n.pos += Vector2(1, 0)
 	guest.drop(guest.ents[2], false)
 	guest._next_id = 5000
-	guest.spawn_unit(DB.ENEMY, "brute", Vector2(60, 60))
+	guest.spawn_unit(DB.ENEMY, "tusker", Vector2(60, 60))
 	guest.remove_node3(guest.nodes[5])
 	guest.block_disc(Vector2(64, 64), 3)
 	guest.host_time = -1.0
@@ -755,11 +797,10 @@ func _damaged() -> void:
 func _screen() -> void:
 	await table(3)
 	await play(4.0)
-	Run.ore = 700
-	Run.credits = 333
+	Run.gold = 700
 	Run.add_item("scope")
-	army(DB.PLAYER, World.START + Vector2(8, -12), 40, ["trooper", "trooper", "crawler", "mender", "gunship"])
-	for u in army(DB.ENEMY, World.START + Vector2(16, -24), 40, ["skitter", "spitter", "brute", "wasp"]):
+	army(DB.PLAYER, World.START + Vector2(8, -12), 40, ["crossbow", "crossbow", "wagon", "friar", "owl"])
+	for u in army(DB.ENEMY, World.START + Vector2(16, -24), 40, ["goblin", "potter", "tusker", "vulture"]):
 		u.give({k = "amove", p = World.START + Vector2(10, -10)})
 	host._update_vision(1.0)
 	var full := Snapshot.full(host)
@@ -780,7 +821,7 @@ func _screen() -> void:
 	add_child(main)
 	await get_tree().process_frame
 	ok("Bytes from elsewhere don't start a stage", not await main.join_stage(PackedByteArray([1, 2])))
-	ok("The game opens on the host's stage", await main.join_stage(full) and main.world.puppet and Run.stage == 3 and Run.ore == 700, "stage %d, ore %d" % [Run.stage, Run.ore])
+	ok("The game opens on the host's stage", await main.join_stage(full) and main.world.puppet and Run.stage == 3 and Run.gold == 700, "stage %d, gold %d" % [Run.stage, Run.gold])
 	var w: World = main.world
 	var c: Controls = main.controls
 	var sent := []
@@ -797,15 +838,16 @@ func _screen() -> void:
 				if a.begins_with("out="):
 					await RenderingServer.frame_post_draw
 					get_viewport().get_texture().get_image().save_png(a.trim_prefix("out=") + "/guest.png")
-	ok("The interface shows the host's numbers", main.hud._res.credits.text == "$%d" % Run.credits and Run.credits >= 333 and main.hud._items_row.get_child_count() == 1)
+	for i in 40:                   # the numbers on the sign run towards the truth
+		await get_tree().process_frame
+	ok("The interface shows the host's numbers", main.hud._res.gold.text == str(Run.gold) and Run.gold >= 700 and main.hud._items_row.get_child_count() == 1)
 	var where := w.main_core().pos + Vector2(9, 0)
 	c.select(c.army())
 	c.smart_order(where, null)
 	c.select([w.main_core()])
 	main.hud.run_action(KEY_Q)
-	main.hud.sell_now("ore", false)
-	ok("Clicks become orders for the host", sent.map(func(x): return x.k) == ["smart", "train", "sell"] and not sent[0].u.is_empty(), str(sent.map(func(x): return x.k)))
-	ok("A guest's world keeps the numbers apart from the clicks", Run.ore >= 700 and w.main_core().queue.is_empty())
+	ok("Clicks become orders for the host", sent.map(func(x): return x.k) == ["smart", "train"] and not sent[0].u.is_empty(), str(sent.map(func(x): return x.k)))
+	ok("A guest's world keeps the numbers apart from the clicks", Run.gold >= 700 and w.main_core().queue.is_empty())
 	Snapshot.apply(w, tape[-1])
 	await get_tree().process_frame
 	ok("The host's pause shows here, with the name", get_tree().paused and main.hud._pause.visible and main.hud._pause_title.text.contains("paused the game"), main.hud._pause_title.text)

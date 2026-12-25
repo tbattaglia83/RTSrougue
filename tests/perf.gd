@@ -1,7 +1,9 @@
 extends Node
 ## Measures real frame rate in a window, with vsync off. Takes about a minute. Usage:
 ##   godot --audio-driver Dummy --path . res://tests/perf.tscn -- [fight|boss|all] [1600x900,3440x1440]
-## fight: stage 5 with 120 units a side, kept at that number. boss: the Worldhive against 90 units.
+## fight: stage 5 with 120 units a side, kept at that number. boss: the Walking Stronghold against 90 units.
+## hud: the fight again, with the interface switched off and on by turns within one run, which other programs
+## using the card disturb far less than two runs. Prints what the interface costs in ms.
 ## Prints for each scene and size: average fps, frame times in ms (average, and the slowest
 ## 5% and 1%), then where the time goes. "cpu" is the engine preparing the picture, "gpu" the
 ## graphics card drawing it. Other programs using the card make every number worse.
@@ -31,25 +33,28 @@ func _ready() -> void:
 	add_child(main)
 	# sizes from small to large: Windows may keep the size of a window that covered the whole screen
 	for s in sizes:
-		for scene in ["fight", "boss"] if what == "all" else [what]:
+		for scene in ["fight", "boss"] if what == "all" else ["fight" if what == "hud" else what]:
 			await _setup(scene)
 			get_window().size = Vector2i(int(s.get_slice("x", 0)), int(s.get_slice("x", 1)))
-			# PERF_AWAY=1 keeps the window off the screen, out of the way of whoever is using the PC
-			get_window().position = Vector2i(9000, 9000) if OS.has_environment("PERF_AWAY") else DisplayServer.screen_get_position()
+			# off the screen, out of the way of whoever is using the PC; PERF_HERE=1 shows it
+			get_window().position = DisplayServer.screen_get_position() if OS.has_environment("PERF_HERE") else Vector2i(9000, 9000)
 			await get_tree().create_timer(WARM).timeout
-			await _measure(scene)
+			if what == "hud":
+				await _compare()
+			else:
+				await _measure(scene)
 	get_tree().quit()
 
 
 func _setup(scene: String) -> void:
 	seed(5)
 	Run.reset(1)
-	Run.stage = 5 if scene == "fight" else 6
+	Run.stage = (int(OS.get_environment("PERF_STAGE")) if OS.has_environment("PERF_STAGE") else 5) if scene == "fight" else 6
 	await main.load_stage()
 	var w: World = main.world
 	for i in 6 * 30:
 		w._physics_process(1.0 / 30)
-	for t in ["barracks", "foundry", "habitat", "habitat", "turret", "turret", "turret"]:
+	for t in ["barracks", "siege_yard", "cottage", "cottage", "watchtower", "watchtower", "watchtower"]:
 		w.place_building(0, t, w.find_spot(t, World.START + Vector2(9, -6)))
 	for id in ["hollow_rounds", "scope", "arc_coil", "cluster", "twin_barrels", "volatile"]:
 		Run.add_item(id)
@@ -57,9 +62,9 @@ func _setup(scene: String) -> void:
 	if scene == "boss":
 		w.ai.wake_boss()
 		w.boss.pos = at + Vector2(7, -5)
-		mix = {0: {trooper = 40, mender = 6, crawler = 8, gunship = 6}, 1: {skitter = 20, spitter = 10}}
+		mix = {0: {crossbow = 40, friar = 6, wagon = 8, owl = 6}, 1: {goblin = 20, potter = 10}}
 	else:
-		mix = {0: {trooper = 76, mender = 12, crawler = 18, gunship = 14}, 1: {skitter = 55, spitter = 30, brute = 20, wasp = 15}}
+		mix = {0: {crossbow = 76, friar = 12, wagon = 18, owl = 14}, 1: {goblin = 55, potter = 30, tusker = 20, vulture = 15}}
 	_refill(w)
 	main.controls.focus = at + Vector2(1, 1)
 	main.controls.zoom = 44.0
@@ -87,9 +92,40 @@ func _process(delta: float) -> void:
 		return
 	_refill_t = 0.5
 	_refill(w)
-	var core: Variant = w.main_core()
-	if core:
-		core.hp = core.max_hp
+	var keep: Variant = w.main_core()
+	if keep:
+		keep.hp = keep.max_hp
+
+
+func _compare() -> void:
+	# off, on but standing still (only drawn), on
+	var frames := [[], [], []]
+	var pairs: Array[float] = []
+	for turn in 20:
+		var middle := [0.0, 0.0, 0.0]
+		for k in ([0, 1, 2] if turn % 2 == 0 else [2, 1, 0]):
+			main.hud.visible = k > 0
+			main.hud.process_mode = Node.PROCESS_MODE_ALWAYS if k == 2 else Node.PROCESS_MODE_DISABLED
+			for i in 6:
+				await RenderingServer.frame_post_draw
+			var here: Array[float] = []
+			var from := Time.get_ticks_usec()
+			var last := from
+			while last - from < 6e5:
+				await RenderingServer.frame_post_draw
+				var now := Time.get_ticks_usec()
+				here.append((now - last) / 1000.0)
+				last = now
+			here.sort()
+			middle[k] = here[here.size() / 2]
+			frames[k].append_array(here)
+		pairs.append(middle[2] - middle[0])
+	pairs.sort()
+	for part in [["middle", 0.5], ["fastest tenth", 0.1]]:
+		var t := frames.map(func(f): f.sort(); return f[int(f.size() * part[1])])
+		print("interface, %s of the frames: off %.2f ms, on %.2f ms, so %.2f ms: %.2f drawing it, %.2f its scripts" % [
+			part[0], t[0], t[2], t[2] - t[0], t[1] - t[0], t[2] - t[1]])
+	print("interface, turn by turn: %.2f ms in the middle, half of the turns between %.2f and %.2f" % [pairs[10], pairs[5], pairs[15]])
 
 
 func _measure(scene: String) -> void:

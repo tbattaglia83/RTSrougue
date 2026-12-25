@@ -4,3 +4,11 @@ build/
 __pycache__/
 shots/
 scripts/net/build_id.gd*
+tools/sculpt/cache/
+tools/sculpt/bake/
+tools/orcs/cache/
+tools/orcs/bake/
+
+# half-made pictures of the interface (tools/ui)
+tools/ui/raw/
+tools/ui/raw_skin/

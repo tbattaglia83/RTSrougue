@@ -1,0 +1,31 @@
+{
+ "scale": 0.68,
+ "hit": {
+  "attack": 0.05
+ },
+ "hide": {
+  "bolt": [
+   "bolt"
+  ]
+ },
+ "turn": {
+  "bones": [
+   "head",
+   "bolt",
+   "string_l",
+   "string_r"
+  ],
+  "at": [
+   -0.0,
+   0.0,
+   0.933
+  ]
+ },
+ "points": {
+  "muzzle": [
+   -0.0,
+   5.7,
+   -0.746
+  ]
+ }
+}

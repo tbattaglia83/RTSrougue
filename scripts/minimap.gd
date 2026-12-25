@@ -1,11 +1,21 @@
 class_name Minimap
 extends Control
 
-## The fog map is bright where the player sees: turn it into a dark cover.
+## The fog map is bright where the player sees. Land nobody has walked yet is blank old paper.
 const FOG_SHADER := "shader_type canvas_item;
+float h(vec2 p) { return fract(sin(dot(p, vec2(12.9, 78.2))) * 43758.5); }
+float n(vec2 p) {
+	vec2 i = floor(p), f = smoothstep(0.0, 1.0, fract(p));
+	return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y);
+}
 void fragment() {
 	float v = texture(TEXTURE, UV).r;
-	COLOR = vec4(0.012, 0.018, 0.035, mix(0.93, 0.5, smoothstep(0.08, 0.45, v)) * (1.0 - smoothstep(0.45, 1.0, v)));
+	float k = n(UV * 5.0) * 0.5 + n(UV * 13.0) * 0.3 + n(UV * 60.0) * 0.2;
+	vec3 paper = mix(vec3(0.36, 0.26, 0.15), vec3(0.56, 0.43, 0.26), k);
+	paper *= 1.0 - 0.55 * smoothstep(0.3, 0.75, length(UV - 0.5));
+	float known = smoothstep(0.06, 0.4, v + (k - 0.5) * 0.12);
+	vec3 c = mix(paper, vec3(0.09, 0.05, 0.03), smoothstep(0.0, 0.5, known) * step(0.0, v));
+	COLOR = vec4(c, mix(0.96, 0.42, known) * (1.0 - smoothstep(0.45, 1.0, v)));
 }"
 
 var w: World
@@ -13,7 +23,9 @@ var c: Controls
 var hud: Hud
 var _back: ImageTexture
 var _marks: Control
+var _land: Control              # trees and mines. There are hundreds, and they hardly change
 var _t := 0.0
+var _land_t := 0.0
 
 
 func setup(world: World, controls: Controls) -> void:
@@ -38,6 +50,11 @@ func setup(world: World, controls: Controls) -> void:
 		mat.shader = sh
 		fog.material = mat
 		add_child(fog)
+	_land = Control.new()
+	_land.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_land.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_land.draw.connect(_draw_land)
+	add_child(_land)
 	_marks = Control.new()
 	_marks.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_marks.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -50,6 +67,10 @@ func _process(delta: float) -> void:
 	if _t <= 0:
 		_t = 0.06
 		_marks.queue_redraw()
+	_land_t -= delta
+	if _land_t <= 0:
+		_land_t = 1.0
+		_land.queue_redraw()
 
 
 func _p(v: Vector2) -> Vector2:
@@ -60,26 +81,41 @@ func _draw() -> void:
 	draw_texture_rect(_back, Rect2(Vector2.ZERO, size), false)
 
 
-func _draw_marks() -> void:
+func _draw_land() -> void:
 	if w == null or not is_instance_valid(w):
 		return
 	for n in w.nodes:
 		if w.explored(n.pos):
-			_marks.draw_rect(Rect2(_p(n.pos) - Vector2(1.5, 1.5), Vector2(3, 3)), Color("6ff2ff") if n.kind == "ore" else Color("7dffa0"))
+			var s := 3.5 if n.kind == "gold" else 1.0
+			_land.draw_rect(Rect2(_p(n.pos) - Vector2(s, s), Vector2(s, s) * 2.0), Color("ffc83c") if n.kind == "gold" else Color("3f8a4a"))
+
+
+func _draw_marks() -> void:
+	if w == null or not is_instance_valid(w):
+		return
 	for ch in w.chests:
 		if ch.known:
 			var p := _p(ch.pos)
 			_marks.draw_colored_polygon(PackedVector2Array([p + Vector2(0, -5), p + Vector2(5, 0), p + Vector2(0, 5), p + Vector2(-5, 0)]), Color.BLACK)
 			_marks.draw_colored_polygon(PackedVector2Array([p + Vector2(0, -3.5), p + Vector2(3.5, 0), p + Vector2(0, 3.5), p + Vector2(-3.5, 0)]), DB.CHESTS[ch.tier].color.lerp(Color("ffc04d"), 0.4))
+	for f in w.finds:
+		if f.known:
+			_marks.draw_circle(_p(f.pos), 6.0, Color.BLACK)
+			_marks.draw_circle(_p(f.pos), 4.5, Choices.FINDS[f.kind].color)
+			_marks.draw_circle(_p(f.pos), 1.8, Color(0.1, 0.05, 0.02))
 	for e in w.ents:
 		if not e.seen:
 			continue
 		var s: float = maxf(3.0, e.radius * 2.0 / World.SIZE * size.x)
-		var col := Color("ff8a2b") if e.team == DB.PLAYER else Color("ff3b6e")
-		if e.type == "courier":
-			col = Color("ffe04d") if int(w.time * 4) % 2 == 0 else Color("ff3b6e")
+		var col := Color("58a8ff") if e.team == DB.PLAYER else Color("ff3a22")
+		if e.type == "runner":
+			col = Color("ffe04d") if int(w.time * 4) % 2 == 0 else Color("ff3a22")
 			s = 6
+		if e.is_building:
+			_marks.draw_rect(Rect2(_p(e.pos) - Vector2(s, s) / 2, Vector2(s, s)).grow(1), Color(0.08, 0.04, 0.02))
 		_marks.draw_rect(Rect2(_p(e.pos) - Vector2(s, s) / 2, Vector2(s, s)), col)
+		if e is Unit and e.champ != "":
+			_marks.draw_arc(_p(e.pos), 6.0, 0, TAU, 16, Choices.TRAITS[e.champ].color, 2.0)
 	if w.time - w.under_attack_t < 8.0:
 		for i in 2:
 			var k := fmod(w.time * 0.9 + i * 0.5, 1.0)
@@ -99,7 +135,7 @@ func _draw_marks() -> void:
 	var pts := PackedVector2Array()
 	for q in [Vector2(0, 0), Vector2(vs.x, 0), vs, Vector2(0, vs.y), Vector2(0, 0)]:
 		pts.append(_p(c.ground_at(q)).clamp(Vector2.ZERO, size))
-	_marks.draw_polyline(pts, Color(1, 1, 1, 0.8), 1.5)
+	_marks.draw_polyline(pts, Color(1, 0.95, 0.8, 0.9), 2.0)
 
 
 func _gui_input(ev: InputEvent) -> void:
@@ -111,7 +147,9 @@ func _gui_input(ev: InputEvent) -> void:
 		accept_event()
 	elif (ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT) or (ev is InputEventMouseMotion and ev.button_mask & MOUSE_BUTTON_MASK_LEFT):
 		var at := _ground(ev.position)
-		if c.mode == "attack" and ev is InputEventMouseButton:
+		if c.mode == "horn" and ev is InputEventMouseButton:
+			c.horn_order(at)
+		elif c.mode == "attack" and ev is InputEventMouseButton:
 			c.attack_order(at, null, ev.shift_pressed)
 			if not ev.shift_pressed:
 				c.cancel_mode()

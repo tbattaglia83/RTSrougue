@@ -2,13 +2,13 @@ class_name Models
 ## Loads the Blender models and gives them the shared game materials.
 ## Also holds the look of each stage: light, ground and scenery.
 
-const HIVE := ["skitter", "spitter", "brute", "wasp", "gatherer", "courier", "boss", "heart", "spawner", "spine", "hoard", "shroud"]
+const HIVE := ["goblin", "raider", "potter", "tusker", "vulture", "labourer", "runner", "boss", "great_hall", "war_tent", "spike_tower", "loot_pile", "hex_totem"]
 const LOOT := ["chest_small", "chest_large", "chest_legend", "ore_a", "ore_b", "vent"]
 
 static var _scenes := {}
 static var _body: ShaderMaterial
 static var _hive: ShaderMaterial
-static var _loot: ShaderMaterial        # chests, ore and flux
+static var _loot: ShaderMaterial        # chests, gold and wood
 
 
 static func make(model_name: String) -> Node3D:
@@ -21,9 +21,28 @@ static func make(model_name: String) -> Node3D:
 		var look := {rim_col = Color.WHITE, rim_amount = 0.25, pattern = 0.0, embryo = 0.15, pulse = 0.22}
 		for p in look:
 			_loot.set_shader_parameter(p, look[p])
-	if model_name == "pod":
-		model_name = "spawner"     # a small Brood Pit
+	if model_name == "barricade":
+		model_name = "palisade"
+	if Look.has(model_name):
+		var s := Look.Soldier.new(Look.kit(model_name))
+		s.hide_groups(["gold", "wood", "axe"])
+		if DB.BUILDINGS.has(model_name):      # the front is where the camera is
+			s.face(PI, s.kit.scale if s.kit.scale > 0.0 else 1.0, 0.0)
+		elif s.kit.scale > 0.0:      # units come out as large as the old models, which unit.gd makes 1.15 times larger
+			s.scale = Vector3.ONE * s.kit.scale / 1.15
+		if model_name == "gold_mine":         # a little of the colour of the land it stands in
+			var c: Color = LandLook.style(Run.stage).tint
+			set_param([s.body, s.shade], &"tint", Color.WHITE.lerp(c / maxf(c.r, maxf(c.g, c.b)), 0.45))
+		return s
 	var root: Node3D = scene(model_name).instantiate()
+	if LandLook.owns(model_name):      # trees and the gold mine look like the land they stand in
+		for m: MeshInstance3D in meshes(root):
+			m.material_override = LandLook.material(Run.stage, LandLook.kind_of(model_name))
+			if m.name == "Shadow":
+				m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+			elif root.find_child("Shadow", true, false):
+				m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		return root
 	for m: MeshInstance3D in meshes(root):
 		m.material_override = _hive if model_name in HIVE else _loot if model_name in LOOT else _body
 	# models face away from the camera: turn buildings round, so that doors and windows show
@@ -60,7 +79,7 @@ static func animate_building(b: Building, delta: float) -> void:
 		b.parts.Barrel.position.z = _rest(b.parts.Barrel).z + 0.26 * clampf(1.0 - (b.st.rate - b.cd) / 0.22, 0.0, 1.0)
 	if b.lift > 0.1 or b.progress < 1.0:
 		return
-	if b.type == "foundry" and busy and randf() < delta * 7.0:
+	if b.type == "siege_yard" and busy and randf() < delta * 7.0:
 		var at: Vector3 = [Vector3(-0.62, 2.9, -1.3), Vector3(-1.3, 2.6, -1.3)].pick_random()
 		b.w.fx.puff(true, b.position + at, Vector3(0.8, 2.6, 0.2), 0.2, 0.75, 1.8, Color(0.3, 0.28, 0.28, 0.5))
 	var hurt := 1.0 - b.hp / b.max_hp
@@ -70,7 +89,7 @@ static func animate_building(b: Building, delta: float) -> void:
 		b.w.fx.puff(false, p, Vector3(0, 2.2, 0), 0.5, 0.15, 0.5, Color("ff8a3c"))
 
 
-## Barrel recoil, the drill of a Rig at work, and the bounce of infantry on the march.
+## Barrel recoil, the drill of a Villager at work, and the bounce of infantry on the march.
 static func animate_unit(u: Unit, delta: float) -> void:
 	if u.parts.has("Barrel"):
 		u.parts.Barrel.position.z = _rest(u.parts.Barrel).z + u.recoil * 0.4
@@ -147,8 +166,9 @@ static func light(parent: Node, data: Dictionary) -> void:
 	var sun := DirectionalLight3D.new()
 	# From the left and a little behind: shadows fall to the right, beside things. With the sun
 	# behind the camera every shadow hides behind the thing that throws it.
-	sun.rotation_degrees = Vector3(-40, 258, 0)
-	sun.light_color = data.sun
+	var look := LandLook.style(Run.stage)
+	sun.rotation_degrees = Vector3(look.dir.x, look.dir.y, 0)
+	sun.light_color = look.sun
 	sun.light_energy = 0.86
 	sun.shadow_enabled = true
 	sun.shadow_opacity = 0.9
@@ -163,7 +183,7 @@ static func light(parent: Node, data: Dictionary) -> void:
 	env.background_mode = Environment.BG_COLOR
 	env.background_color = data.sky.darkened(0.6)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = data.sky.lerp(Color.WHITE, 0.6)
+	env.ambient_light_color = look.shade
 	env.ambient_light_energy = 0.5
 	# Linear: anything filmic turns the team orange red and crushes the dark bugs
 	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
@@ -173,13 +193,13 @@ static func light(parent: Node, data: Dictionary) -> void:
 	env.glow_hdr_threshold = 0.95
 	if fancy():
 		smooth_edges(parent.get_viewport())
-		sun.light_energy = 2.95
+		sun.light_energy = look.power
 		sun.shadow_opacity = 1.0
 		sun.shadow_blur = 1.1
 		sun.shadow_bias = 0.05
 		sun.shadow_normal_bias = 1.2
 		RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM)
-		env.ambient_light_energy = 0.42
+		env.ambient_light_energy = look.shade_k
 		# A weak cool light from the camera's side, so fronts in the shade keep their colours
 		var fill := DirectionalLight3D.new()
 		fill.rotation_degrees = Vector3(-30, 15, 0)

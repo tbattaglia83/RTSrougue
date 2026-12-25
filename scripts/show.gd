@@ -13,6 +13,7 @@ var _phase := -1
 var _bars: Array = []
 var _title: VBoxContainer
 var _kicker: Label
+var _flag: PanelContainer      # the cloth behind the name
 var _name: Label
 var _line: Label
 var _tw: Tween
@@ -30,7 +31,7 @@ func setup(hud_: Hud) -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	for i in 2:
 		var b := ColorRect.new()
-		b.color = Color(0.01, 0.012, 0.02)
+		b.color = Color(0.045, 0.025, 0.012)
 		b.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		add_child(b)
 		_bars.append(b)
@@ -39,45 +40,47 @@ func setup(hud_: Hud) -> void:
 	_title.add_theme_constant_override("separation", -4)
 	_title.modulate.a = 0.0
 	add_child(_title)
-	_kicker = _text(22, UI.ORANGE)
-	_name = _text(68, UI.TEXT)
-	_line = _text(23, UI.TEXT)
+	_kicker = _text(20, UI.GOLD, _title)
+	_flag = UI.board("flag_blue")
+	_flag.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_flag.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_title.add_child(_flag)
+	_name = _text(42, Color("fff3d6"), _flag)
+	_line = _text(20, UI.TEXT, _title)
 	_near = c.zoom
 	_phase = w.phase
 	if w.phase == World.Phase.LANDING:
 		film = 1.0
-		say("Stage %d of 6" % Run.stage, w.stage.name, goal(w.stage), UI.ORANGE, 5.2, 0.69)
+		say("Land %d of 6" % Run.stage, w.stage.name, goal(w.stage) if w.twist == "" else "%s: %s. %s" % [Choices.LANDS[w.twist].name, Choices.LANDS[w.twist].plus.to_lower(), Choices.LANDS[w.twist].minus], UI.GOLD, 2.7)
 		Sfx.play("title")
 	_layout()
 
 
-func _text(size_: int, col: Color) -> Label:
-	var l := UI.label("", size_, col, true)
+func _text(size_: int, col: Color, on: Control) -> Label:
+	var l := UI.loose(UI.label("", size_, col, true), 10)
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
-	l.add_theme_constant_override("outline_size", 12)
-	_title.add_child(l)
+	on.add_child(l)
 	return l
 
 
 ## What has to be done on a stage, in words.
 static func goal(stage: Dictionary) -> String:
 	if stage.get("boss", false):
-		return "Kill the Worldhive"
-	return "Destroy %s and %d Brood Pits" % ["the Hive Heart" if stage.hearts == 1 else "%d Hive Hearts" % stage.hearts, stage.pits]
+		return "Topple the Walking Stronghold"
+	return "Destroy %s and %d War tents" % ["the Great hall" if stage.hearts == 1 else "%d Great halls" % stage.hearts, stage.pits]
 
 
-## Big words over the game. `at` = how far down the screen, 0..1.
-func say(kicker: String, name_: String, line: String, col: Color, sec: float, at: float) -> void:
+## Big words over the game. They hang in the upper third and are gone before the first blow falls.
+func say(kicker: String, name_: String, line: String, col: Color, sec: float) -> void:
 	_kicker.text = kicker
 	_kicker.visible = kicker != ""
 	_kicker.add_theme_color_override("font_color", col)
 	_name.text = name_
 	_line.text = line
-	_title.set_meta(&"at", at)
 	if _tw:
 		_tw.kill()
 	_title.modulate.a = 0.0
+	Hud._pop.call_deferred(_flag, 1.15)
 	_tw = create_tween()
 	_tw.tween_property(_title, "modulate:a", 1.0, 0.35)
 	_tw.tween_interval(sec)
@@ -89,6 +92,11 @@ func talking() -> bool:
 	return _tw != null and _tw.is_running()
 
 
+## How much room the big words take under the sign.
+func words_h() -> float:
+	return _title.size.y + 8.0
+
+
 func _layout() -> void:
 	var h := size.y * 0.095 * smoothstep(0.0, 1.0, film)
 	_bars[0].position = Vector2.ZERO
@@ -97,7 +105,11 @@ func _layout() -> void:
 		b.size = Vector2(size.x, h)
 		b.visible = h > 0.5
 	_title.size = Vector2(size.x, 0)
-	_title.position = Vector2(0, size.y * _title.get_meta(&"at", 0.6))
+	_title.position = Vector2(0, 86.0)
+	if (hud._hot > 0 or Entity.ok(w.boss)) and w.phase == World.Phase.PLAY and talking():       # never over a fight
+		_tw.kill()
+		_tw = null
+		create_tween().tween_property(_title, "modulate:a", 0.0, 0.15)
 
 
 func _process(delta: float) -> void:
@@ -131,12 +143,11 @@ func _enter(was: int) -> void:
 				c.shake = 1.0
 			if w.phase == World.Phase.CLEARED:
 				c.shake = 1.4
-				say("Stage %d of 6" % Run.stage, "Hive destroyed", "", UI.GOOD, 2.6, 0.4)
-				Sfx.play("legend")
+				say("Land %d of 6" % Run.stage, "Victory", "", UI.GOOD, 2.2)
 		World.Phase.LIFTOFF:
 			_from = c.focus
 			_from_zoom = c.zoom
 			c.select([])
 			c.shake = 1.2
 			var next: Dictionary = DB.STAGES[mini(Run.stage, DB.STAGES.size() - 1)]
-			say("Next: stage %d of 6" % (Run.stage + 1) if not next.get("boss", false) else "Next: the final stage", next.name, goal(next), UI.ORANGE, 9.0, 0.71)
+			say("Next: land %d of 6" % (Run.stage + 1) if not next.get("boss", false) else "Next: the last land", next.name, goal(next) if w.offers.is_empty() else "%s: %s" % [Choices.LANDS[w.offers[w.offer_pick]].name, goal(next).to_lower()], UI.GOLD, 9.0)

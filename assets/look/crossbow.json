@@ -1,0 +1,8 @@
+{
+	"scale": 0.7,
+	"hit": {
+		"attack": 0.1
+	},
+	"stride": 3.99,
+	"hide": {}
+}

@@ -4,8 +4,13 @@ extends CanvasLayer
 signal quit_to_menu
 
 const CARD_KEYS := [KEY_Q, KEY_W, KEY_E, KEY_R, KEY_A, KEY_S, KEY_D, KEY_F, KEY_Z, KEY_X, KEY_C, KEY_V]
-const BUILD_LIST := [["habitat", KEY_Q], ["barracks", KEY_W], ["foundry", KEY_E], ["turret", KEY_R], ["core", KEY_F],
-	["airfield", KEY_Z], ["workshop", KEY_X], ["uplink", KEY_C], ["mortar", KEY_V]]
+const BUILD_LIST := [["cottage", KEY_Q], ["barracks", KEY_W], ["siege_yard", KEY_E], ["watchtower", KEY_R], ["keep", KEY_F],
+	["roost", KEY_Z], ["smithy", KEY_X], ["beacon", KEY_C], ["catapult", KEY_V]]
+
+const BAR_W := 1180.0           # the whole bar; at 3440 x 1440 that leaves a quarter of the screen open on each side
+const MID_H := 194.0            # its height between the map and the commands
+const END_H := 236.0            # and at both ends
+const CARD_W := 300.0           # width of the end with the commands
 
 var w: World
 var c: Controls
@@ -14,16 +19,15 @@ var overlay: Overlay
 var minimap: Minimap
 
 var _res := {}
-var _sell_ore: Button
-var _sell_flux: Button
-var _buy_ore: Button
+var _said := {}                # what the counters on the sign show now: they tick towards the truth
+var _coin_t := 0.0
 var _obj: VBoxContainer
 var _hints: PanelContainer        # first steps, stage 1 only
 var _hint_rows := {}               # step id -> its row
 var _steps_done := {}
 var _hints_count: Label
-var _items_row: HFlowContainer
-var _enemy_box: PanelContainer   # the hive icon with its count
+var _items_row: Control         # the shelf along the bottom bar
+var _enemy_box: PanelContainer   # the orc's face with the count of their items
 var _enemy_count: Label
 var _enemy_new: Label            # name of the item it just got
 var _enemy_list: PanelContainer  # everything the hive has: open while hovered or pinned
@@ -43,6 +47,10 @@ var _tip_call: Callable
 var _alert: Label
 var _alert_tw: Tween
 var _log: VBoxContainer
+var _quick: VBoxContainer       # buttons that show while nothing can be commanded
+var _col: Control               # the column at the top middle
+var _people := ""              # who the bar shows while nothing is selected
+var _advice_box: PanelContainer
 var _toast_box: CenterContainer
 var _toasts: Array = []
 var _lift: Button
@@ -50,12 +58,16 @@ var _boss_box: Control
 var _boss_bar: ProgressBar
 var _boss_name: Label
 var _idle: Button
+var board: ChoiceBoard         # cards to choose from
+var horn: Array = []           # the two slots of the horn of command
 var _pause: Control
 var _pause_title: Label
 var _sound: Button
 var _t := 0.0
 var _sel_dirty := true
 var over := false              # the run has ended
+var _t2 := 0.07                # the notice and the hints, never in the same frame as the commands
+var ready_in := {}              # ability -> [seconds until the first of the selected can use it, share of its wait]
 var _live: Array = []          # callables that refresh the selection panel
 var show: StageShow
 var at_start := {}            # Summary.mark() of the moment this stage began here
@@ -106,7 +118,7 @@ func setup(world: World, controls: Controls) -> void:
 	w.run_over.connect(_on_run_over)
 	w.item_found.connect(_on_item)
 	w.cleared.connect(_on_cleared)
-	c.mining_ordered.connect(step_done.bind("mine"))
+	c.mining_ordered.connect(func(kind): step_done("mine" if kind == "gold" else "wood"))
 	w.boss_spawned.connect(func(_b): _boss_box.visible = true)
 	_boss_box.visible = Entity.ok(w.boss)
 	_lift.visible = w.phase == World.Phase.CLEARED     # a guest can join this late
@@ -118,6 +130,9 @@ func setup(world: World, controls: Controls) -> void:
 	add_child(show)
 	show.visible = w.paused_by < 0
 	show.setup(self)
+	var ears := WorldSound.new()
+	add_child(ears)
+	ears.setup(w, c)
 	root.modulate.a = 1.0 - show.film
 
 
@@ -134,68 +149,50 @@ func _place(n: Control, preset: int, offset: Vector2) -> void:
 
 # ------------------------------------------------------------------- layout
 func _build_top() -> void:
-	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 6)
-	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var bar := UI.panel(UI.BG, UI.LINE, 1, 9, 9)
+	# goods, on a sign that hangs from the top of the screen
+	var bar := UI.board("sign")
+	bar.custom_minimum_size = Vector2(500, 100)
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 7)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 20)
 	bar.add_child(row)
-	for r in [["ore", "ore", UI.ORE, "[b]Ore[/b]\nPays for everything you build and train."],
-			["flux", "flux", UI.FLUX, "[b]Flux[/b]\nNeeded for advanced units. Mine it from the green vents."],
-			["credits", "credits", UI.GOLD, "[b]Credits[/b]\nBuy chests with them. Sell ore or flux, or stop Couriers, to get more."],
-			["supply", "supply", UI.TEXT, "[b]Supply[/b]\nUsed / available. Build Habitats for more."]]:
+	for r in [["gold", "gold", UI.ORE, "[b]Gold[/b]\nPays for buildings, units and chests alike. Villagers fetch it from the gold mine, and dead Loot runners drop theirs."],
+			["wood", "wood", UI.FLUX, "[b]Wood[/b]\nFor buildings, Friars and everything with wheels or wings. Villagers chop it; a tree that is used up falls and leaves open ground."],
+			["supply", "supply", UI.TEXT, "[b]Supply[/b]\nUsed / available. Build Cottages for more."]]:
 		var cell := HBoxContainer.new()
-		cell.add_theme_constant_override("separation", 7)
+		cell.add_theme_constant_override("separation", 5)
 		cell.mouse_filter = Control.MOUSE_FILTER_PASS
-		cell.add_child(UI.image(UI.icon(r[1]), 26, r[2]))
-		var l := UI.label("0", 21, UI.TEXT, true)
-		l.custom_minimum_size.x = 64
+		cell.add_child(UI.image(UI.icon(r[1]), 40))
+		var l := UI.label("0", 25, r[2], true)
+		UI.loose(l, 6)
+		l.custom_minimum_size.x = 72
 		cell.add_child(l)
 		row.add_child(cell)
 		_tooltip(cell, func(): return r[3])
 		_res[r[0]] = l
-	col.add_child(bar)
-	var sell := HBoxContainer.new()
-	sell.add_theme_constant_override("separation", 6)
-	sell.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_sell_ore = UI.button("", 15, UI.ORE)
-	_sell_flux = UI.button("", 15, UI.FLUX)
-	for b in [_sell_ore, _sell_flux]:
-		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.custom_minimum_size.x = 206
-		sell.add_child(b)
-	_sell_ore.pressed.connect(func(): sell_now("ore", Input.is_key_pressed(KEY_SHIFT)))
-	_sell_flux.pressed.connect(func(): sell_now("flux", Input.is_key_pressed(KEY_SHIFT)))
-	_tooltip(_sell_ore, func(): return "[b]Sell ore[/b]  [color=#ffc04d][G][/color]\nTurn ore into credits for chests. Each sale lowers the price for a while, so sell little and often.\nPrice now: %d%%\n[color=#93a1b5]Shift: sell everything[/color]" % roundi(Run.price("ore") / Run.ORE_PRICE * 100))
-	_tooltip(_sell_flux, func(): return "[b]Sell flux[/b]  [color=#ffc04d][T][/color]\nFlux is worth twice as much as ore, but you need it for Menders, Crawlers and Gunships.\nPrice now: %d%%\n[color=#93a1b5]Shift: sell everything[/color]" % roundi(Run.price("flux") / Run.FLUX_PRICE * 100))
-	col.add_child(sell)
-	_buy_ore = UI.button("", 15, UI.GOLD)
-	_buy_ore.pressed.connect(func(): buy_now(Input.is_key_pressed(KEY_SHIFT)))
-	_tooltip(_buy_ore, func(): return "[b]Buy ore[/b]  [color=#ffc04d][B][/color]\nTurn credits back into ore, for when the crystals run out. It costs about twice what selling pays.\n[color=#93a1b5]Shift: buy 250[/color]")
-	col.add_child(_buy_ore)
+	_place(bar, Control.PRESET_CENTER_TOP, Vector2(0, -16))
+
 	if Run.stage == 1 and not tips_off():
-		col.add_child(_build_hints())
-	_place(col, Control.PRESET_TOP_RIGHT, Vector2(-14, 12))
+		_place(_build_hints(), Control.PRESET_TOP_RIGHT, Vector2(-10, 8))
 
 	var left := VBoxContainer.new()
 	left.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	left.add_theme_constant_override("separation", 6)
-	var p := UI.panel()
-	p.custom_minimum_size.x = 290
+	left.add_theme_constant_override("separation", 4)
+	var p := UI.board("notice")
+	p.custom_minimum_size.x = 272
+	p.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	_obj = VBoxContainer.new()
-	_obj.add_theme_constant_override("separation", 2)
+	_obj.add_theme_constant_override("separation", 1)
 	p.add_child(_obj)
 	left.add_child(p)
 	left.add_child(Roster.new())
 	_build_hive_list(left)
-	_place(left, Control.PRESET_TOP_LEFT, Vector2(14, 12))
+	_place(left, Control.PRESET_TOP_LEFT, Vector2(8, 8))
 
 
-## A small icon with a count. The full list opens beside it.
+## The face of the enemy with a count. The full list opens beside it.
 func _build_hive_list(left: Control) -> void:
-	var bg := Color(0.12, 0.035, 0.09, 0.95)
-	_enemy_box = UI.panel(bg, Color("8a3568"), 1, 9, 7)
+	_enemy_box = UI.board("tab")
 	_enemy_box.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	_enemy_box.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	_enemy_box.gui_input.connect(func(ev): if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT: pin_hive_list())
@@ -203,27 +200,31 @@ func _build_hive_list(left: Control) -> void:
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_theme_constant_override("separation", 8)
 	_enemy_box.add_child(row)
-	row.add_child(UI.image(UI.icon("hive"), 30, DB.ENEMY_COLOR))
-	_enemy_count = UI.label("0", 21, UI.TEXT, true)
+	var seal := UI.image(UI.art("seal"), 46)
+	seal.add_child(UI.image(UI.icon("hive"), 0))
+	seal.get_child(0).set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 6)
+	row.add_child(seal)
+	_enemy_count = UI.loose(UI.label("0", 24, UI.TEXT, true), 5)
 	row.add_child(_enemy_count)
-	_enemy_new = UI.label("", 16, Color("ffb0dc"), true)
+	_enemy_new = UI.label("", 16, UI.GOLD, true)
 	_enemy_new.visible = false
 	row.add_child(_enemy_new)
 	left.add_child(_enemy_box)
-	_hive_card = UI.panel(bg, DB.ENEMY_COLOR, 2, 9, 11)
+	_hive_card = UI.board("paper")
 	_hive_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hive_card.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	_hive_card.visible = false
 	left.add_child(_hive_card)
 
-	_enemy_list = UI.panel(bg, DB.ENEMY_COLOR, 1, 9, 12)
+	_enemy_list = UI.board("panel")
 	_enemy_list.visible = false
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 8)
 	_enemy_list.add_child(v)
-	v.add_child(UI.label("What the hive has bought", 18, DB.ENEMY_COLOR, true))
+	v.add_child(UI.label("What the orcs have bought", 22, Color("ff8f6a"), true))
 	_enemy_rows = GridContainer.new()
 	_enemy_rows.add_theme_constant_override("h_separation", 20)
-	_enemy_rows.add_theme_constant_override("v_separation", 7)
+	_enemy_rows.add_theme_constant_override("v_separation", 6)
 	v.add_child(_enemy_rows)
 	_enemy_hint = UI.label("", 14, UI.DIM)
 	v.add_child(_enemy_hint)
@@ -247,7 +248,7 @@ func _refresh_hive_list() -> void:
 		var d := DB.item(id)
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 10)
-		var chip := _item_chip(id, count, 28)
+		var chip := _item_chip(id, count, 38)
 		chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		row.add_child(chip)
 		var v := VBoxContainer.new()
@@ -261,7 +262,7 @@ func _refresh_hive_list() -> void:
 		row.add_child(v)
 		_enemy_rows.add_child(row)
 	if total == 0:
-		_enemy_rows.add_child(UI.label("Nothing yet. Its Couriers buy chests: stop them.", 16, UI.TEXT))
+		_enemy_rows.add_child(UI.label("Nothing yet. Their loot runners buy chests: stop them.", 16, UI.TEXT))
 	_enemy_count.text = str(total)
 	_enemy_list.reset_size()
 
@@ -274,7 +275,7 @@ func _tick_hive_list() -> void:
 		_enemy_list.visible = open
 		_enemy_list.reset_size()
 	if open:
-		_enemy_hint.text = "Pinned. Click the hive icon to close." if hive_pinned else "Click the hive icon to keep this open."
+		_enemy_hint.text = "Pinned. Click the orc to close." if hive_pinned else "Click the orc to keep this open."
 		_enemy_list.position = Vector2(box.end.x + 8, box.position.y).clamp(Vector2.ZERO, (root.size - _enemy_list.size - Vector2(6, 6)).max(Vector2.ZERO))
 
 
@@ -287,15 +288,15 @@ func _flash_hive(id: String) -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 12)
 	_hive_card.add_child(row)
-	var pic := UI.image(UI.icon(id), 42, DB.TIER_COLORS[d.tier])
+	var pic := UI.image(UI.icon(id), 58)
 	pic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(pic)
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", -1)
 	row.add_child(v)
-	v.add_child(UI.label("The hive opened a chest", 14, DB.ENEMY_COLOR, true))
-	v.add_child(UI.label(d.name + ("  x%d" % Run.count(DB.ENEMY, id) if Run.count(DB.ENEMY, id) > 1 else ""), 20, UI.TEXT, true))
-	var t := UI.label(d.desc, 15, UI.TEXT)
+	v.add_child(UI.label("The orcs opened a chest", 15, UI.INK_RED, true))
+	v.add_child(UI.label(d.name + ("  x%d" % Run.count(DB.ENEMY, id) if Run.count(DB.ENEMY, id) > 1 else ""), 21, UI.INK, true))
+	var t := UI.label(d.desc, 16, UI.INK)
 	t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	t.custom_minimum_size.x = 250
 	v.add_child(t)
@@ -325,14 +326,14 @@ func _flash_hive(id: String) -> void:
 ## [id, what, how]. Shown on stage 1 until every step is done once, or the player hides them.
 ## Only the next one is explained, with the one after it in grey.
 const STEPS := [
-	["mine", "Mine ore", "Select a Rig and right-click the blue crystals."],
-	["habitat", "Build a Habitat", "Rig, then Q. It gives supply, and every unit needs some."],
-	["barracks", "Build a Barracks", "Rig, then W. Your army comes from here."],
-	["trooper", "Train 4 Troopers", "Barracks, then Q. They have to stop the first attack."],
-	["sell", "Sell ore for credits", "Press G. Credits buy chests, and chests hold items."],
-	["chest", "Open a chest", "Select a unit and right-click a chest you can pay for."],
-	["tech", "Add a Workshop, Uplink or Mortar", "Rig, then X, C or V. Point at a button to see what it does."],
-	["courier", "Kill a Courier", "The hive buys chests too. Stop its Courier and take the money."],
+	["mine", "Mine gold", "Select a Villager and right-click the gold mine."],
+	["wood", "Chop wood", "Select a Villager and right-click a tree."],
+	["cottage", "Build a Cottage", "Villager, then Q. Every unit needs supply."],
+	["barracks", "Build a Barracks", "Villager, then W. Your army comes from here."],
+	["crossbow", "Train 4 Crossbowmen", "Barracks, then Q. Footmen (W) shield them from the front."],
+	["chest", "Open a chest", "Select a unit and right-click a chest you have the gold for."],
+	["tech", "Add a Smithy, Beacon or Catapult", "Villager, then X, C or V. Point at a button to see what it does."],
+	["runner", "Kill a Loot runner", "The orcs buy chests too. Stop their runner and take the gold."],
 ]
 const STEPS_SHOWN := 2
 const CHEST_HINT := "You can pay for a chest. Right-click it with any unit."
@@ -354,36 +355,36 @@ static func set_tips_off(off: bool) -> void:
 
 
 func _build_hints() -> Control:
-	_hints = UI.panel(Color(UI.BG, 0.8))
+	_hints = UI.board("scroll")
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 3)
 	_hints.add_child(v)
 	var top := HBoxContainer.new()
 	v.add_child(top)
-	var t := UI.label("First steps", 17, UI.ORANGE, true)
+	var t := UI.label("First steps", 22, UI.INK_RED, true)
 	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(t)
-	var b := UI.button("Hide", 13, UI.LINE)
+	var b := UI.button("Hide", 13)
 	b.pressed.connect(func(): set_tips_off(true); _hints.queue_free(); _hints = null)
 	top.add_child(b)
-	_hints_count = UI.label("", 15, UI.DIM)
+	_hints_count = UI.label("", 16, UI.INK_DIM)
 	top.add_child(_hints_count)
 	top.move_child(_hints_count, 1)
 	top.add_theme_constant_override("separation", 10)
 	for s in STEPS:
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 8)
-		var pic := UI.image(UI.icon("todo"), 18, UI.DIM)
+		var pic := UI.image(UI.icon("todo"), 22)
 		pic.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-		pic.custom_minimum_size.y = 24
+		pic.custom_minimum_size.y = 26
 		row.add_child(pic)
 		var words := VBoxContainer.new()
 		words.add_theme_constant_override("separation", -2)
 		row.add_child(words)
-		words.add_child(UI.label(s[1], 17, UI.TEXT, true))
-		var how := UI.label(s[2], 15, UI.DIM)
+		words.add_child(UI.label(s[1], 18, UI.INK, true))
+		var how := UI.label(s[2], 16, UI.INK_DIM)
 		how.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		how.custom_minimum_size.x = 376
+		how.custom_minimum_size.x = 286
 		words.add_child(how)
 		v.add_child(row)
 		_hint_rows[s[0]] = row
@@ -410,16 +411,16 @@ func _show_steps(just_done := "") -> void:
 
 
 func step_done(id: String) -> void:
-	if _hints == null or _steps_done.has(id):
+	if _hints == null or _steps_done.has(id) or not _hint_rows.has(id):
 		return
 	_steps_done[id] = true
 	var row: Node = _hint_rows[id]
 	row.get_child(0).texture = UI.icon("done")
-	row.get_child(0).modulate = UI.GOOD
-	row.get_child(1).get_child(0).add_theme_color_override("font_color", UI.GOOD)
+	UI.ink(row.get_child(1).get_child(0), UI.INK_GREEN)
 	row.modulate.a = 1.0
-	Sfx.play("click")
+	Sfx.play("quill")
 	_show_steps(id)
+	_pop(row.get_child(0), 1.9)
 	_hints.create_tween().tween_callback(_show_steps).set_delay(2.2)
 	if _steps_done.size() == STEPS.size():
 		set_tips_off(true)
@@ -432,70 +433,120 @@ func step_done(id: String) -> void:
 func _check_steps() -> void:
 	if _hints == null:
 		return
-	for t in ["habitat", "barracks"]:
+	for t in ["cottage", "barracks"]:
 		if w.has_ready(t):
 			step_done(t)
-	var n := w.mine("trooper").size()
+	var n := w.mine("crossbow").size()
 	if n >= 4:
-		step_done("trooper")
+		step_done("crossbow")
 	if Run.chests > 0:
 		step_done("chest")
-	if ["workshop", "uplink", "mortar", "airfield"].any(func(t): return w.has_ready(t)):
+	if ["smithy", "beacon", "catapult", "roost"].any(func(t): return w.has_ready(t)):
 		step_done("tech")
 
 
+## One piece of furniture at the bottom, in the middle: the map in its frame, the shelf with the items over
+## the cloth where the selection shows, and the board with the commands. The battle goes on beside it.
 func _build_bottom() -> void:
-	var mp := UI.panel(UI.BG, UI.LINE, 1, 9, 7)
+	var bar := Control.new()
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bar.custom_minimum_size = Vector2(BAR_W, END_H)
+	_place(bar, Control.PRESET_CENTER_BOTTOM, Vector2.ZERO)
+	var mid := Panel.new()
+	mid.add_theme_stylebox_override("panel", UI.box("bar_mid"))
+	bar.add_child(mid)
+	mid.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	mid.offset_left = END_H - 14
+	mid.offset_right = -CARD_W + 14
+	mid.offset_top = END_H - MID_H
+	_items_row = Control.new()
+	_items_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mid.add_child(_items_row)
+	_items_row.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	_items_row.offset_left = 40
+	_items_row.offset_right = -40
+	_items_row.offset_top = 2
+	_items_row.offset_bottom = 46
+	_items_row.resized.connect(_lay_items)
+	_sel_panel = PanelContainer.new()
+	var empty := StyleBoxEmpty.new()
+	empty.content_margin_left = 10
+	empty.content_margin_right = 10
+	_sel_panel.add_theme_stylebox_override("panel", empty)
+	mid.add_child(_sel_panel)
+	_sel_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_sel_panel.offset_left = 15        # the cloth goes on a little under the map and the commands
+	_sel_panel.offset_right = -15
+	_sel_panel.offset_top = 50
+	_sel_panel.offset_bottom = -13
+	_sel_box = HBoxContainer.new()
+	_sel_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	_sel_box.add_theme_constant_override("separation", 12)
+	_sel_panel.add_child(_sel_box)
+
+	var mp := Panel.new()          # keeps clicks on the frame away from the battle
+	mp.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
 	minimap = Minimap.new()
-	minimap.custom_minimum_size = Vector2(216, 216)
 	minimap.clip_contents = true
 	minimap.setup(w, c)
 	minimap.hud = self
 	mp.add_child(minimap)
-	_place(mp, Control.PRESET_BOTTOM_LEFT, Vector2(14, -12))
+	minimap.position = Vector2(21, 21)
+	minimap.size = Vector2(END_H - 42, END_H - 42)
+	var rim := UI.image(UI.art("bar_left"), 0)
+	mp.add_child(rim)
+	rim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	bar.add_child(mp)
+	mp.size = Vector2(END_H, END_H)
 
-	# news on the left, above the map, so the middle of the screen stays clear
+	# news at the left edge, ending above the bar, so it never touches it on a narrow screen either
 	var news := VBoxContainer.new()
 	news.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	news.add_theme_constant_override("separation", 8)
+	news.add_theme_constant_override("separation", 6)
 	_log = VBoxContainer.new()
 	_log.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_log.add_theme_constant_override("separation", 1)
+	_log.add_theme_constant_override("separation", 2)
 	news.add_child(_log)
-	_idle = UI.button("", 15, UI.GOLD)
+	_idle = UI.button("", 16)
+	_idle.icon = UI.icon("idle")
+	_idle.expand_icon = true
+	_idle.add_theme_constant_override("icon_max_width", 26)
+	_idle.custom_minimum_size = Vector2(190, 0)
 	_idle.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	_idle.pressed.connect(c.next_idle)
 	news.add_child(_idle)
-	_place(news, Control.PRESET_BOTTOM_LEFT, Vector2(14, -252))
-	_tooltip(_idle, func(): return "[b]Idle Rigs[/b]  [color=#ffc04d][Tab][/color]\nJump to a Rig with nothing to do.")
+	_place(news, Control.PRESET_BOTTOM_LEFT, Vector2(8, -END_H - 10))
+	_tooltip(_idle, func(): return "[b]Idle Villagers[/b]  %s\nJump to one with nothing to do." % _key("Tab"))
 
-	var mid := VBoxContainer.new()
-	mid.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	mid.add_theme_constant_override("separation", 6)
-	_advice = UI.label("", 18, UI.GOLD, true)
-	_advice.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_advice.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
-	_advice.add_theme_constant_override("outline_size", 8)
+	var words := VBoxContainer.new()
+	words.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	words.add_theme_constant_override("separation", 6)
+	_advice_box = UI.board("paper")
+	_advice_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_advice_box.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_advice_box.visible = false
+	_advice = UI.label("", 17, UI.INK, true)
 	_advice.visible = false
-	mid.add_child(_advice)
-	_alert = UI.label("", 19, UI.BAD, true)
+	_advice_box.add_child(_advice)
+	words.add_child(_advice_box)
+	_alert = UI.loose(UI.label("", 21, UI.BAD, true), 9)
 	_alert.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_alert.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
-	_alert.add_theme_constant_override("outline_size", 8)
-	mid.add_child(_alert)
-	_sel_panel = UI.panel(UI.BG, UI.LINE, 1, 9, 10)
-	_sel_panel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	_sel_box = HBoxContainer.new()
-	_sel_box.add_theme_constant_override("separation", 14)
-	_sel_panel.add_child(_sel_box)
-	mid.add_child(_sel_panel)
-	_place(mid, Control.PRESET_CENTER_BOTTOM, Vector2(-20, -12))
+	words.add_child(_alert)
+	_place(words, Control.PRESET_CENTER_BOTTOM, Vector2((END_H - CARD_W) / 2, -MID_H - 4))
 
-	var cp := UI.panel(UI.BG, UI.LINE, 1, 9, 9)
+	var cp := UI.board("bar_right", 27)
+	cp.get_theme_stylebox("panel").zoom = 0.9
+	bar.add_child(cp)
+	cp.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	cp.offset_left = -CARD_W
+	cp.anchor_left = 1.0
+	var both := Control.new()
+	both.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cp.add_child(both)
 	_card = GridContainer.new()
 	_card.columns = 4
-	_card.add_theme_constant_override("h_separation", 6)
-	_card.add_theme_constant_override("v_separation", 6)
+	_card.add_theme_constant_override("h_separation", 4)
+	_card.add_theme_constant_override("v_separation", 4)
 	for i in 12:
 		var b := CardButton.new()
 		b.key = CARD_KEYS[i]
@@ -503,47 +554,71 @@ func _build_bottom() -> void:
 		_card.add_child(b)
 		_slots.append(b)
 		_tooltip(b, func(): return b.action.get("tip", ""))
-	cp.add_child(_card)
-	_place(cp, Control.PRESET_BOTTOM_RIGHT, Vector2(-14, -12))
+	both.add_child(_card)
+	# nothing to command: the board offers what is always useful
+	_quick = VBoxContainer.new()
+	_quick.add_theme_constant_override("separation", 5)
+	both.add_child(_quick)
+	_quick.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_quick.alignment = BoxContainer.ALIGNMENT_CENTER
+	for q in [["Whole army", "F2", "attack", _pick_army], ["Go home", "Space", "supply", c.go_home], ["Pause, settings", "Esc", "stop", toggle_pause]]:
+		var b := UI.button("%s  [%s]" % [q[0], q[1]], 17)
+		b.icon = UI.icon(q[2])
+		b.expand_icon = true
+		b.add_theme_constant_override("icon_max_width", 34)
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.pressed.connect(q[3])
+		_quick.add_child(b)
 
-	_tip = UI.panel(Color(0.03, 0.04, 0.07, 0.97), UI.ORANGE, 1, 7, 11)
+	for i in 2:
+		var h := HornSlot.new()
+		bar.add_child(h)
+		h.setup(self, i)
+		h.position = Vector2(BAR_W + 6, END_H - (HornSlot.SIDE + 4) * (i + 1))
+		horn.append(h)
+
+	_tip = UI.board("paper")
 	_tip.visible = false
 	_tip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_tip_text = RichTextLabel.new()
 	_tip_text.bbcode_enabled = true
 	_tip_text.fit_content = true
-	_tip_text.custom_minimum_size.x = 290
+	_tip_text.custom_minimum_size.x = 316
 	_tip_text.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_tip_text.add_theme_font_override("normal_font", UI.font)
 	_tip_text.add_theme_font_override("bold_font", UI.bold)
+	_tip_text.add_theme_font_size_override("normal_font_size", 17)
+	_tip_text.add_theme_font_size_override("bold_font_size", 20)
+	_tip_text.add_theme_color_override("default_color", UI.INK)
 	_tip.add_child(_tip_text)
 
 
-## One column at the top: items, boss bar, LIFT OFF, toasts. Being one column, they can't overlap.
+## A key, as tooltips write it.
+static func _key(k: String) -> String:
+	return "[color=#a01a10][%s][/color]" % k
+
+
+## One column at the top: warnings, boss bar, LIFT OFF, new items. Being one column, they can't overlap.
 func _build_center() -> void:
 	var col := VBoxContainer.new()
 	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	col.add_theme_constant_override("separation", 10)
+	col.add_theme_constant_override("separation", 8)
 
-	_items_row = HFlowContainer.new()
-	_items_row.alignment = FlowContainer.ALIGNMENT_CENTER
-	_items_row.custom_minimum_size.x = 680
-	_items_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	col.add_child(_items_row)
-
-	_banner = UI.panel(Color(0.2, 0.025, 0.03, 0.94), UI.BAD, 2, 11, 10)
+	_banner = UI.board("flag_red")
 	_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_banner.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	_banner.visible = false
 	var strip := HBoxContainer.new()
 	strip.add_theme_constant_override("separation", 14)
 	_banner.add_child(strip)
-	strip.add_child(UI.image(UI.icon("hive"), 38, UI.BAD))
+	strip.add_child(UI.image(UI.icon("hive"), 60))
 	var words := VBoxContainer.new()
 	words.add_theme_constant_override("separation", -3)
+	words.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	strip.add_child(words)
-	_banner_text = UI.label("", 25, Color("ffd9d2"), true)
+	_banner_text = UI.loose(UI.label("", 28, Color("fff0d2"), true), 6)
 	words.add_child(_banner_text)
-	_banner_note = UI.label("", 16, Color("ff9d90"))
+	_banner_note = UI.label("", 17, Color("ffd3b0"))
 	words.add_child(_banner_note)
 	col.add_child(_banner)
 
@@ -551,82 +626,92 @@ func _build_center() -> void:
 	_boss_box.visible = false
 	_boss_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_boss_box.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	_boss_box.add_theme_constant_override("separation", 2)
-	_boss_name = UI.label("", 20, Color("ff8a9a"), true)
+	_boss_box.add_theme_constant_override("separation", -2)
+	var row := HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation", 6)
+	var face := UI.picture(Portraits.of("boss"), 78, "red")
+	face.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(face)
+	var beside := VBoxContainer.new()
+	beside.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	beside.alignment = BoxContainer.ALIGNMENT_CENTER
+	beside.add_theme_constant_override("separation", -2)
+	row.add_child(beside)
+	_boss_box.add_child(row)
+	_boss_name = UI.loose(UI.label("", 21, Color("ffb08a"), true))
 	_boss_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_boss_name.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
-	_boss_name.add_theme_constant_override("outline_size", 7)
-	_boss_box.add_child(_boss_name)
-	_boss_bar = _bar(Color("ff3b5e"), Vector2(620, 18))
-	_boss_box.add_child(_boss_bar)
+	beside.add_child(_boss_name)
+	_boss_bar = UI.gauge(Color("e0301c"), Vector2(620, 20))
+	beside.add_child(_boss_bar)
+	_boss_bar.draw.connect(func():                    # where it shuts its gates
+		for k in [0.33, 0.66]:
+			_boss_bar.draw_rect(Rect2(_boss_bar.size.x * k - 1.5, 2, 3, _boss_bar.size.y - 4), Color(0.1, 0.05, 0.02, 0.75)))
 	col.add_child(_boss_box)
 
-	_lift = UI.button("LIFT OFF", 30, UI.ORANGE, true)
-	_lift.custom_minimum_size = Vector2(380, 74)
+	_lift = UI.button("LIFT OFF", 32, "blue")
+	_lift.custom_minimum_size = Vector2(400, 76)
 	_lift.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	_lift.visible = false
 	_lift.pressed.connect(lift_off)
 	col.add_child(_lift)
-	_tooltip(_lift, func(): return "[b]Lift off[/b]  [color=#ffc04d][L][/color]\nYour whole base and every unit flies to the next stage. Ore, flux, credits and items come too.")
+	_tooltip(_lift, func(): return "[b]Lift off[/b]  %s\nYour whole base and every unit flies to the next land. Gold, wood and items come too." % _key("L"))
 
-	_summary = UI.panel(Color(0.04, 0.055, 0.09, 0.95), UI.GOOD, 2, 14, 18)
+	board = ChoiceBoard.new()
+	board.setup(self)
+	col.add_child(board)
+
+	_summary = UI.board("panel")
 	_summary.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	_summary.visible = false
 	_summary.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	col.add_child(_summary)
+	_place(_summary, Control.PRESET_TOP_RIGHT, Vector2(-14, 96))     # beside the two flights
 
 	_toast_box = CenterContainer.new()
 	_toast_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	col.add_child(_toast_box)
-	_place(col, Control.PRESET_CENTER_TOP, Vector2(-20, 12))
+	_place(col, Control.PRESET_CENTER_TOP, Vector2(0, 82))
+	_col = col
 	root.add_child(_enemy_list)
 	root.add_child(_tip)
 
 
-func _bar(col: Color, size_: Vector2) -> ProgressBar:
-	var b := ProgressBar.new()
-	b.custom_minimum_size = size_
-	b.show_percentage = false
-	b.max_value = 1.0
-	b.step = 0.0
-	b.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var cut := 5 if size_.y > 10 else 1
-	b.add_theme_stylebox_override("background", UI.box(Color(0.03, 0.04, 0.06, 0.95), col.darkened(0.5), 1, cut, 0))
-	b.add_theme_stylebox_override("fill", UI.box(col, col, 0, cut, 0))
-	return b
+
 
 
 func _build_pause() -> void:
 	_pause = ColorRect.new()
-	_pause.color = Color(0.01, 0.015, 0.03, 0.72)
+	_pause.color = UI.SHADE
 	_pause.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_pause.visible = false
 	root.add_child(_pause)
 	var cc := CenterContainer.new()
 	cc.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_pause.add_child(cc)
-	var p := UI.panel(UI.BG, UI.ORANGE, 1, 14, 26)
+	var p := UI.board("panel")
 	cc.add_child(p)
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 12)
+	v.add_theme_constant_override("separation", 14)
 	p.add_child(v)
-	_pause_title = UI.label("Paused", 34, UI.TEXT, true)
+	_pause_title = UI.label("Paused", 40, UI.GOLD, true)
+	_pause_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(_pause_title)
 	v.add_child(help_text())
 	var h := HBoxContainer.new()
+	h.alignment = BoxContainer.ALIGNMENT_CENTER
 	h.add_theme_constant_override("separation", 10)
 	v.add_child(h)
-	var a := UI.button("Resume", 20, UI.ORANGE, true)
+	var a := UI.button("Resume", 21, "blue")
 	a.pressed.connect(toggle_pause)
 	h.add_child(a)
-	_sound = UI.button("", 20)
+	_sound = UI.button("", 21)
 	var m := _sound
 	m.pressed.connect(_toggle_sound)
 	h.add_child(m)
-	var set_ := UI.button("Settings", 20)
+	var set_ := UI.button("Settings", 21)
 	set_.pressed.connect(open_settings)
 	h.add_child(set_)
-	var q := UI.button("Quit to menu", 20)
+	var q := UI.button("Quit to menu", 21, "red")
 	q.pressed.connect(func(): get_tree().paused = false; quit_to_menu.emit())
 	h.add_child(q)
 
@@ -636,45 +721,33 @@ static func help_text() -> RichTextLabel:
 	t.bbcode_enabled = true
 	t.fit_content = true
 	t.custom_minimum_size.x = 640
+	t.add_theme_font_override("normal_font", UI.font)
 	t.add_theme_font_override("bold_font", UI.bold)
+	t.add_theme_font_size_override("normal_font_size", 18)
+	t.add_theme_color_override("default_color", UI.TEXT)
 	t.add_theme_constant_override("line_separation", 4)
 	t.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var rows := [
 		["Left click / drag", "Select. Double-click picks all of that type"],
-		["Right click", "Move, attack, mine, repair, or open a chest"],
+		["Right click", "Move, attack, mine, chop, repair, or open a chest"],
 		["A then click", "Move, but fight everything on the way"],
+		["T / G", "Blow the horn of command, then click a place"],
 		["Q W E R ...", "The buttons at the bottom right"],
-		["G / T / B", "Sell ore / sell flux (Shift sells all) / buy ore"],
 		["Arrows, screen edge", "Move the camera. Wheel zooms"],
-		["Tab / F2 / Space", "Idle Rig / whole army / base or latest attack"],
+		["Tab / F2 / Space", "Idle Villager / whole army / base or latest attack"],
 		["Ctrl+1..9, 1..9", "Save and recall a group"],
 		["Hold Shift", "Queue orders, add to the selection, train 5"],
 		["Esc or P / M / F11", "Pause / sound on or off / full screen"],
 	]
 	var s := "[table=2]"
 	for r in rows:
-		s += "[cell padding=0,2,24,2][color=#ffc04d]%s[/color][/cell][cell padding=0,2,0,2]%s[/cell]" % r
+		s += "[cell padding=0,2,24,2][color=#ffcc4d]%s[/color][/cell][cell padding=0,2,0,2]%s[/cell]" % r
 	t.text = s + "[/table]"
 	return t
 
 
 # ------------------------------------------------------------------- actions
-func buy_now(much: bool) -> void:
-	if Run.credits > 0 and c.order({k = "buy_ore", n = 250 if much else 50}):
-		Sfx.play("cash")
-	else:
-		alert("No credits to buy ore with")
-		Sfx.play("deny")
 
-
-func sell_now(kind: String, all: bool) -> void:
-	if Run.get(kind) > 0 and c.order({k = "sell", r = kind, n = 999999 if all else (50 if kind == "ore" else 25)}):
-		Sfx.play("cash")
-		if kind == "ore":
-			step_done("sell")
-	else:
-		alert("No %s to sell" % kind)
-		Sfx.play("deny")
 
 
 func lift_off() -> void:
@@ -739,10 +812,9 @@ func _unhandled_key_input(ev: InputEvent) -> void:
 	if over or get_tree().paused or ev.ctrl_pressed or ev.meta_pressed:
 		return
 	match ev.keycode:
-		KEY_G: sell_now("ore", ev.shift_pressed)
-		KEY_T: sell_now("flux", ev.shift_pressed)
-		KEY_B: buy_now(ev.shift_pressed)
 		KEY_L: lift_off()
+		KEY_T: horn[0].press()
+		KEY_G: horn[1].press()
 		_: run_action(ev.keycode)
 
 
@@ -769,7 +841,7 @@ func _collect_actions() -> Dictionary:
 			for i in seen.size():
 				var id: String = seen[i]
 				var ab: Dictionary = DB.ABILITIES[id]
-				out[keys[i]] = {icon = id, tint = UI.GOLD, tip = "[b]%s[/b]\n%s\n[color=#93a1b5]Recharge: %.1fs[/color]" % [ab.name, ab.desc, ab.cd * pow(0.86, Run.count(DB.PLAYER, "capacitor"))], ability = id, run = c.use_ability.bind(id)}
+				out[keys[i]] = {icon = id, tint = UI.GOLD, tip = "[b]%s[/b]\n%s\n[color=#6f4f2f]Recharge: %.1fs[/color]" % [ab.name, ab.desc, ab.cd * pow(0.86, Run.count(DB.PLAYER, "capacitor"))], ability = id, run = c.use_ability.bind(id)}
 	elif not bs.is_empty():
 		var ready := bs.filter(func(b): return b.progress >= 1.0)
 		var trains := []
@@ -809,25 +881,25 @@ func _train(t: String) -> void:
 func _unit_tip(t: String) -> String:
 	var d := DB.info(t)
 	var s := "[b]%s[/b]\n%s\n" % [d.name, d.desc]
-	s += "[color=#6ff2ff]%d ore[/color]" % d.ore
-	if d.flux > 0:
-		s += "   [color=#7dffa0]%d flux[/color]" % d.flux
+	s += "[color=#8a5a00]%d gold[/color]" % d.gold
+	if d.wood > 0:
+		s += "   [color=#6b3d14]%d wood[/color]" % d.wood
 	if DB.UNITS.has(t):
 		s += "   %d supply" % d.supply
 	elif DB.RESEARCH.has(t):
-		s = s.replace("\n[color=#6ff2ff]", "\nLevel %d of 3. Lasts the whole run.\n[color=#6ff2ff]" % d.level)
-	s += "   [color=#93a1b5]%ds[/color]" % d.time
+		s = s.replace("\n[color=#8a5a00]", "\nLevel %d of 3. Lasts the whole run.\n[color=#8a5a00]" % d.level)
+	s += "   [color=#6f4f2f]%ds[/color]" % d.time
 	var facts := _unit_facts(t, d)
 	if facts != "":
-		s += "\n[color=#93a1b5]%s[/color]" % facts
+		s += "\n[color=#6f4f2f]%s[/color]" % facts
 	var missing := []
 	if d.has("needs") and not w.has_ready(d.needs):
 		missing.append("Build a %s first." % DB.info(d.needs).name)
 	if not Run.can_afford(d):
-		missing.append("You need %s more." % " and ".join([["ore", d.ore - Run.ore], ["flux", d.flux - Run.flux]].filter(func(x): return x[1] > 0).map(func(x): return "%d %s" % [x[1], x[0]])))
+		missing.append("You need %s more." % " and ".join([["gold", d.gold - Run.gold], ["wood", d.wood - Run.wood]].filter(func(x): return x[1] > 0).map(func(x): return "%d %s" % [x[1], x[0]])))
 	if DB.UNITS.has(t) and w.supply_used() + d.supply > w.supply_cap():
-		missing.append("No supply left: build a Habitat.")
-	return s + ("\n[color=#ff6a5a]%s[/color]" % " ".join(missing) if missing else "")
+		missing.append("No supply left: build a Cottage.")
+	return s + ("\n[color=#a01a10]%s[/color]" % " ".join(missing) if missing else "")
 
 
 ## The numbers behind a button, items and research included.
@@ -878,9 +950,10 @@ func _process(delta: float) -> void:
 		_sel_dirty = false
 		_t = 0.0
 		_refresh_selection()
-	_res.ore.text = str(Run.ore)
-	_res.flux.text = str(Run.flux)
-	_res.credits.text = "$%d" % Run.credits
+	_count_goods(delta)
+	var low := 82.0 + (show.words_h() if show and show.talking() else 0.0)      # the land's name goes above
+	_col.offset_top = 82.0 if Entity.ok(w.boss) else move_toward(_col.offset_top, low, 900.0 * delta)     # a boss needs the room at once
+	_point()
 	if _tip.visible and _tip_owner:
 		_tip.reset_size()
 		var r := _tip_owner.get_global_rect()
@@ -890,11 +963,21 @@ func _process(delta: float) -> void:
 			pos.y = r.end.y + 10
 		_tip.position = pos.clamp(Vector2(6, 6), vs - _tip.size - Vector2(6, 6))
 	_tick_hive_list()
+	_t2 -= delta
 	if _t <= 0:
 		_t = 0.15
 		_slow_refresh()
+	elif _t2 <= 0:
+		_t2 = 0.15
+		_slow_notices()
 	for f in _live:
 		f.call()
+	ready_in.clear()             # once for all the buttons
+	for u in c.sel:
+		if Entity.ok(u) and not u.is_building and u.ability != "":
+			var was: Array = ready_in.get(u.ability, [INF, 1.0])
+			if u.ability_cd < was[0]:
+				ready_in[u.ability] = [u.ability_cd, minf(1.0, u.ability_cd / DB.ABILITIES[u.ability].cd)]
 	for b in _slots:
 		b.tick(self)
 	if _lift.visible:
@@ -912,81 +995,178 @@ func _slow_refresh() -> void:
 	var used := w.supply_used()
 	var cap := w.supply_cap()
 	_res.supply.text = "%d/%d" % [used, cap]
-	_res.supply.add_theme_color_override("font_color", UI.BAD if used >= cap else UI.TEXT)
-	_sell_ore.text = _sell_text("ore", 50)
-	_sell_flux.text = _sell_text("flux", 25)
-	_sell_ore.disabled = Run.ore <= 0
-	_sell_flux.disabled = Run.flux <= 0
-	var lot := mini(50, Run.credits)
-	_buy_ore.text = "Buy %d ore: $%d" % [lot, lot] if lot > 0 else "No credits to buy ore with"
-	_buy_ore.disabled = lot <= 0
+	UI.ink(_res.supply, UI.BAD if used >= cap else UI.TEXT)
+	if c.sel.is_empty() and c.sel_chest == null and _who() != _people:
+		_sel_dirty = true
 	var idle := c.idle_workers().size()
 	_idle.visible = idle > 0 and w.phase != World.Phase.LANDING
-	_idle.text = "%d idle Rig%s [Tab]" % [idle, "" if idle == 1 else "s"]
-	_refresh_objectives()
+	_idle.text = "%d idle  [Tab]" % idle
 	var acts := _collect_actions()
 	_actions = acts
-	_card.get_parent().visible = not acts.is_empty()
+	_card.visible = not acts.is_empty()
+	_quick.visible = acts.is_empty()
 	for b in _slots:
-		b.set_action(acts.get(b.key, {}))
+		var act: Dictionary = acts.get(b.key, {})
+		b.set_action(act)
+		b.locked = act.get("needs", "") != "" and not w.has_ready(act.needs)
 	_refresh_tip()
+
+
+func _slow_notices() -> void:
+	_refresh_objectives()
 	_check_steps()
 	_watch_attack()
 	_give_advice()
 
 
-func _sell_text(kind: String, lot: int) -> String:
-	var n := mini(lot, Run.get(kind))
-	return "Sell %d %s: $%d" % [n, kind, maxi(1, roundi(n * Run.price(kind)))] if n > 0 else "No %s to sell" % kind
+## The numbers on the sign run towards the truth, and jump a little when there is more.
+func _count_goods(delta: float) -> void:
+	_coin_t -= delta
+	for k: String in ["gold", "wood"]:
+		var now: int = Run.get(k)
+		var was: float = _said.get(k, now)
+		var v := move_toward(was, now, maxf(absf(now - was) * 9.0, 30.0) * delta)
+		if not _said.has(k) or get_tree().paused:
+			v = now
+		if now > was + 0.5 and _coin_t <= 0.0:
+			_coin_t = 0.9
+			_fly(UI.icon(k), _home(), _res[k].get_parent().get_child(0))
+		_said[k] = v
+		_res[k].text = str(roundi(v))
 
 
+## Where the first keep is on the screen, or the middle of it when that is out of sight.
+func _home() -> Vector2:
+	var core := w.main_core()
+	if core == null:
+		return root.size / 2
+	var p := c.cam.unproject_position(Vector3(core.pos.x, 2.5, core.pos.y))
+	return p if root.get_rect().has_point(p) else Vector2.INF
+
+
+## A small picture that flies to `to`, which then hops.
+func _fly(tex: Texture2D, from: Vector2, to: Control, size := 28.0) -> void:
+	if from == Vector2.INF:
+		_pop(to, 1.2)
+		return
+	var n := UI.image(tex, size)
+	root.add_child(n)
+	root.move_child(n, _pause.get_index())       # never in front of a board that covers the game
+	n.size = Vector2.ONE * size
+	n.pivot_offset = n.size / 2
+	var a := from - n.size / 2
+	var b := to.get_global_rect().get_center() - n.size / 2
+	var bend := a.lerp(b, 0.4) + Vector2((a.y - b.y) * 0.25, -60)
+	var tw := n.create_tween()
+	tw.tween_method(func(t: float): n.position = a.bezier_interpolate(bend, bend, b, t), 0.0, 1.0, 0.65).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.parallel().tween_property(n, "scale", Vector2.ONE * 0.8, 0.65).from(Vector2.ONE * 1.3)
+	var goal: WeakRef = weakref(to)       # the shelf may have been laid out anew by the time it lands
+	tw.tween_callback(func():
+		if goal.get_ref() != null:
+			_pop(goal.get_ref(), 1.25)
+		n.queue_free())
+
+
+func _pick_army() -> void:
+	c.select(c.army())
+
+
+static func _pop(n: Control, by: float) -> void:
+	if not is_instance_valid(n) or not n.is_inside_tree():
+		return
+	n.pivot_offset = n.size / 2
+	var tw := n.create_tween()
+	tw.tween_property(n, "scale", Vector2.ONE * by, 0.07)
+	tw.tween_property(n, "scale", Vector2.ONE, 0.25).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+
+## The mouse pointer says what a click would do.
+func _point() -> void:
+	var on := get_viewport().gui_get_hovered_control()
+	var kind := "point"
+	if over or get_tree().paused or (on != null and on.mouse_filter == Control.MOUSE_FILTER_STOP):
+		pass
+	elif c.mode in ["attack", "horn"]:
+		kind = "target"
+	elif is_instance_valid(c.hover):
+		if c.hover is Chest or c.hover is Find:
+			kind = "hand"
+		elif c.hover is ResourceNode:
+			kind = "pick"
+		elif c.hover is Entity and c.hover.team == DB.ENEMY:
+			kind = "sword"
+		elif c.hover is Building and c.hover.hp < c.hover.max_hp - 0.5 and not c.workers().is_empty():
+			kind = "hammer"
+	UI.pointer(kind)
+
+
+## The notice at the top left: where we are, what is left to do, and when they come.
 func _refresh_objectives() -> void:
-	var rows := [["Stage %d of 6" % Run.stage, 15, UI.ORANGE, true], [w.stage.name, 23, UI.TEXT, true]]
+	# picture (or ""), text, size, colour
+	var rows := [["", "Land %d of 6" % Run.stage, 15, UI.INK_RED], ["", w.stage.name, 27, UI.INK]]
+	if w.twist != "":
+		rows.append([Choices.LANDS[w.twist].icon, Choices.LANDS[w.twist].name, 18, UI.INK_RED])
 	match w.phase:
 		World.Phase.CLEARED:
-			rows.append(["Spend what you can, then lift off", 16, UI.GOOD])
+			rows.append(["done", "Spend what you can, then lift off", 17, UI.INK_GREEN])
 		World.Phase.PLAY:
 			if Run.is_boss_stage():
 				if w.boss == null:
-					rows.append(["It wakes in %d s" % maxi(0, ceili(w.ai.wave_t)), 16, UI.BAD])
+					rows.append(["hourglass", "It gets up in %d s" % maxi(0, ceili(w.ai.wave_t)), 19, UI.INK_RED])
 				else:
-					rows.append(["Kill the Worldhive", 16, UI.TEXT])
+					rows.append(["skull", "Topple it", 19, UI.INK])
 			else:
 				var o := w.objectives_left()
-				rows.append(["Hive Hearts to destroy: %d" % o.heart, 16, UI.TEXT if o.heart > 0 else UI.GOOD])
-				rows.append(["Brood Pits to destroy: %d" % o.spawner, 16, UI.TEXT if o.spawner > 0 else UI.GOOD])
+				for x in [["great_hall", o.great_hall], ["war_tent", o.war_tent]]:
+					rows.append(["done" if x[1] <= 0 else x[0], "%s: %d left" % [DB.info(x[0]).name, x[1]] if x[1] > 0 else DB.info(x[0]).name, 18, UI.INK if x[1] > 0 else UI.INK_GREEN])
 				var t := maxi(0, ceili(w.ai.wave_t))
 				if t > 0:
-					rows.append(["Next attack in %d:%02d" % [t / 60, t % 60], 16, UI.BAD if t < 15 else UI.DIM])
+					rows.append(["hourglass", "Next raid in %d:%02d" % [t / 60, t % 60], 18, UI.INK_RED if t < 15 else UI.INK])
 				else:
-					rows.append(["The hive is searching for you", 16, UI.GOLD])
+					rows.append(["scope", "They are looking for you", 18, UI.INK_RED])
 	var s := int(Run.time)
-	rows.append(["Run time %d:%02d" % [s / 60, s % 60], 15, UI.DIM])
+	rows.append(["", "Playing for %d:%02d" % [s / 60, s % 60], 15, UI.INK_DIM])
 	while _obj.get_child_count() < rows.size():
-		_obj.add_child(UI.label("", 16, UI.TEXT, _obj.get_child_count() < 2))
+		var h := HBoxContainer.new()
+		h.add_theme_constant_override("separation", 7)
+		h.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		h.add_child(UI.image(null, 28))
+		h.add_child(UI.label("", 16, UI.INK, true))
+		_obj.add_child(h)
 	for i in _obj.get_child_count():
-		var l: Label = _obj.get_child(i)
-		l.visible = i < rows.size()
-		if l.visible:
-			l.text = rows[i][0]
-			l.add_theme_font_size_override("font_size", rows[i][1])
-			l.add_theme_color_override("font_color", rows[i][2])
+		var h: Control = _obj.get_child(i)
+		h.visible = i < rows.size()
+		if not h.visible:
+			continue
+		var pic: TextureRect = h.get_child(0)
+		var l: Label = h.get_child(1)
+		pic.visible = rows[i][0] != ""
+		if pic.visible:
+			pic.texture = Portraits.of(rows[i][0]) if DB.BUILDINGS.has(rows[i][0]) else UI.icon(rows[i][0])
+		if l.text != rows[i][1]:
+			l.text = rows[i][1]
+			l.add_theme_font_size_override("font_size", rows[i][2])
+			UI.ink(l, rows[i][3])
 
 
+## An item as a painted medal. The metal says how rare it is.
 func _item_chip(id: String, count: int, size: float) -> Control:
 	var d := DB.item(id)
-	var col: Color = DB.TIER_COLORS[d.tier]
-	var p := UI.panel(Color(col.darkened(0.78), 0.95), col, 2 if d.tier > 0 else 1, 6, 5)
-	p.add_child(UI.image(UI.icon(id), size, col))
+	var p := UI.image(UI.art("medal_%d" % d.tier), size)
+	var pic := UI.image(UI.icon(id), 0)
+	p.add_child(pic)
+	pic.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, roundi(size * 0.13))
 	if count > 1:
-		var l := UI.label("x%d" % count, 13, Color.WHITE, true)
-		l.size_flags_horizontal = Control.SIZE_SHRINK_END
-		l.size_flags_vertical = Control.SIZE_SHRINK_END
-		l.add_theme_color_override("font_outline_color", Color.BLACK)
-		l.add_theme_constant_override("outline_size", 5)
+		var l := UI.loose(UI.label("x%d" % count if size > 30 else str(count), roundi(clampf(size * 0.4, 12, 16)), Color.WHITE, true), 6)
 		p.add_child(l)
+		l.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+		l.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+		l.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	p.mouse_filter = Control.MOUSE_FILTER_STOP
-	_tooltip(p, func(): return "[b][color=#%s]%s[/color][/b]%s\n%s\n[color=#93a1b5]%s[/color]" % [col.to_html(false), d.name, "  x%d" % count if count > 1 else "", d.desc, _item_notes(d)])
+	p.pivot_offset = Vector2(size, size) / 2
+	p.mouse_entered.connect(func(): p.scale = Vector2.ONE * 1.18; p.z_index = 1)
+	p.mouse_exited.connect(func(): p.scale = Vector2.ONE; p.z_index = 0)
+	_tooltip(p, func(): return "[b][color=#%s]%s[/color][/b]%s\n%s\n[color=#6f4f2f]%s[/color]" % [["2b190d", "2c6b1c", "a01a10"][d.tier], d.name, "  x%d" % count if count > 1 else "", d.desc, _item_notes(d)])
 	return p
 
 
@@ -1002,17 +1182,30 @@ func _item_notes(d: Dictionary) -> String:
 
 func _refresh_items() -> void:
 	for n in _items_row.get_children():
+		_items_row.remove_child(n)
 		n.queue_free()
 	for id in Run.items:
-		var chip := _item_chip(id, Run.items[id], 30)
+		var chip := _item_chip(id, Run.items[id], 42 if Run.items.size() <= 20 else 23)
 		_items_row.add_child(chip)
 		if at_start.has("shown") and Run.items[id] > at_start.shown.get(id, 0):      # new: it glows for a while
 			var tw := chip.create_tween()
 			for i in 5:
-				tw.tween_property(chip, "modulate", Color(2.2, 2.0, 1.5), 0.25)
+				tw.tween_property(chip, "modulate", Color(1.9, 1.7, 1.3), 0.25)
 				tw.tween_property(chip, "modulate", Color.WHITE, 0.45)
 	at_start.shown = Run.items.duplicate()
+	_lay_items()
 	_refresh_hive_list()
+
+
+## Side by side on the shelf, a bit closer when it gets crowded; more than 20 kinds go in two rows.
+func _lay_items() -> void:
+	var n := _items_row.get_child_count()
+	var size := 42.0 if n <= 20 else 23.0
+	var per := n if n <= 20 else maxi(1, ceili(n / 2.0))
+	var step := minf(size + 4.0, (_items_row.size.x - size) / maxf(1.0, per - 1))
+	for i in n:
+		_items_row.get_child(i).position = Vector2(i % per * step, 0 if n <= 20 else (-1 if i < per else 22))
+		_items_row.get_child(i).size = Vector2(size, size)
 
 
 func _refresh_selection() -> void:
@@ -1020,8 +1213,11 @@ func _refresh_selection() -> void:
 		n.queue_free()
 	_live = []
 	var list := c.sel.filter(func(e): return Entity.ok(e))
-	_sel_panel.visible = not list.is_empty() or c.sel_chest != null
-	if c.sel_chest:
+	if list.is_empty() and c.sel_chest == null:
+		_selection_none()
+	elif c.sel_chest is Find:
+		_selection_find(c.sel_chest)
+	elif c.sel_chest:
 		_selection_chest(c.sel_chest)
 	elif list.size() == 1:
 		_selection_one(list[0])
@@ -1029,73 +1225,180 @@ func _refresh_selection() -> void:
 		_selection_many(list)
 
 
+## Everyone there is, by kind, as text: tells when the overview has to be drawn again.
+func _who() -> String:
+	var n := {}
+	for e in w.ents:
+		if e.team == DB.PLAYER and not e.is_building:
+			n[e.type] = n.get(e.type, 0) + 1
+	return str(n)
+
+
+## Nothing selected: the whole crowd, one picture a kind. A click selects them.
+func _selection_none() -> void:
+	_people = _who()
+	var by := {}
+	for t in DB.UNITS:
+		var all := w.mine(t).filter(func(e): return not e.is_building)
+		if not all.is_empty():
+			by[t] = all
+	_kinds(by)
+
+
+## One big picture for each kind.
+func _kinds(by: Dictionary) -> void:
+	for t in by:
+		_sel_box.add_child(_group_card(t, by[t], minf(96.0, 600.0 / by.size() - 12.0), true))
+
+
 func _portrait(t: String, size: float) -> Control:
-	var p := UI.panel(Color(0.1, 0.13, 0.19, 1), UI.LINE, 1, 7, 2)
-	p.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	p.add_child(UI.image(Portraits.of(t), size))
-	return p
+	var enemy: bool = DB.UNITS.has(t) and DB.UNITS[t].has("cost") or t in ["great_hall", "war_tent", "spike_tower", "loot_pile", "hex_totem"]
+	return UI.picture(Portraits.of(t), size, "gold" if t.begins_with("chest") else ("red" if enemy else "blue"))
 
 
 func _selection_chest(ch: Chest) -> void:
 	var d: Dictionary = DB.CHESTS[ch.tier]
-	_sel_box.add_child(_portrait(d.model, 112))
+	_sel_box.add_child(_portrait(d.model, 104))
 	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 1)
+	v.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_sel_box.add_child(v)
-	v.add_child(UI.label(d.name, 24, d.color, true))
-	var cost := UI.label("Free", 17, UI.GOLD)
+	v.add_child(UI.label(d.name, 25, UI.TEXT, true))
+	var cost := UI.label("Free", 19, UI.GOLD, true)
 	v.add_child(cost)
 	if ch.cost > 0:
-		_live.append(func(): cost.text = "Costs $%d. You have $%d." % [ch.cost, Run.credits])
+		_live.append(func(): cost.text = "Costs %d gold. You have %d." % [ch.cost, Run.gold]; UI.ink(cost, UI.GOLD if Run.gold >= ch.cost else UI.BAD))
 	var o: Array = d.odds
 	var parts := []
 	for i in 3:
 		if o[i] > 0:
 			parts.append("%d%% %s" % [roundi(o[i] * 100), DB.TIER_NAMES[i].to_lower()])
-	v.add_child(UI.label("Holds one item: " + ", ".join(parts), 16, UI.DIM))
-	v.add_child(UI.label("Select a unit and right-click the chest to buy it.", 16, UI.DIM))
+	v.add_child(UI.label("Holds one item: " + ", ".join(parts), 17, UI.TEXT))
+	v.add_child(UI.label("Select a unit and right-click the chest to buy it.", 17, UI.DIM))
+
+
+func _selection_find(f: Find) -> void:
+	board.ask_again(str(f.id))
+	var d: Dictionary = Choices.FINDS[f.kind]
+	_sel_box.add_child(UI.picture(UI.icon(d.icon), 104, "gold"))
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 1)
+	v.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_sel_box.add_child(v)
+	v.add_child(UI.label(d.name, 25, UI.TEXT, true))
+	var t := UI.label(d.desc, 17, UI.TEXT)
+	t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	t.custom_minimum_size.x = 480
+	v.add_child(t)
+	if f.kind != "camp":
+		v.add_child(UI.label("Select a unit and right-click it to go there.", 17, UI.DIM))
 
 
 func _selection_one(e: Entity) -> void:
-	_sel_box.add_child(_portrait(e.type, 112))
-	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 2)
-	v.custom_minimum_size.x = 400
-	_sel_box.add_child(v)
+	_sel_box.add_child(_portrait(e.type, 126))
 	var mine := e.team == DB.PLAYER
-	v.add_child(UI.label(e.d.name, 24, UI.TEXT if mine else DB.ENEMY_COLOR, true))
-	var bar := _bar(UI.GOOD.darkened(0.15) if mine else Color("ff4f6a"), Vector2(400, 10))
+	var trains: bool = e is Building and mine and e.d.has("trains")
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 1)
+	v.custom_minimum_size.x = 460
+	v.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_sel_box.add_child(v)
+	var top := HBoxContainer.new()
+	top.add_theme_constant_override("separation", 12)
+	v.add_child(top)
+	top.add_child(UI.label(e.title() if e is Unit else e.d.name, 24, UI.TEXT if mine else Color("ff9a78"), true))
+	var note := UI.label("", 16, UI.GOLD)
+	note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	note.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	top.add_child(note)
+	var bar := UI.gauge(Color("5cb82e") if mine else Color("d8321e"), Vector2(460, 20))
 	v.add_child(bar)
-	var hp := UI.label("", 16)
-	v.add_child(hp)
-	_live.append(func():
-		if Entity.ok(e):
-			bar.value = e.hp / e.max_hp
-			hp.text = "%d / %d health%s" % [ceili(e.hp), roundi(e.max_hp), "   +%d shield" % roundi(e.shield) if e.shield > 0 else ""])
-	var st := UI.label("", 16, UI.DIM)
-	v.add_child(st)
+	var hp := UI.loose(UI.label("", 15, UI.TEXT, true), 5)
+	hp.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hp.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	bar.add_child(hp)
+	hp.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	# what it can do, as small pictures with a number
+	var facts := HBoxContainer.new()
+	facts.add_theme_constant_override("separation", 16)
+	v.add_child(facts)
+	var nums := {}
+	for f in [["dmg", "attack", "Damage of one attack"], ["rate", "hourglass", "Attacks a second"], ["range", "marked", "Range"], ["armor", "hold", "Armour: every hit does this much less"]]:
+		var cell := HBoxContainer.new()
+		cell.add_theme_constant_override("separation", 3)
+		cell.mouse_filter = Control.MOUSE_FILTER_PASS
+		cell.add_child(UI.image(UI.icon(f[1]), 24))
+		var l := UI.label("", 18, UI.TEXT, true)
+		cell.add_child(l)
+		facts.add_child(cell)
+		_tooltip(cell, func(): return f[2])
+		nums[f[0]] = l
+	if e.d.has("guard"):
+		var shield := UI.label("shield %d%%" % roundi(e.d.guard * 100), 16, UI.GOLD, true)
+		shield.mouse_filter = Control.MOUSE_FILTER_PASS
+		_tooltip(shield, func(): return "Stops this much of every shot, throw and blast from the front")
+		facts.add_child(shield)
+	# the items that help it
+	var helps := HBoxContainer.new()
+	helps.add_theme_constant_override("separation", 2)
+	helps.alignment = BoxContainer.ALIGNMENT_END
+	helps.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	facts.add_child(helps)
+	var have := _items_for(e)
+	var desc := UI.label(e.d.desc if not e is Unit or e.champ == "" else "A %s champion. %s." % [Choices.TRAITS[e.champ].name, Choices.TRAITS[e.champ].desc], 16, UI.DIM)
+	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	desc.max_lines_visible = 2
+	desc.add_theme_constant_override("line_spacing", -4)
+	v.add_child(desc)
+	for id in have.slice(0, 6):
+		helps.add_child(_item_chip(id, Run.count(e.team, id), 31))
+	if have.size() > 6:
+		helps.add_child(UI.label("+%d" % (have.size() - 6), 16, UI.DIM, true))
+	helps.visible = not have.is_empty()
+	if not have.is_empty():
+		_tooltip(top.get_child(0), func(): return e.d.desc)
+		top.get_child(0).mouse_filter = Control.MOUSE_FILTER_PASS
 	_live.append(func():
 		if not Entity.ok(e):
 			return
-		var parts := []
+		bar.value = e.hp / e.max_hp
+		hp.text = "%d / %d%s" % [ceili(e.hp), roundi(e.max_hp), "   +%d shield" % roundi(e.shield) if e.shield > 0 else ""]
+		nums.dmg.text = _num(e.st.dmg)
+		nums.rate.text = _num(1.0 / maxf(e.st.rate, 0.01))
+		nums.range.text = _num(e.attack_range() if e is Unit else e.st.range)
+		nums.armor.text = str(int(e.st.armor))
+		for k in ["dmg", "rate", "range"]:
+			nums[k].get_parent().visible = e.st.dmg > 0
+		nums.armor.get_parent().visible = e.st.armor > 0
+		note.text = ""
 		if e is Building and e.progress < 1.0:
-			parts.append("Under construction: %d%%" % int(e.progress * 100))
-		if e.st.dmg > 0:
-			parts.append("Damage %s" % _num(e.st.dmg))
-			parts.append("Attacks/s %s" % _num(1.0 / e.st.rate))
-			parts.append("Range %s" % _num(e.attack_range() if e is Unit else e.st.range))
-		if e.st.armor > 0:
-			parts.append("Armour %d" % e.st.armor)
-		if mine and e.type == "workshop":
-			parts.append("%d of %d levels researched" % [Run.research.size(), DB.RESEARCH.size()])
-		if e is Unit and e.is_worker() and e.cargo > 0:
-			parts.append("Carrying %d %s" % [e.cargo, e.cargo_kind])
-		st.visible = not parts.is_empty()
-		st.text = "   ".join(parts))
-	var desc := UI.label(e.d.desc, 15, UI.DIM)
-	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	v.add_child(desc)
-	if e is Building and mine and e.d.has("trains"):
+			note.text = "Going up: %d%%" % int(e.progress * 100)
+		elif mine and e.d.has("research"):
+			note.text = "%d of %d levels researched" % [Run.research.size(), DB.RESEARCH.size()]
+		elif e is Unit and e.is_worker() and e.cargo > 0:
+			note.text = "Carrying %d %s" % [e.cargo, e.cargo_kind]
+		if trains:       # while something is being trained, the queue takes the right half
+			var busy: bool = not e.queue.is_empty()
+			v.custom_minimum_size.x = 210 if busy else 460
+			bar.custom_minimum_size.x = v.custom_minimum_size.x
+			note.visible = not busy
+			helps.visible = not busy and not have.is_empty()
+			desc.visible = not busy)
+	if trains:
 		_queue_view(e)
+
+
+## The items that change something for this one: those for its role, and those for everybody.
+func _items_for(e: Entity) -> Array:
+	var all: Dictionary = Run.items if e.team == DB.PLAYER else Run.enemy_items
+	if e is Building and e.d.get("role", "") == "":
+		return []
+	var out := []
+	for id in all:
+		var roles: Array = DB.item(id).get("roles", [])
+		if e.d.get("role", "-") in roles or (roles.is_empty() and not e.is_building):
+			out.append(id)
+	return out
 
 
 ## Units in training: the current one with its progress, then the rest.
@@ -1103,11 +1406,12 @@ func _queue_view(e: Building) -> void:
 	var box := VBoxContainer.new()
 	box.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_sel_box.add_child(box)
-	var title := UI.label("", 16, UI.TEXT)
+	var title := UI.label("", 16, UI.TEXT, true)
 	box.add_child(title)
-	var bar := _bar(UI.ORE, Vector2(248, 10))
+	var bar := UI.gauge(UI.GOLD, Vector2(240, 18))
 	box.add_child(bar)
 	var q := HBoxContainer.new()
+	q.add_theme_constant_override("separation", 3)
 	box.add_child(q)
 	var state := {key = "-"}
 	_live.append(func():
@@ -1117,36 +1421,37 @@ func _queue_view(e: Building) -> void:
 		if e.queue.is_empty():
 			return
 		bar.value = e.train_t / e.train_time()
-		title.text = "%s: %s, %d s" % ["Researching" if DB.RESEARCH.has(e.queue[0]) else "Training", DB.info(e.queue[0]).name, ceili(e.train_time() - e.train_t)]
+		title.text = "%s, %d s" % [DB.info(e.queue[0]).name, ceili(e.train_time() - e.train_t)]
 		var key := ",".join(e.queue)
 		if key == state.key:
 			return
 		state.key = key
 		for n in q.get_children():
 			n.queue_free()
-		for t in e.queue:
-			q.add_child(_portrait(t, 40) if not DB.RESEARCH.has(t) else UI.image(UI.icon(DB.RESEARCH[t].line), 40, UI.ORE)))
+		for i in e.queue.size():
+			var t: String = e.queue[i]
+			var big := 58 if i == 0 else 42
+			q.add_child(_portrait(t, big) if not DB.RESEARCH.has(t) else UI.picture(UI.icon(DB.RESEARCH[t].line), big, "gold")))
 
 
-## Up to 12: one picture each, with its health. More than that: one picture per type.
+## Up to 12: one picture each, with its health. More than that: one picture per kind.
 func _selection_many(list: Array) -> void:
 	var by := {}
 	for e in list:
 		by.get_or_add(e.type, []).append(e)
-	if list.size() <= 12:
-		var grid := GridContainer.new()
-		grid.columns = 6 if list.size() > 6 else list.size()
-		_sel_box.add_child(grid)
-		for t in by:
-			for e in by[t]:
-				grid.add_child(_group_card(t, [e], 62 if list.size() <= 6 else 52))
-	else:
-		for t in by:
-			_sel_box.add_child(_group_card(t, by[t], 74))
-	if by.size() == 1:
-		var l := UI.label(_count(list.size(), by.keys()[0]), 19, UI.TEXT, true)
-		l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		_sel_box.add_child(l)
+	if list.size() > 12:
+		_kinds(by)
+		return
+	var few := list.size() <= 5
+	var grid := GridContainer.new()
+	grid.columns = 5 if few else 6
+	grid.add_theme_constant_override("h_separation", 10 if few else 28)
+	grid.add_theme_constant_override("v_separation", 3)
+	grid.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_sel_box.add_child(grid)
+	for t in by:
+		for e in by[t]:
+			grid.add_child(_group_card(t, [e], 100 if few else 54, few))
 
 
 func _num(x: float) -> String:
@@ -1160,14 +1465,19 @@ func _count(n: int, t: String) -> String:
 	return "%d %s" % [n, s]
 
 
-func _group_card(t: String, group: Array, size: float) -> Control:
+## named: with the name under it, and the number in the corner.
+func _group_card(t: String, group: Array, size: float, named := false) -> Control:
 	var b := VBoxContainer.new()
-	b.add_theme_constant_override("separation", 3)
+	b.add_theme_constant_override("separation", 0)
 	b.mouse_filter = Control.MOUSE_FILTER_STOP
+	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	b.mouse_entered.connect(func(): b.modulate = Color(1.22, 1.18, 1.1))
+	b.mouse_exited.connect(func(): b.modulate = Color.WHITE)
 	var p := _portrait(t, size)
 	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	b.add_child(p)
-	var bar := _bar(UI.GOOD.darkened(0.15), Vector2(size, 6))
+	var bar := UI.gauge(Color("5cb82e"), Vector2(size, 9))
 	b.add_child(bar)
 	_live.append(func():
 		var hp := 0.0
@@ -1176,10 +1486,21 @@ func _group_card(t: String, group: Array, size: float) -> Control:
 			if Entity.ok(e):
 				hp += e.hp
 				full += e.max_hp
-		bar.value = hp / maxf(1.0, full))
-	if group.size() > 1 or size > 70:
-		var l := UI.label(_count(group.size(), t), 15, UI.TEXT, true)
+		var now := snappedf(hp / maxf(1.0, full), 0.01)
+		if now == bar.value:
+			return
+		bar.value = now
+		bar.get_theme_stylebox("fill").tint = Color("d8321e") if bar.value < 0.3 else (Color("e8a020") if bar.value < 0.6 else Color("5cb82e")))
+	if group.size() > 1:
+		var many := UI.loose(UI.label(str(group.size()), 26, UI.TEXT, true), 9)
+		p.add_child(many)
+		many.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 7)
+		many.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+		many.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	if named:
+		var l := UI.label(DB.info(t).name, 15 if DB.info(t).name.length() < 11 else 13, UI.TEXT, true)
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		l.clip_text = true
 		b.add_child(l)
 	b.gui_input.connect(func(ev): if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT: c.select(group))
 	_tooltip(b, func(): return "[b]%s[/b]\nClick to select only %s." % [DB.info(t).name, "these" if group.size() > 1 else "this one"])
@@ -1188,16 +1509,15 @@ func _group_card(t: String, group: Array, size: float) -> Control:
 
 # ------------------------------------------------------------------ messages
 func _on_message(s: String, col: Color) -> void:
-	if s.begins_with("Courier down"):
-		step_done("courier")
-	if s == "The hive is attacking":
+	if s.begins_with("Loot runner down"):
+		step_done("runner")
+	if s.ends_with("is attacking") or s.ends_with("are attacking"):
 		_wave_from = _hive_side()
 		_wave_until = w.time + 50.0
-		banner("The hive is attacking", "It comes from the %s. Follow the red arrow." % compass(_wave_from - World.START))
-		Sfx.play("horn")
+		banner(s, "They come from the %s. Follow the red arrow." % compass(_wave_from - World.START))
 	elif s == "Your base is under attack":
 		banner(s, "Press Space to go there")
-	elif s.begins_with("Stage %d:" % Run.stage) or s.begins_with("Hive destroyed!"):
+	elif s.begins_with("Stage %d:" % Run.stage) or s.begins_with("The horde is broken!"):
 		pass       # StageShow says it, bigger
 	elif col.r > 0.9 and col.g < 0.5 and col.b < 0.45:
 		alert(s)
@@ -1209,7 +1529,8 @@ func banner(title: String, note: String) -> void:
 	_banner_text.text = title
 	_banner_note.text = note
 	_banner.visible = true
-	_banner.modulate = Color(2.0, 1.6, 1.6, 1.0)
+	_banner.modulate = Color(1.8, 1.5, 1.4, 1.0)
+	_pop.call_deferred(_banner, 1.12)
 	if _banner_tw:
 		_banner_tw.kill()
 	_banner_tw = _banner.create_tween()
@@ -1229,7 +1550,7 @@ func _hive_side() -> Vector2:
 	var best := Vector2(100, 28)
 	var bd := INF
 	for e in w.ents:
-		if e.team == DB.ENEMY and e.type in ["heart", "spawner"] and e.pos.distance_to(World.START) < bd:
+		if e.team == DB.ENEMY and e.type in ["great_hall", "war_tent"] and e.pos.distance_to(World.START) < bd:
 			bd = e.pos.distance_to(World.START)
 			best = e.pos
 	return best
@@ -1272,23 +1593,26 @@ func _give_advice() -> void:
 	if buying and _advice.visible and _advice.text == CHEST_HINT:       # someone is on the way: enough said
 		_advice_tw.kill()
 		_advice.visible = false
+		_advice_box.visible = false
 	if w.time < _advice_t or show.talking():
 		return
 	var used := w.supply_used()
 	var cap := w.supply_cap()
-	if Run.ore < 50 and Run.credits >= 150 and w.nearest_node(World.START, "ore", 26.0) == null:
-		advise("dry", "The crystals at home are used up. Buy ore with credits (B), or build a Core at new ones.", 60.0)
-	elif used >= cap and cap < 150 and not w.mine("habitat").any(func(b): return b.progress < 1.0) and w.mine().any(func(e): return e.is_building and e.d.has("trains") and not e.d.has("research")):
-		advise("supply", "Supply is full, so nothing can be trained. Build a Habitat (Rig, then Q).", 45.0)
+	if Run.gold < 150 and w.nodes.any(func(n): return n.kind == "gold" and n.amount <= 0 and n.pos.distance_to(World.START) < 26.0):
+		advise("dry", "The gold mine at home is down to crumbs. Build a Keep near another mine.", 60.0)
+	elif Run.wood < 20 and Run.stage == 1 and w.time > 40.0 and not w.mine("villager").any(func(u): return u.orders.any(func(o): return o.get("kind", "") == "wood")):
+		advise("wood", "Nobody is chopping wood, and buildings need it. Send two Villagers to the trees.", 60.0)
+	elif used >= cap and cap < 150 and not w.mine("cottage").any(func(b): return b.progress < 1.0) and w.mine().any(func(e): return e.is_building and e.d.has("trains") and not e.d.has("research")):
+		advise("supply", "Supply is full, so nothing can be trained. Build a Cottage (Villager, then Q).", 45.0)
 	elif _idle_since >= 0 and w.time - _idle_since > 6.0:
 		var n := c.idle_workers().size()
-		advise("idle", "%d Rig%s nothing to do. Press Tab, then right-click ore." % [n, " has" if n == 1 else "s have"], 60.0)
+		advise("idle", "%d Villager%s nothing to do. Press Tab, then right-click gold." % [n, " has" if n == 1 else "s have"], 60.0)
 	elif _hot > 0:
 		return            # no small talk in a fight
-	elif Run.stage <= 2 and w.chests.any(func(x): return x.known and x.cost <= Run.credits) and not buying:
+	elif Run.stage <= 2 and w.chests.any(func(x): return x.known and x.cost <= Run.gold) and not buying:
 		advise("chest", CHEST_HINT, 90.0)
-	elif Run.stage <= 2 and Run.ore > 450:
-		advise("ore", "%d ore is lying around. Build, train, or sell some for chests (G)." % Run.ore, 90.0)
+	elif Run.stage <= 2 and Run.gold > 450:
+		advise("gold", "%d gold is lying around. Build, train, or open a chest." % Run.gold, 90.0)
 
 
 func advise(key: String, text: String, again: float) -> void:
@@ -1298,21 +1622,22 @@ func advise(key: String, text: String, again: float) -> void:
 	_advice_t = w.time + 9.0
 	_advice.text = text
 	_advice.visible = true
-	_advice.modulate.a = 0.0
+	_advice_box.visible = true
+	_advice_box.modulate.a = 0.0
 	if _advice_tw:
 		_advice_tw.kill()
-	_advice_tw = _advice.create_tween()
-	_advice_tw.tween_property(_advice, "modulate:a", 1.0, 0.3)
+	_advice_tw = _advice_box.create_tween()
+	_advice_tw.tween_property(_advice_box, "modulate:a", 1.0, 0.3)
 	_advice_tw.tween_interval(6.0)
-	_advice_tw.tween_property(_advice, "modulate:a", 0.0, 0.6)
-	_advice_tw.tween_callback(func(): _advice.visible = false)
+	_advice_tw.tween_property(_advice_box, "modulate:a", 0.0, 0.6)
+	_advice_tw.tween_callback(func(): _advice.visible = false; _advice_box.visible = false)
 
 
 ## The stage is won: LIFT OFF, and a moment later what it brought and what comes next.
 func _on_cleared() -> void:
 	_lift.visible = true
 	if _hints:
-		_hints.visible = false         # no Couriers left to kill here; the next stage brings the list back
+		_hints.visible = false         # no Loot runners left to kill here; the next stage brings the list back
 	_banner.visible = false
 	_hive_card.visible = false
 	Sfx.heat(0.0)
@@ -1327,14 +1652,10 @@ func _show_summary() -> void:
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 12)
 	_summary.add_child(v)
-	var title := UI.label("%s is yours" % w.stage.name if not joined_late else "%s, since you joined" % w.stage.name, 26, UI.GOOD, true)
+	var title := UI.label("%s is yours" % w.stage.name if not joined_late else "%s, since you joined" % w.stage.name, 34, UI.GOLD, true)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(title)
-	v.add_child(Summary.make(self, at_start))
-	var next: Dictionary = DB.STAGES[mini(Run.stage, DB.STAGES.size() - 1)]
-	var l := UI.label("Next: %s. %s.\nBase, army, items and money all come along. Open what chests you can before you go." % [next.name, StageShow.goal(next)], 16, UI.TEXT)
-	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	v.add_child(l)
+	v.add_child(Summary.make(self, at_start, true))
 	_summary.visible = true
 	_summary.modulate.a = 0.0
 	var tw := _summary.create_tween()
@@ -1348,6 +1669,9 @@ func _show_summary() -> void:
 func alert(s: String) -> void:
 	_alert.text = s
 	_alert.modulate.a = 1.0
+	for k: String in ["gold", "wood", "supply"]:       # show which number is meant
+		if k in s.to_lower():
+			_pop(_res[k], 1.35)
 	if _alert_tw:
 		_alert_tw.kill()
 	_alert_tw = _alert.create_tween()
@@ -1355,21 +1679,54 @@ func alert(s: String) -> void:
 	_alert_tw.tween_property(_alert, "modulate:a", 0.0, 0.5)
 
 
+## News: a strip of paper with a small picture. The same news again moves to the bottom.
 func log_message(s: String, col: Color) -> void:
 	var live := _log.get_children().filter(func(n): return not n.is_queued_for_deletion())
 	for n in live:
-		if n.text == s:
+		if n.get_meta(&"said") == s:
 			n.queue_free()
 	while live.size() > 4:
 		live.pop_front().queue_free()
-	var l := UI.label(s, 16, col, true)
-	l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
-	l.add_theme_constant_override("outline_size", 7)
-	_log.add_child(l)
-	var tw := l.create_tween()
+	var strip := UI.board("strip")
+	strip.set_meta(&"said", s)
+	strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	strip.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	var row := HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation", 6)
+	strip.add_child(row)
+	var pic := UI.image(_news_picture(s), 28)
+	pic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(pic)
+	var l := UI.label(s, 16, UI.INK_RED if col.r > 0.9 and col.g < 0.6 else UI.INK, true)
+	if l.get_minimum_size().x > 290:
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l.custom_minimum_size.x = 290
+		l.add_theme_constant_override("line_spacing", -4)
+	row.add_child(l)
+	_log.add_child(strip)
+	strip.modulate = Color(1.6, 1.5, 1.3, 0.0)
+	var tw := strip.create_tween()
+	tw.tween_property(strip, "modulate", Color.WHITE, 0.25)
 	tw.tween_interval(6.0)
-	tw.tween_property(l, "modulate:a", 0.0, 0.8)
-	tw.tween_callback(l.queue_free)
+	tw.tween_property(strip, "modulate:a", 0.0, 0.8)
+	tw.tween_callback(strip.queue_free)
+
+
+func _news_picture(s: String) -> Texture2D:
+	if s.ends_with(" ready"):
+		for all in [DB.UNITS, DB.BUILDINGS]:
+			for t in all:
+				if s == all[t].name + " ready" and Portraits.of(t):
+					return Portraits.of(t)
+		return UI.icon("done")
+	for p in [["horn of command", "turbine"], ["Found:", "scope"], ["oot runner", "hive"], ["chest", "purse"], ["gold", "gold"], ["orcs", "hive"], ["paused", "hourglass"], ["lift off", "rally_flag"]]:
+		if p[0] in s:
+			return UI.icon(p[1])
+	for id in DB.ITEMS:
+		if s.begins_with(DB.ITEMS[id].name):
+			return UI.icon(id)
+	return UI.icon("pulse")
 
 
 ## The host turned an order down.
@@ -1385,6 +1742,7 @@ func _on_run_over(_won: bool) -> void:
 	_banner.visible = false
 	_summary.visible = false
 	_advice.visible = false
+	_advice_box.visible = false
 	Sfx.heat(0.0)
 	c.cancel_mode()
 
@@ -1404,36 +1762,66 @@ func _next_toast() -> void:
 	var id: String = _toasts[0]
 	var d := DB.item(id)
 	var col: Color = DB.TIER_COLORS[d.tier]
-	if d.tier > 0:
-		Sfx.play("legend")
-	var p := UI.panel(Color(col.darkened(0.86), 0.97), col, 3 if d.tier > 0 else 2, 13, 18)
-	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	Sfx.reveal(d.tier)
+	# a sheet of paper slides out from behind the medal
 	var h := HBoxContainer.new()
-	h.add_theme_constant_override("separation", 16)
-	p.add_child(h)
-	var pic := UI.image(UI.icon(id), 84, col)
-	pic.pivot_offset = Vector2(42, 42)
-	pic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	h.add_child(pic)
+	h.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	h.add_theme_constant_override("separation", -34)
+	var coin := UI.image(null, 132)
+	coin.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	coin.z_index = 1
+	h.add_child(coin)
+	var rays := UI.image(UI.art("rays"), 0, Color(col.lerp(Color("ffd060"), 0.5), 0.85))
+	coin.add_child(rays)
+	rays.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, -44)
+	rays.create_tween().set_loops().tween_property(rays, "rotation", TAU, 9.0).as_relative()
+	rays.resized.connect(func(): rays.pivot_offset = rays.size / 2)
+	var medal := UI.image(UI.art("medal_%d" % d.tier), 0)
+	coin.add_child(medal)
+	medal.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var pic := UI.image(UI.icon(id), 0)
+	medal.add_child(pic)
+	pic.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 15)
+	medal.pivot_offset = Vector2(66, 66)
+	var p := UI.board("paper")
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	p.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	p.get_theme_stylebox("panel").content_margin_left = 52
+	h.add_child(p)
 	var v := VBoxContainer.new()
-	h.add_child(v)
+	v.add_theme_constant_override("separation", 0)
+	p.add_child(v)
 	var have := Run.count(DB.PLAYER, id)
-	v.add_child(UI.label("New item: %s" % DB.TIER_NAMES[d.tier].to_lower() + ("  (you have %d, they add up)" % have if have > 1 else ""), 16, col, true))
-	v.add_child(UI.label(d.name, 32, UI.TEXT, true))
-	var text := UI.label(d.desc, 19, UI.TEXT)
-	if text.get_minimum_size().x > 540:      # a wider one would push into the panels at the sides
+	v.add_child(UI.label("New item: %s" % DB.TIER_NAMES[d.tier].to_lower() + ("  (you have %d, they add up)" % have if have > 1 else ""), 17, [UI.INK_DIM, UI.INK_GREEN, UI.INK_RED][d.tier], true))
+	v.add_child(UI.label(d.name, 32, UI.INK, true))
+	var text := UI.label(d.desc, 19, UI.INK)
+	if text.get_minimum_size().x > 500:      # a wider one would push into the panels at the sides
 		text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		text.custom_minimum_size.x = 540
+		text.custom_minimum_size.x = 500
 	v.add_child(text)
 	var who: Array = d.get("roles", []).map(func(r): return DB.ROLES[r])
 	if not who.is_empty():
-		v.add_child(UI.label("\n".join(who), 15, UI.DIM))
-	_toast_box.add_child(p)
-	p.modulate = Color(2.5, 2.5, 2.5, 0.0)
-	pic.scale = Vector2.ONE * 0.3
-	pic.create_tween().tween_property(pic, "scale", Vector2.ONE, 0.45).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-	var tw := p.create_tween()
-	tw.tween_property(p, "modulate", Color.WHITE, 0.3)
+		v.add_child(UI.label("\n".join(who), 15, UI.INK_DIM))
+	_toast_box.add_child(h)
+	medal.scale = Vector2.ONE * 0.1
+	medal.rotation = -1.2
+	var spin := medal.create_tween().set_parallel()
+	spin.tween_property(medal, "scale", Vector2.ONE, 0.55).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	spin.tween_property(medal, "rotation", 0.0, 0.55).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	medal.modulate = Color(2.6, 2.4, 1.8)
+	spin.tween_property(medal, "modulate", Color.WHITE, 0.7)
+	p.modulate.a = 0.0
+	var tw := h.create_tween()
+	tw.tween_interval(0.22)
+	tw.tween_property(p, "modulate:a", 1.0, 0.25)
 	tw.tween_interval((4.0 + d.tier) if _toasts.size() < 3 else 1.4)
-	tw.tween_property(p, "modulate:a", 0.0, 0.25)
-	tw.tween_callback(func(): p.queue_free(); _toasts.pop_front(); _next_toast())
+	tw.tween_callback(func(): _to_shelf(id, coin))
+	tw.tween_property(h, "modulate:a", 0.0, 0.2)
+	tw.tween_callback(func(): h.queue_free(); _toasts.pop_front(); _next_toast())
+
+
+## The new medal flies to its place on the shelf.
+func _to_shelf(id: String, from: Control) -> void:
+	var i := Run.items.keys().find(id)
+	if i >= 0 and i < _items_row.get_child_count():
+		_fly(UI.icon(id), from.get_global_rect().get_center(), _items_row.get_child(i), 64.0)

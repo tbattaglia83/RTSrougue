@@ -8,7 +8,7 @@ extends RefCounted
 ##   SHOT id id          a attacks b: tracer or projectile, sound and recoil all follow from that
 ##   ROCKET id id u8     one barrage rocket and its delay in 1/50 s
 ##   HEAL id id          DIED id
-##   TRACER at u8 at u8 rgba u8        heights in tenths, thickness in hundredths
+##   TRACER at u8 at u8 rgba u8 u8     heights in tenths, thickness in hundredths, kind of streak
 ##   BURST at u8 rgba u8 u8            height, size in tenths, sparks
 ##   RING at u8 rgba u8                radius in tenths, life in 1/50 s
 ##   CIRCLE at u8 u8 rgba              a warning on the ground: radius in tenths, life in 1/50 s
@@ -19,14 +19,15 @@ extends RefCounted
 ##   OVER u8             the run has ended, 1 = won
 ##   LEFT                the base has left the planet
 ##   HOMING at u8 id u8 u8             a missile or dagger from an item: target, 1 = missile + 2 x team, delay in 1/50 s
-##   BUBBLE id u8        Panic Shutters, closed for so many tenths of a second
-##   FLAG at u8          a Rally Flag of this team
+##   BUBBLE id u8        Bolted Doors, closed for so many tenths of a second
+##   FLAG at u8          a Victory Banner of this team
+##   ROCKFALL at u8      a rock from the horn of command, delay in 1/50 s
+##   CUE at u8 string u8   a legendary item or an ability does its work here: which one, and for which side
 ##   ORDER u8 at         where a player sent something; everyone else sees their name there
 
-enum { NONE, SHOT, ROCKET, HEAL, DIED, TRACER, BURST, RING, CIRCLE, BEAM, TEXT, SOUND, SOUND_ALL, MESSAGE, ITEM, REFUSED, OVER, LEFT, HOMING, BUBBLE, FLAG, ORDER }
+enum { NONE, SHOT, ROCKET, HEAL, DIED, TRACER, BURST, RING, CIRCLE, BEAM, TEXT, SOUND, SOUND_ALL, MESSAGE, ITEM, REFUSED, OVER, LEFT, HOMING, BUBBLE, FLAG, ORDER, CUE, ROCKFALL }
 
-const SOUNDS := ["shot", "bite", "turret", "spit", "boom", "die", "cannon", "ready", "ability", "place", "roar", "alert", "deny", "cash",
-	"chest", "enemy_chest", "win", "lose", "thud", "engines", "order", "click"]
+static var SOUNDS: Array = Sfx.KINDS.keys()     # a sound travels as its number in here: every copy has the same table
 const PLENTY := 9000           # bytes waiting: from here on, no more things that are only pretty
 const FULL := 24000            # nobody is collecting
 
@@ -42,13 +43,21 @@ var _marked := {}              # player -> when their last order was shown
 class Tap extends Fx:
 	var ev: Events
 
-	func tracer(a: Vector3, b: Vector3, col: Color, thick := 0.07) -> void:
+	func tracer(a: Vector3, b: Vector3, col: Color, thick := 0.07, kind := RAY) -> void:
 		if ev.start(TRACER):
 			ev.spot(a)
 			ev.spot(b)
 			ev.buf.put_u32(col.to_rgba32())
 			ev.byte(thick * 100.0)
-		super(a, b, col, thick)
+			ev.byte(kind)
+		super(a, b, col, thick, kind)
+
+	func cue(item: String, at: Vector3, team: int) -> void:
+		if ev.start(CUE):
+			ev.spot(at)
+			ev.buf.put_utf8_string(item)
+			ev.byte(team)
+		super(item, at, team)
 
 	func burst(at: Vector3, col: Color, size := 1.0, sparks := 8) -> void:
 		if ev.start(BURST):
@@ -161,6 +170,12 @@ func flag(p: Vector2, team: int) -> void:
 		buf.put_u8(team)
 
 
+func rockfall(p: Vector2, delay: float) -> void:
+	if start(ROCKFALL):
+		at(p)
+		byte(delay * 50.0)
+
+
 func died(id: int) -> void:
 	if start(DIED, true):
 		buf.put_u16(id)
@@ -254,7 +269,12 @@ static func play(w: World, b: StreamPeerBuffer, n: int) -> bool:
 				var p := _spot(b)
 				var q := _spot(b)
 				var col := _col(b)
-				w.fx.tracer(p, q, col, b.get_u8() / 100.0)
+				var thick := b.get_u8() / 100.0
+				w.fx.tracer(p, q, col, thick, mini(b.get_u8(), Fx.TAIL))
+			CUE:
+				var p := _spot(b)
+				var item := b.get_utf8_string()
+				w.fx.cue(item if DB.ITEMS.has(item) or DB.ABILITIES.has(item) else "", p, b.get_u8() & 1)
 			BURST:
 				var p := _spot(b)
 				var col := _col(b)
@@ -270,6 +290,8 @@ static func play(w: World, b: StreamPeerBuffer, n: int) -> bool:
 				var r := b.get_u8() / 10.0
 				var life := b.get_u8() / 50.0
 				w.fx.telegraph(p, r, life, _col(b))
+				if Entity.ok(w.boss) and w.boss.look:
+					w.boss.look.warned(p, r, life)
 			BEAM:
 				var p := _at(b)
 				w.fx.beam(p, _col(b))
@@ -323,6 +345,9 @@ static func play(w: World, b: StreamPeerBuffer, n: int) -> bool:
 				var p := _at(b)
 				if who != Run.me:
 					w.show_order(who, p)
+			ROCKFALL:
+				var p := _at(b)
+				w.drop_rock(p, b.get_u8() / 50.0, 0.0)
 			_:
 				return false
 	return true

@@ -1,0 +1,18 @@
+{
+	"scale": 0.86,
+	"loops": [
+		"idle",
+		"walk",
+		"hop"
+	],
+	"hit": {
+		"attack": 0.5
+	},
+	"stride": 2.36,
+	"head": [
+		"head",
+		"earL",
+		"earR",
+		"pan"
+	]
+}

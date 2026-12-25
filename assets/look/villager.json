@@ -1,0 +1,21 @@
+{
+	"scale": 0.74,
+	"hit": {
+		"attack": 0.4
+	},
+	"stride": 3.99,
+	"hide": {
+		"pick": [
+			"pick"
+		],
+		"axe": [
+			"axe"
+		],
+		"gold": [
+			"gold"
+		],
+		"wood": [
+			"wood"
+		]
+	}
+}

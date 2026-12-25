@@ -1,14 +1,14 @@
 extends Node3D
 ## Contact sheets of the Blender models in game light. Usage, as for tests/shot.gd:
 ##   res://tests/contact.tscn -- <out_dir> <stage 1-6> <sheet>
-## Sheets: army, base, units, hive, buildings, scenery, fx (moments in the real game), or a list of model names such as brute,wasp
+## Sheets: army, base, units, hive, buildings, scenery, fx (moments in the real game), or a list of model names such as tusker,vulture
 
 const SHEETS := {
-	"army": ["worker", "trooper", "mender", "crawler", "gunship"],
-	"base": ["core", "barracks", "foundry", "habitat", "turret"],
-	"units": ["worker", "trooper", "mender", "crawler", "gunship", "turret", "chest_small", "chest_large", "chest_legend"],
-	"hive": ["skitter", "spitter", "brute", "wasp", "gatherer", "courier", "spine", "spawner"],
-	"buildings": ["core", "barracks", "foundry", "habitat", "heart", "ore_a", "ore_b", "vent"],
+	"army": ["villager", "crossbow", "friar", "wagon", "owl"],
+	"base": ["keep", "barracks", "siege_yard", "cottage", "watchtower"],
+	"units": ["villager", "crossbow", "friar", "wagon", "owl", "watchtower", "chest_small", "chest_large", "chest_legend"],
+	"hive": ["goblin", "potter", "tusker", "vulture", "labourer", "runner", "spike_tower", "war_tent"],
+	"buildings": ["keep", "barracks", "siege_yard", "cottage", "great_hall", "ore_a", "ore_b", "vent"],
 }
 
 
@@ -94,18 +94,18 @@ func _game(out: String, stage: int) -> void:
 	await _snap(out + "/fx_touchdown")
 	_frames(w, 2.0)
 	var at := World.START + Vector2(12, -9)
-	var tank := w.spawn_unit(DB.PLAYER, "crawler", at)
-	w.spawn_unit(DB.PLAYER, "crawler", at + Vector2(-4, 0))
+	var tank := w.spawn_unit(DB.PLAYER, "wagon", at)
+	w.spawn_unit(DB.PLAYER, "wagon", at + Vector2(-4, 0))
 	tank.facing = 0.6
 	tank.toggle_siege()
-	var courier := w.spawn_unit(DB.ENEMY, "courier", at + Vector2(6, 2))
-	courier.facing = 2.5
-	courier.hp = 1e6
-	courier.give({k = "hold"})
+	var runner := w.spawn_unit(DB.ENEMY, "runner", at + Vector2(6, 2))
+	runner.facing = 2.5
+	runner.hp = 1e6
+	runner.give({k = "hold"})
 	w.add_chest("small", at + Vector2(5, 6))
 	w.add_chest("large", at + Vector2(9, 6))
 	w.add_chest("legend", at + Vector2(13, 6))
-	w.spawn_unit(DB.PLAYER, "trooper", at + Vector2(8, 8))
+	w.spawn_unit(DB.PLAYER, "crossbow", at + Vector2(8, 8))
 	c.focus = at + Vector2(4, 1)
 	c.zoom = 24.0
 	c._apply_camera()
@@ -120,10 +120,10 @@ func _game(out: String, stage: int) -> void:
 	_frames(w, 0.3)
 	await _snap(out + "/fx_blast2")
 	for e in w.ents:
-		if e.type == "heart":
+		if e.type == "great_hall":
 			c.focus = e.pos + Vector2(0, 2)
-			w.spawn_unit(DB.PLAYER, "gunship", e.pos + Vector2(0, 10)).hp = 1e6
-			w.spawn_unit(DB.PLAYER, "gunship", e.pos + Vector2(-9, 0)).hp = 1e6
+			w.spawn_unit(DB.PLAYER, "owl", e.pos + Vector2(0, 10)).hp = 1e6
+			w.spawn_unit(DB.PLAYER, "owl", e.pos + Vector2(-9, 0)).hp = 1e6
 			break
 	c.zoom = 34.0
 	c._apply_camera()

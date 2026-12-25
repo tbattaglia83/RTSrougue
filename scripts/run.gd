@@ -3,24 +3,29 @@ extends Node
 
 signal items_changed
 
-const ORE_PRICE := 0.5
-const FLUX_PRICE := 0.7
+# Gold pays for units, buildings and chests alike. The prices of chests (db.gd) and everything that pays a
+# reward are written in the old chest money; this is how much gold one of those is worth.
+const CHEST_GOLD := 1.5
+const START_GOLD := 150
+const START_WOOD := 100
 # Enemy strength per stage. Stage 6 is lower because the boss has its own numbers.
-const HP_BY_STAGE := [1.0, 2.1, 3.8, 6.0, 8.6, 1.8]
-const DMG_BY_STAGE := [1.0, 1.5, 2.0, 2.8, 3.5, 1.6]
+const HP_BY_STAGE := [1.0, 2.1, 3.6, 5.2, 6.9, 1.8]
+const DMG_BY_STAGE := [1.0, 1.5, 1.95, 2.5, 2.95, 1.75]
 
 var stage := 1
 var difficulty := 1
-var ore := 0
-var flux := 0
-var credits := 0
+var gold := 0
+var wood := 0
 var items := {}          # item id -> stacks
 var enemy_items := {}
 var enemy_log: Array = []    # what the hive got, in order
-var research := {}       # finished research ids, such as "trooper_arms_1"
+var research := {}       # finished research ids, such as "crossbow_arms_1"
 var veterans := [{}, {}]  # per side: unit type -> kills
-var uplinks := 0         # working Uplinks on this stage
-var market := {ore = 1.0, flux = 1.0}  # price multiplier: selling floods the market, time recovers it
+var land := ""           # the twist of this land, see Choices.LANDS
+var horns: Array = []    # powers of the horn, in the order they were learnt
+var start := "farm"      # what the village began with
+var last_finds: Array = []   # what lay about on the land before
+var beacons := 0         # working Beacon towers on this stage
 var saved_buildings: Array = []
 var saved_units: Array = []
 var time := 0.0
@@ -36,22 +41,33 @@ var hosting := false         # someone else is watching: worlds record what happ
 func reset(diff := 1) -> void:
 	stage = 1
 	difficulty = diff
-	ore = 150
-	flux = 0
-	credits = 0
+	gold = START_GOLD
+	wood = START_WOOD
 	items = {}
 	enemy_items = {}
 	enemy_log = []
 	research = {}
 	veterans = [{}, {}]
-	uplinks = 0
-	market = {ore = 1.0, flux = 1.0}
+	land = ""
+	horns = []
+	start = "farm"
+	last_finds = []
+	beacons = 0
 	saved_buildings = []
 	saved_units = []
 	time = 0.0
 	kills = 0
 	chests = 0
 	enemy_chests = 0
+
+
+## Begins with another village than the usual one. Right after reset().
+func begin_with(s: String) -> void:
+	start = s if Choices.STARTS.has(s) else "farm"
+	gold = Choices.STARTS[start].gold
+	wood = Choices.STARTS[start].wood
+	if Choices.STARTS[start].has("item"):
+		add_item(roll_item([1.0, 0.0, 0.0]))
 
 
 ## How many of an item a side has. Every item effect asks this.
@@ -99,55 +115,30 @@ func enemy_dmg_mult() -> float:
 
 func chest_cost(tier: String) -> int:
 	var scale: float = [1.0, 1.6, 2.5, 3.6, 5.0, 5.0][stage - 1]
-	return int(round(DB.CHESTS[tier].cost * scale))
+	return int(round(DB.CHESTS[tier].cost * scale * CHEST_GOLD * (Choices.MARKET if land == "market" else 1.0)))
 
 
-func price(kind: String) -> float:
-	return (ORE_PRICE if kind == "ore" else FLUX_PRICE) * market[kind] * (1.0 + 0.1 * mini(uplinks, 3))
+## The same, growing with the prices of the land.
+func bounty(n: float) -> int:
+	return reward(n * [1.0, 1.6, 2.5, 3.6, 5.0, 5.0][stage - 1])
 
 
-func sell(kind: String, amount: int) -> int:
-	var have: int = get(kind)
-	amount = mini(amount, have)
-	if amount <= 0:
-		return 0
-	set(kind, have - amount)
-	# in lots of 50, so that one big sale pays the same as many small ones
-	var sum := 0.0
-	while amount > 0:
-		var lot := mini(amount, 50)
-		sum += lot * price(kind)
-		market[kind] = maxf(0.4, market[kind] * (1.0 - 0.05 * lot / 50.0))
-		amount -= lot
-	var got := maxi(1, int(round(sum)))
-	credits += got
-	return got
-
-
-## Credits back into ore, one for one: always dearer than selling pays, so there is nothing to gain by
-## going round in circles. Without it a mined-out stage could freeze with money lying around.
-func buy_ore(amount: int) -> int:
-	amount = mini(amount, credits)
-	if amount <= 0:
-		return 0
-	credits -= amount
-	ore += amount
-	return amount
+## Gold for something that used to pay `n` in chest money.
+func reward(n: float) -> int:
+	return int(round(n * CHEST_GOLD))
 
 
 func tick(dt: float) -> void:
 	time += dt
-	for k in market:
-		market[k] = minf(1.0, market[k] + 0.004 * dt)
 
 
 func can_afford(d: Dictionary) -> bool:
-	return ore >= int(d.get("ore", 0)) and flux >= int(d.get("flux", 0))
+	return gold >= int(d.get("gold", 0)) and wood >= int(d.get("wood", 0))
 
 
 func pay(d: Dictionary, mult := 1.0) -> void:
-	ore -= int(d.get("ore", 0) * mult)
-	flux -= int(d.get("flux", 0) * mult)
+	gold -= int(d.get("gold", 0) * mult)
+	wood -= int(d.get("wood", 0) * mult)
 
 
 func add_item(id: String, enemy := false) -> void:

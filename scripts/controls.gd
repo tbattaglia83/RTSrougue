@@ -3,7 +3,7 @@ extends Node3D
 ## Camera, selection and orders.
 
 signal selection_changed
-signal mining_ordered          # the player sent a Rig to ore
+signal mining_ordered(kind: String)     # the player sent a Villager to gold or wood
 
 var w: World
 var cam: Camera3D
@@ -14,11 +14,12 @@ var groups := {}
 var drag_from := Vector2.INF
 var dragging := false
 var pan_from := Vector2.INF
-var mode := ""               # "", "attack", "place"
+var mode := ""               # "", "attack", "place", "horn"
 var place_type := ""
 var ghost: Node3D
 var ghost_ok := false
-var sel_chest: Chest = null
+var sel_chest: Variant = null     # the Chest or Find that was clicked
+var horn_slot := 0
 var hover: Variant = null
 var shake := 0.0
 var _last_click := 0
@@ -52,13 +53,19 @@ func _apply_camera() -> void:
 	var off := Vector3(0, sin(pitch), cos(pitch)) * zoom
 	cam.position = Vector3(focus.x, 0, focus.y) + off
 	if shake > 0:
-		cam.position += Vector3(randf_range(-1, 1), randf_range(-1, 1), 0) * shake * 0.35
+		var beat := Time.get_ticks_msec() * 0.001
+		cam.position += Vector3(sin(beat * 71.0) + 0.5 * sin(beat * 113.0), sin(beat * 89.0 + 1.0) + 0.5 * sin(beat * 131.0), 0) * shake * 0.24
 	cam.rotation = Vector3(-pitch, 0, 0)
+	cam.v_offset = -zoom * 0.022       # what is looked at sits in the middle of the space above the bar
 	Sfx.listener = focus
+	Sfx.zoom = zoom
 
 
 func _process(delta: float) -> void:
-	shake = maxf(0.0, shake - delta * 1.6)
+	shake = maxf(0.0, shake - delta * (0.5 + shake * 2.4))
+	if is_instance_valid(w) and w.fx:
+		shake = maxf(shake, w.fx.shaking)
+		w.fx.shaking = 0.0
 	var v := Vector2.ZERO
 	var here := get_window().has_focus() or focus_for_tests
 	_hold_mouse(here and Settings.value("edge"))
@@ -129,7 +136,7 @@ func pick(screen: Vector2) -> Variant:
 	var bd := INF
 	var px := _px_per_unit()
 	for e in w.ents:
-		if not e.seen:
+		if not e.seen or e.inside:
 			continue
 		var c: Vector3 = e.center() if not e.is_building else Vector3(e.pos.x, e.height * 0.35, e.pos.y)
 		var dd := cam.unproject_position(c).distance_to(screen)
@@ -142,10 +149,16 @@ func pick(screen: Vector2) -> Variant:
 	for c in w.chests:
 		if c.known and cam.unproject_position(Vector3(c.pos.x, 0.6, c.pos.y)).distance_to(screen) < maxf(18.0, 1.3 * px):
 			return c
+	for f in w.finds:
+		if f.known and cam.unproject_position(Vector3(f.pos.x, 0.9, f.pos.y)).distance_to(screen) < maxf(22.0, 2.2 * px):
+			return f
 	for n in w.nodes:
-		if w.explored(n.pos) and cam.unproject_position(Vector3(n.pos.x, 0.6, n.pos.y)).distance_to(screen) < maxf(16.0, 1.15 * px):
-			return n
-	return null
+		var up := 1.2 if n.kind == "gold" else 0.9
+		var dd := cam.unproject_position(Vector3(n.pos.x, up, n.pos.y)).distance_to(screen)
+		if dd < minf(bd, maxf(16.0, (n.radius + 0.5) * px)) and w.explored(n.pos):
+			bd = dd
+			best = n
+	return best
 
 
 func _px_per_unit() -> float:
@@ -246,6 +259,8 @@ func _mouse_button(ev: InputEventMouseButton) -> void:
 			if ev.pressed:
 				if mode == "place":
 					_place(ev.position, ev.shift_pressed)
+				elif mode == "horn":
+					horn_order(ground_at(ev.position))
 				elif mode == "attack":
 					var t: Variant = pick(ev.position)
 					attack_order(ground_at(ev.position), t, ev.shift_pressed)
@@ -265,7 +280,7 @@ func _mouse_button(ev: InputEventMouseButton) -> void:
 
 func _click_select(at: Vector2, add: bool, all_type: bool, from_os := false) -> void:
 	var t: Variant = pick(at)
-	if t is Chest:
+	if t is Chest or t is Find:
 		select([])
 		sel_chest = t
 		selection_changed.emit()
@@ -287,7 +302,6 @@ func _click_select(at: Vector2, add: bool, all_type: bool, from_os := false) -> 
 		select(sel.filter(func(e): return e != t))
 	else:
 		select([t], add and not sel.is_empty() and sel[0].team == DB.PLAYER and t.team == DB.PLAYER)
-	Sfx.play("click")
 
 
 func _box_select(r: Rect2, add: bool) -> void:
@@ -320,14 +334,19 @@ func _key(ev: InputEventKey) -> void:
 		return
 	match k:
 		KEY_SPACE:
-			if w.time - w.under_attack_t < 8.0:
-				focus = w.under_attack_pos
-			elif w.main_core():
-				focus = w.main_core().pos
+			go_home()
 		KEY_F1, KEY_TAB:
 			next_idle()
 		KEY_F2:
 			select(army())
+
+
+## To an attack on the base, else to the Keep.
+func go_home() -> void:
+	if w.time - w.under_attack_t < 8.0:
+		focus = w.under_attack_pos
+	elif w.main_core():
+		focus = w.main_core().pos
 
 
 func army() -> Array:
@@ -335,7 +354,7 @@ func army() -> Array:
 
 
 func idle_workers() -> Array:
-	return w.mine("worker").filter(func(e): return e.orders.is_empty())
+	return w.mine("villager").filter(func(e): return e.orders.is_empty())
 
 
 func next_idle() -> void:
@@ -368,17 +387,18 @@ func smart_order(at: Vector2, t: Variant, queue := false) -> void:
 			w.fx.ring_burst(at, 1.0, Color("7dffa0"))
 		return
 	Sfx.play("order")
+	Sfx.answer(us, 1.4)
 	_order_ring(us, at, t)
 	order({k = "smart", u = ids(us), x = at.x, y = at.y, t = t.id if t != null else 0, q = int(queue)})
-	if t is ResourceNode and t.kind == "ore" and us.any(func(u): return u.is_worker()):
-		mining_ordered.emit()
+	if t is ResourceNode and us.any(func(u): return u.is_worker()):
+		mining_ordered.emit(t.kind)
 
 
 ## Shows where the group is going and why.
 func _order_ring(us: Array, at: Vector2, t: Variant) -> void:
 	var rest := us
-	if t is Chest:
-		w.fx.ring_burst(t.pos, 2.0, Color("ffc04d"))
+	if t is Chest or t is Find:
+		w.fx.ring_burst(t.pos, 2.0 if t is Chest else 3.0, Color("ffc04d"))
 		return
 	if t is ResourceNode:
 		w.fx.ring_burst(t.pos, 1.6, Color("6ff2ff"))
@@ -389,7 +409,7 @@ func _order_ring(us: Array, at: Vector2, t: Variant) -> void:
 	elif t is Building and (t.progress < 1.0 or t.hp < t.max_hp):
 		w.fx.ring_burst(t.pos, t.radius + 0.6, Color("7dffa0"))
 		rest = us.filter(func(u): return not u.is_worker())
-	elif t is Building and t.type == "core":
+	elif t is Building and t.type == "keep":
 		rest = us.filter(func(u): return not (u.is_worker() and u.cargo > 0))
 	if not rest.is_empty():
 		w.fx.ring_burst(at, 1.0, Color("7dffa0"))
@@ -404,6 +424,7 @@ func attack_order(at: Vector2, t: Variant, queue := false) -> void:
 		return
 	var us := units()
 	if not us.is_empty():
+		Sfx.answer(us, 1.4)
 		order({k = "attack", u = ids(us), x = at.x, y = at.y, t = 0, q = int(queue)})
 	w.fx.ring_burst(at, 1.0, Color("ff5a5a"))
 
@@ -447,8 +468,39 @@ func start_place(type: String) -> void:
 			ghost.add_child(rr)
 
 
+## Takes aim with a power of the horn.
+func start_horn(slot: int) -> void:
+	cancel_mode()
+	if not can_command() or slot >= Run.horns.size():
+		return
+	var p: String = Run.horns[slot]
+	if w.horn_left(p) > 0:
+		w.message.emit("The horn needs another %d s of breath" % ceili(w.horn_left(p)), Color("ff6a5a"))
+		Sfx.play("deny")
+		return
+	mode = "horn"
+	horn_slot = slot
+	ghost = Node3D.new()
+	add_child(ghost)
+	ghost.add_child(w.fx.make_ring(Choices.HORNS[p].r * 2.0, Color("ffc04d"), 0.05, 0.18))
+
+
+func horn_order(at: Vector2) -> void:
+	if order({k = "horn", i = horn_slot, x = at.x, y = at.y}):
+		cancel_mode()
+	else:
+		if w.why != "":
+			w.message.emit(w.why, Color("ff6a5a"))
+		Sfx.play("deny")
+
+
 func _update_ghost() -> void:
 	if ghost == null:
+		return
+	if mode == "horn":
+		var p := ground_at(get_viewport().get_mouse_position())
+		ghost.position = Vector3(p.x, 0.1, p.y)
+		ghost.get_child(0).set_instance_shader_parameter(&"color", Color("ffc04d") if w.explored(p) else Color("ff5a5a"))
 		return
 	var at := w.snap(place_type, ground_at(get_viewport().get_mouse_position()))
 	ghost.position = Vector3(at.x, 0.02, at.y)

@@ -34,36 +34,36 @@ func _ready() -> void:
 	c.setup(w)
 	c.process_mode = PROCESS_MODE_DISABLED
 	await _frames(5.6)
-	var heart: Entity
+	var great_hall: Entity
 	for e in w.ents:
-		if e.type == "heart":
-			heart = e
-	var nest := heart.pos
+		if e.type == "great_hall":
+			great_hall = e
+	var nest := great_hall.pos
 	for i in 4:
-		w.spawn_unit(DB.PLAYER, "gunship", heart.pos + Vector2.from_angle(i * TAU / 4 + 0.6) * 9).hp = 1e6
+		w.spawn_unit(DB.PLAYER, "owl", great_hall.pos + Vector2.from_angle(i * TAU / 4 + 0.6) * 9).hp = 1e6
 		w.ents[-1].give({k = "hold"})
 	for e in w.ents:
-		if e.type == "gunship":
+		if e.type == "owl":
 			e.st = e.st.duplicate()
 			e.st.dmg = 0
 	await _frames(1.0)
-	await _snap("hive_base", heart.pos + Vector2(0, 2), 34.0)
-	await _snap("hive_heart", heart.pos, 18.0)
+	await _snap("hive_base", great_hall.pos + Vector2(0, 2), 34.0)
+	await _snap("hive_heart", great_hall.pos, 18.0)
 	for i in 9:         # scouts light up the middle of the map
-		w.spawn_unit(DB.PLAYER, "gunship", Vector2(50 + i % 3 * 14, 50 + i / 3 * 14))
+		w.spawn_unit(DB.PLAYER, "owl", Vector2(50 + i % 3 * 14, 50 + i / 3 * 14))
 	await _frames(1.0)
 	await _snap("land_a", Vector2(64, 66), 40.0)
 	await _snap("land_b", Vector2(58, 60), 22.0)
 	var at := World.START + Vector2(13, -9)
 	var pack: Array = []
-	var types := ["skitter", "spitter", "brute", "wasp", "gatherer", "courier", "skitter", "skitter"]
+	var types := ["goblin", "potter", "tusker", "vulture", "labourer", "runner", "goblin", "goblin"]
 	for i in types.size():
 		var u := w.spawn_unit(DB.ENEMY, types[i], at + Vector2(-7 + i * 2.2, -2 + (i % 2) * 2.4))
 		u.hp = 1e6
 		u.facing = 2.6
 		u.give({k = "move", p = u.pos + Vector2(-3, 9)})
 		pack.append(u)
-	w.spawn_unit(DB.PLAYER, "trooper", at + Vector2(0, 7))
+	w.spawn_unit(DB.PLAYER, "crossbow", at + Vector2(0, 7))
 	await _frames(0.9)
 	await _snap("walk_a", at, 20.0)
 	await _frames(0.17)
@@ -83,14 +83,14 @@ func _ready() -> void:
 		x += 1
 	await _frames(1.0)
 	await _snap("chest_a", at, 18.0)
-	Run.credits = 9999
+	Run.gold = 9999
 	for ch in chests:
-		w.buy_chest(ch, w.mine("trooper")[0])
+		w.buy_chest(ch, w.mine("crossbow")[0])
 	await _frames(0.45)
 	await _snap("chest_b", at, 18.0)
 	await _frames(0.9)
 	await _snap("chest_c", at, 18.0)
-	w.kill(heart, null)
+	w.kill(great_hall, null)
 	await _frames(0.35)
 	await _snap("heart_dies", nest, 26.0)
 	await _frames(1.0)

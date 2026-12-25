@@ -100,7 +100,7 @@ async function play() {
 	ben.kill();
 	await wait(3);
 	ben = copy("Ben", 2, "--again");
-	await heard(host, "the core falls", 120);
+	await heard(host, "the keep falls", 120);
 	await Promise.all([host, ana, ben].map((p) => p.over));
 	for (const p of [host, ana, ben]) for (const l of complaints(p).slice(0, 10)) console.log("     ", l);
 	const [h, ...guests] = ["Tim", "Ana", "Ben"].map((who) => JSON.parse(readFileSync(`${dir}/${who}.json`, "utf8")));
@@ -110,10 +110,10 @@ async function play() {
 		say(!g.wrong.length, `no script errors for ${who} ${g.wrong}`);
 		const times = Object.keys(g.seen);
 		// while the game is paused, orders still change things without the clock moving
-		const both = times.filter((t) => h.seen[t] && h.seen[t][6] < 0 && g.seen[t][6] < 0);
+		const both = times.filter((t) => h.seen[t] && h.seen[t][5] < 0 && g.seen[t][5] < 0);
 		const lost = times.filter((t) => !h.seen[t]);
 		if (lost.length > 3) console.log(`      not at the host: ${lost.slice(0, 40)}`);
-		const off = both.filter((t) => g.seen[t].some((v, i) => (i < 11 ? v !== h.seen[t][i] : Math.abs(v - h.seen[t][i]) > 0.3)));
+		const off = both.filter((t) => g.seen[t].some((v, i) => (i < 10 ? v !== h.seen[t][i] : Math.abs(v - h.seen[t][i]) > 0.3)));
 		say(both.length > 100 && both.length > times.length * 0.95 && !off.length, `${both.length} of ${times.length} moments compared with the host, ${off.length} differ`);
 		if (off.length) console.log("     ", off[0], JSON.stringify(g.seen[off[0]]), JSON.stringify(h.seen[off[0]]));
 		say(["1 ", "2 "].every((s) => both.some((t) => t.startsWith(s))), "on both stages");

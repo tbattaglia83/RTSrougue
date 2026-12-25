@@ -281,7 +281,7 @@ def bake_ao(parts, reach, ground, strength=.42):
 def export(name, parts):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     size = max(max(abs(x) for x in v.co + p.pivot) for p in parts for v in p.bm.verts)
-    bake_ao(parts, min(size * .55, 2.5), name not in ("gunship", "wasp", "money"))
+    bake_ao(parts, min(size * .55, 2.5), name not in ("owl", "vulture", "money"))
     mat = bpy.data.materials.new("Body")
     root = bpy.data.objects.new(name, None)
     bpy.context.scene.collection.objects.link(root)
@@ -2456,11 +2456,11 @@ def money():
 
 
 MODELS = {
-    "worker": worker, "trooper": trooper, "mender": mender, "crawler": crawler, "gunship": gunship,
-    "core": core, "barracks": barracks, "foundry": foundry, "habitat": habitat, "turret": turret,
-    "airfield": airfield, "workshop": workshop, "uplink": uplink, "mortar": mortar, "hoard": hoard, "shroud": shroud,
-    "skitter": skitter, "spitter": spitter, "brute": brute, "wasp": wasp, "gatherer": gatherer,
-    "courier": courier, "heart": heart, "spawner": spawner, "spine": spine, "boss": boss,
+    "villager": worker, "crossbow": trooper, "friar": mender, "wagon": crawler, "owl": gunship,
+    "keep": core, "barracks": barracks, "siege_yard": foundry, "cottage": habitat, "watchtower": turret,
+    "roost": airfield, "smithy": workshop, "beacon": uplink, "catapult": mortar, "loot_pile": hoard, "hex_totem": shroud,
+    "goblin": skitter, "potter": spitter, "tusker": brute, "vulture": wasp, "labourer": gatherer,
+    "runner": courier, "great_hall": heart, "war_tent": spawner, "spike_tower": spine, "boss": boss,
     "chest_small": chest_small, "chest_large": chest_large, "chest_legend": chest_legend,
     "ore_a": lambda: crystal(50, 11, .8, 1.55), "ore_b": lambda: crystal(54, 9, .75, 1.3),
     "vent": vent, "money": money,

@@ -15,6 +15,7 @@ var aim_id := 0              # guests: number of the target
 var lift := 0.0              # height above ground while flying
 var parts := {}
 var pulse_t := 0.0           # until the next scan or repair
+var look: BuildingLook       # moves a sculpted model; the old ones move their parts here
 
 
 func setup(world: World, team_: int, type_: String, at: Vector2) -> void:
@@ -24,12 +25,13 @@ func setup(world: World, team_: int, type_: String, at: Vector2) -> void:
 	radius = size * 0.5
 	height = d.height
 	think = randf() * 0.3
-	for c in mesh_list:
-		parts[String(c.name)] = c
+	if model is Look.Soldier:
+		look = BuildingLook.new(self)
+	else:
+		for c in mesh_list:
+			parts[String(c.name)] = c
 	if d.has("veil"):
-		var r := w.fx.make_ring((d.veil + radius) * 2.0, Color("c07aff"), 0.012, 0.07)
-		r.position.y = 0.05
-		add_child(r)
+		add_child(Signs.new(d.veil + radius))
 
 
 func ready_to_use() -> bool:
@@ -56,11 +58,11 @@ func train(unit: String) -> String:
 	if DB.RESEARCH.has(unit) and w.next_research(u.line) != unit:
 		return "Already researched, or the level before it is missing"
 	if not Run.can_afford(u):
-		return "Not enough ore" if Run.ore < u.ore else "Not enough flux"
-	# the first few Rigs ignore supply, so a ruined base can always recover
-	var rescue: bool = u.get("worker", false) and w.mine("worker").size() + queue.size() < 4
+		return "Not enough gold" if Run.gold < u.gold else "Not enough wood"
+	# the first few Villagers ignore supply, so a ruined base can always recover
+	var rescue: bool = u.get("worker", false) and w.mine("villager").size() + queue.size() < 4
 	if w.supply_used() + u.supply > w.supply_cap() and not rescue:
-		return "Not enough supply: build a Habitat"
+		return "Not enough supply: build a Cottage"
 	Run.pay(u)
 	queue.append(unit)
 	return ""
@@ -128,7 +130,7 @@ func tick(dt: float) -> void:
 			w.attack(self, target)
 
 
-## What some buildings do all the time: the Uplink scans, the Airfield repairs, the Shroud covers.
+## What some buildings do all the time: the Beacon tower scans, the Owl roost repairs, the Hex totem covers.
 func _pulse(dt: float) -> void:
 	if d.has("scan"):
 		for c in w.chests:
@@ -137,13 +139,13 @@ func _pulse(dt: float) -> void:
 		for e in w.near(pos, d.scan, 1 - team):
 			if e.is_building:
 				w.enemy_seen[e.get_instance_id()] = true
-			elif e.type == "courier":
+			elif e.type == "runner":
 				e.slow_t = maxf(e.slow_t, dt + 0.1)
 	if d.has("repair"):
 		for e in w.near(pos, radius + d.repair_range, team):
 			if e.air and e.hp < e.max_hp:
 				e.hp = minf(e.max_hp, e.hp + d.repair * dt)
-				w.fx.tracer(center(), e.center(), Color("7dffa0"), 0.06)
+				w.fx.tracer(center(), e.center(), Color("a8f06a"), 0.06, Fx.RIBBON)
 	if d.has("veil"):
 		for e in w.near(pos, radius + d.veil, team):
 			if e.type != type:
@@ -153,18 +155,18 @@ func _pulse(dt: float) -> void:
 func _finish_unit(unit: String) -> void:
 	var exit := pos + Vector2(0.6, radius + 0.9)
 	var u := w.spawn_unit(team, unit, exit if DB.UNITS[unit].get("air", false) else w.nearest_free(exit))
-	if u.is_worker() and is_instance_valid(rally_node) and rally_node.amount > 0:
+	if u.is_worker() and is_instance_valid(rally_node) and w.by_id.has(rally_node.id):
 		u.give({k = "gather", n = rally_node, kind = rally_node.kind, at = rally_node.pos})
-	elif u.is_worker() and typeof(rally_node) == TYPE_OBJECT and w.nearest_node(rally, "ore", 16.0):
-		# the rally node has run dry
-		var next := w.nearest_node(rally, "ore", 19.0)
-		u.give({k = "gather", n = next, kind = "ore", at = next.pos})
+	elif u.is_worker() and typeof(rally_node) == TYPE_OBJECT and w.nearest_node(rally, "wood", 16.0):
+		# the tree they were sent to is gone
+		var next := w.nearest_node(rally, "wood", 16.0)
+		u.give({k = "gather", n = next, kind = "wood", at = next.pos})
 	elif rally != Vector2.INF:
-		u.give({k = "move", p = rally + Vector2(randf_range(-1.5, 1.5), randf_range(-1.5, 1.5))})
+		u.give({k = "move", p = w.muster(u, rally)})
 	elif u.is_worker():
-		var nn := w.nearest_node(pos, "ore", 18.0)
+		var nn := w.nearest_node(pos, "gold", 18.0)
 		if nn:
-			u.give({k = "gather", n = nn, kind = "ore", at = nn.pos})
+			u.give({k = "gather", n = nn, kind = "gold", at = nn.pos})
 	Sfx.at("ready", pos)
 
 
@@ -179,6 +181,12 @@ func update_visual(delta: float) -> void:
 	if not seen:
 		return
 	position = Vector3(pos.x, lift, pos.y)
+	if look:
+		if _flying and lift <= 0.15:
+			w.fx.dust(pos, radius * 1.5, Color("c9ac90"), 6 + size * 2)
+		_flying = lift > 0.15
+		look.update(delta)
+		return
 	model.position.y = -(1.0 - progress) * height * 0.95
 	_puff_t -= delta
 	if lift > 0.15 and _puff_t <= 0:
@@ -194,7 +202,7 @@ func update_visual(delta: float) -> void:
 		parts.Spin.rotation.y += delta * (2.5 if not queue.is_empty() else 0.6)
 	if parts.has("Pulse"):
 		var s := 1.0 + sin(w.time * 2.6 + pos.x) * 0.05
-		if type == "heart":     # two beats and a rest, faster when it is hurt
+		if type == "great_hall":     # two beats and a rest, faster when it is hurt
 			_beat = fmod(_beat + delta * lerpf(1.9, 0.85, hp / max_hp), 1.0)
 			s = 0.98 + 0.1 * exp(-_beat * 9.0) + (0.07 * exp(-(_beat - 0.26) * 9.0) if _beat > 0.26 else 0.0)
 		parts.Pulse.scale = Vector3(s, 2.0 - s, s)

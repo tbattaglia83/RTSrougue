@@ -1,0 +1,11 @@
+{
+	"scale": 0.7,
+	"loops": [
+		"idle",
+		"walk"
+	],
+	"hit": {
+		"attack": 0.57
+	},
+	"stride": 1.35
+}

@@ -12,25 +12,25 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	hide()
 	var bg := ColorRect.new()
-	bg.color = Color(0.01, 0.015, 0.03, 0.6)
+	bg.color = UI.SHADE
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(bg)
 	var cc := CenterContainer.new()
 	cc.set_anchors_preset(Control.PRESET_FULL_RECT)
 	bg.add_child(cc)
-	var p := UI.panel(UI.BG, UI.GOLD, 2, 16, 30)
+	var p := UI.board("panel")
 	cc.add_child(p)
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 12)
 	p.add_child(v)
-	_text = UI.label("", 32, UI.TEXT, true)
+	_text = UI.label("", 32, UI.GOLD, true)
 	_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_text.custom_minimum_size.x = 620
 	v.add_child(_text)
 	_why = UI.label("", 19, UI.DIM)
 	_why.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(_why)
-	var b := UI.button("Leave the game", 19, UI.LINE)
+	var b := UI.button("Leave the game", 19, "red")
 	b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	b.pressed.connect(func():
 		Net.leave()

@@ -31,6 +31,7 @@ func friend(who: String) -> Node:
 	n.keep_clock = true
 	holder.add_child(n)
 	n.my_name = who
+	n.game_version = Net.game_version
 	return n
 
 
@@ -79,7 +80,8 @@ func _ready() -> void:
 	await wait(0.3)
 	await snap("lobby_host")
 	press("Start")
-	await wait(0.5)
+	await wait(9.0)
+	await snap("lobby_playing")
 	# as a bad line would
 	ana._peer._link.cut()
 	ana._peer._link = null

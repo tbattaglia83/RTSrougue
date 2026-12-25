@@ -1,10 +1,11 @@
 class_name EnemyAI
 extends RefCounted
-## The hive: mines, grows an army, attacks in waves, and sends Couriers to buy chests.
+## The hive: mines, grows an army, attacks in waves, and sends Loot runners to buy chests.
 ## It knows only what it has seen (HiveMemory), sends scouts, breeds against the army it knows and
 ## goes for the weakest place it knows.
 
-const MONEY_PER_ORE := 0.22
+const MONEY_PER_GOLD := 0.26 * Run.CHEST_GOLD     # chest money from each piece its labourers bring home
+const GROWTH_PER_WOOD := 0.012
 const COURIER_GAP := 70.0
 const SCOUT_GAP := 50.0     # between scouts once the player is found
 const SEARCH_GAP := 14.0    # and before that
@@ -16,7 +17,7 @@ var memory := HiveMemory.new()
 var scout_t := 8.0
 var held := 0.0           # how long an attack has waited because the hive has not found the player
 var growth := 0.0         # saved up unit cost
-var money := 0.0          # credits for chests
+var money := 0.0          # gold for chests
 var wave_t := 100.0
 var wave_no := 0
 var wave_sizes := []       # unit cost of each wave so far, for the tests
@@ -24,8 +25,11 @@ var courier_t := 60.0
 var worker_t := 0.0
 var probed := false
 var boiling := false
-var stood := {}            # Hearts that have called for help already
-var courier: Variant = null
+var champ_t := Choices.CHAMP_FIRST     # when the next champion joins
+var errand_t := Choices.ERRAND_GAP
+var errand: Variant = null    # the unit on its way to something it has found
+var stood := {}            # Great halls that have called for help already
+var runner: Variant = null
 var _t := 0.0
 
 
@@ -35,16 +39,20 @@ func start() -> void:
 	wave_t = w.stage.first * Run.diff().lull
 
 
-func deposit(amount: int) -> void:
-	var h: Variant = hoard()
-	money += amount * MONEY_PER_ORE * (1.0 + (h.d.income if h != null else 0.0))
+## Gold goes towards chests, wood towards the army.
+func deposit(amount: int, kind := "gold") -> void:
+	if kind == "wood":
+		growth += amount * GROWTH_PER_WOOD
+		return
+	var h: Variant = loot_pile()
+	money += amount * MONEY_PER_GOLD * (1.0 + (h.d.income if h != null else 0.0))
 	growth += amount * 0.004
 
 
-## The Hoard closest to `at`, or null.
-func hoard(at := World.START) -> Variant:
+## The Loot pile closest to `at`, or null.
+func loot_pile(at := World.START) -> Variant:
 	var best: Variant = null
-	for h in buildings("hoard"):
+	for h in buildings("loot_pile"):
 		if best == null or h.pos.distance_to(at) < best.pos.distance_to(at):
 			best = h
 	return best
@@ -59,6 +67,8 @@ func tick(dt: float) -> void:
 	courier_t -= dt
 	worker_t -= dt
 	_t -= dt
+	if not Run.is_boss_stage():
+		memory.glance(w.step % 12, 12)
 	if _t > 0:
 		return
 	_t = 0.5
@@ -66,14 +76,15 @@ func tick(dt: float) -> void:
 		if wave_t <= 0 and w.boss == null:
 			wake_boss()
 		return
-	memory.look()
+	memory.sort_out(1.0)
 	scout_t -= 0.5
 	if scout_t <= 0:
 		_scout()
 	if not boiling and rage() > 0.0:
 		boiling = true
-		w.message.emit("The hive is boiling over. It gets stronger every minute now, but it leaves its base open", Color("ff6a5a"))
-		Sfx.play("roar")
+		w.message.emit("The orcs have run out of patience. They get stronger every minute now, but they leave their base open", Color("ff6a5a"))
+		Sfx.play("war_shout")
+	_errands()
 	growth += (1.0 + 0.25 * rage()) * w.stage.rate * Run.diff().growth * Run.crowd() * 0.5 / pow(0.88, Run.count(DB.ENEMY, "turbine")) * (1.0 + w.time / 60.0 * 0.05)
 	_grow()
 	_mine()
@@ -96,7 +107,7 @@ func rage() -> float:
 
 
 func army() -> Array:
-	return w.ents.filter(func(e): return e.team == DB.ENEMY and not e.is_building and not e.summon and e.d.cost > 0)
+	return w.ents.filter(func(e): return e.team == DB.ENEMY and not e.is_building and not e.summon and e.d.cost > 0 and not e.bandit)
 
 
 ## Size of the standing army. Some stages let it swell with time.
@@ -121,25 +132,29 @@ func pick_type() -> String:
 		r -= mix[k]
 		if r < 0:
 			return k
-	return "skitter"
+	return "goblin"
 
 
 func _grow() -> void:
-	var pits := buildings("spawner")
+	var pits := buildings("war_tent")
 	if pits.is_empty():
-		pits = buildings("heart")
+		pits = buildings("great_hall")
 	if pits.is_empty():
 		return
 	var size := 0
 	for u in army():
-		size += u.d.cost
+		size += u.worth()
+	if w.time >= champ_t and size < cap():
+		if not _breed_champion(pits):
+			return               # saves up for it
+		size += 2 * Choices.CHAMP_COST
 	while growth >= 1.0 and size < cap():
 		var t := pick_type()
 		var cost: int = DB.UNITS[t].cost
 		if cost > growth:
 			if growth < 5.0:
 				return
-			t = "skitter"
+			t = "goblin"
 			cost = 1
 		growth -= cost
 		size += cost
@@ -150,12 +165,57 @@ func _grow() -> void:
 	growth = minf(growth, 12.0)
 
 
+## A champion costs as much as several of its kind. False while there is not enough for one.
+func _breed_champion(pits: Array) -> bool:
+	var t: String = Choices.CHAMP_TYPES.pick_random()
+	var cost: int = DB.UNITS[t].cost * Choices.CHAMP_COST
+	if growth < cost:
+		return false
+	growth -= cost
+	champ_t = w.time + Choices.CHAMP_GAP * (0.5 if w.twist == "fair" else 1.0)
+	var pit: Building = pits.pick_random()
+	var u := w.spawn_unit(DB.ENEMY, t, w.nearest_free(pit.pos + Vector2.from_angle(randf() * TAU) * (pit.radius + 1.5)))
+	u.home = w.nearest_free(pit.pos + Vector2.from_angle(randf() * TAU) * randf_range(4, 7))
+	u.crown(Choices.TRAITS.keys().pick_random(), randi() % Choices.NAMES.size())
+	return true
+
+
+func at_home(p: Vector2) -> bool:
+	return w.near(p, 16.0, DB.ENEMY).any(func(e): return e.type in ["great_hall", "war_tent"])
+
+
+## Somebody goes for the nearest thing the orcs have seen lying about, if they can pay for it.
+func _errands() -> void:
+	errand_t -= 0.5
+	if errand_t > 0 or Entity.ok(errand) and errand.order_kind() == "buy":
+		return
+	var best: Find = null
+	var list := army().filter(func(u): return u.orders.is_empty() and u.champ == "" and u.type in ["goblin", "raider"])
+	if list.is_empty():
+		return
+	var from: Vector2 = list[0].pos
+	for f in w.finds:
+		if not memory.finds.has(f.id) or f.kind == "camp" or f.cost > money or (f.kind == "catapult" and growth < 3.0):
+			continue
+		if best == null or f.pos.distance_to(from) < best.pos.distance_to(from):
+			best = f
+	if best == null:
+		return
+	errand_t = Choices.ERRAND_GAP * Run.diff().lull
+	list.sort_custom(func(a, b): return a.pos.distance_to(best.pos) < b.pos.distance_to(best.pos))
+	for i in mini(3, list.size()):
+		var back: Vector2 = list[i].home
+		list[i].give({k = "buy", c = best} if i == 0 else {k = "amove", p = w.nearest_free(best.pos + Vector2(2.5, 1.0 + i))})
+		list[i].give({k = "amove", p = back}, true)
+	errand = list[0]
+
+
 func _mine() -> void:
 	if worker_t > 0:
 		return
 	worker_t = 14.0
-	var hearts := buildings("heart")
-	if hearts.is_empty() or buildings_count("gatherer") >= w.stage.gatherers:
+	var hearts := buildings("great_hall")
+	if hearts.is_empty() or buildings_count("labourer") >= w.stage.gatherers:
 		return
 	var h: Building = hearts.pick_random()
 	spawn_gatherer(h)
@@ -170,18 +230,23 @@ func buildings_count(type: String) -> int:
 
 
 func spawn_gatherer(h: Building) -> void:
-	var n := w.nearest_node(h.pos, "ore", 18.0)
+	# one in three chops
+	var hands := w.ents.filter(func(e): return e.team == DB.ENEMY and e.type == "labourer" and e.order_kind() == "gather")
+	var chop: bool = hands.size() >= 2 and hands.filter(func(e): return e.orders[0].kind == "wood").size() * 3 < hands.size()
+	var n := w.nearest_node(h.pos, "wood" if chop else "gold", 24.0)
+	if n == null:
+		n = w.nearest_node(h.pos, "gold", 24.0)
 	if n == null:
 		return
-	var u := w.spawn_unit(DB.ENEMY, "gatherer", w.nearest_free(h.pos + Vector2.from_angle(randf() * TAU) * 3.6))
-	u.give({k = "gather", n = n, kind = "ore", at = n.pos})
+	var u := w.spawn_unit(DB.ENEMY, "labourer", w.nearest_free(h.pos + Vector2.from_angle(randf() * TAU) * 3.6))
+	u.give({k = "gather", n = n, kind = n.kind, at = n.pos})
 
 
-## Buys the way the player does: walk to a chest with the credits in hand.
+## Buys the way the player does: walk to a chest with the gold in hand.
 func _shop() -> void:
-	if Entity.ok(courier) or courier_t > 0:
+	if Entity.ok(runner) or courier_t > 0:
 		return
-	var hearts := buildings("heart")
+	var hearts := buildings("great_hall")
 	if hearts.is_empty():
 		return
 	var best: Chest = null
@@ -194,27 +259,27 @@ func _shop() -> void:
 		var s: float = c.pos.distance_to(h.pos) - (25.0 if c.tier == "large" else (60.0 if c.tier == "legend" else 0.0))
 		# and keeps away from the bases it knows of
 		for k in memory.known.values():
-			if k.type == "core":
+			if k.type == "keep":
 				s += maxf(0.0, 42.0 - c.pos.distance_to(k.pos)) * 2.0
 		if s < bs:
 			bs = s
 			best = c
 	if best == null:
 		return
-	courier_t = COURIER_GAP
+	courier_t = COURIER_GAP * (0.5 if w.twist == "market" else 1.0)
 	money -= best.cost
 	var from: Building = hearts[0]
 	for h in hearts:
 		if h.pos.distance_to(best.pos) < from.pos.distance_to(best.pos):
 			from = h
-	var u := w.spawn_unit(DB.ENEMY, "courier", w.nearest_free(from.pos + (best.pos - from.pos).normalized() * 4.0))
+	var u := w.spawn_unit(DB.ENEMY, "runner", w.nearest_free(from.pos + (best.pos - from.pos).normalized() * 4.0))
 	u.carried_credits = best.cost
 	u.give({k = "buy", c = best})
-	var hoard_: Variant = hoard(best.pos)
+	var hoard_: Variant = loot_pile(best.pos)
 	var back: Vector2 = hoard_.pos if hoard_ != null else from.pos
 	u.give({k = "move", p = back}, true)
-	courier = u
-	w.message.emit("A Courier is off to buy a chest for the hive", DB.ENEMY_COLOR)
+	runner = u
+	w.message.emit("A Loot runner is off to buy a chest for the orcs", DB.ENEMY_COLOR)
 
 
 func _attack_wave() -> void:
@@ -229,7 +294,7 @@ func _attack_wave() -> void:
 	if n == 0:
 		return
 	var goal := pick_goal()
-	# from the third wave on, a few fast ones slip off to the Rigs it knows of, if those are somewhere else
+	# from the third wave on, a few fast ones slip off to the Villagers it knows of, if those are somewhere else
 	var raid := goal
 	var raiders := 0
 	if wave_no >= 3:
@@ -241,14 +306,14 @@ func _attack_wave() -> void:
 	wave_sizes.append(0)
 	for i in n:
 		var to := goal
-		if raiders > 0 and list[i].type in ["skitter", "wasp"]:
+		if raiders > 0 and list[i].type in ["goblin", "vulture"]:
 			raiders -= 1
 			to = raid
 		list[i].give({k = "amove", p = to + Vector2(randf_range(-3, 3), randf_range(-3, 3))})
 		list[i].home = to
-		wave_sizes[-1] += list[i].d.cost
-	w.message.emit("The hive is attacking", Color("ff6a5a"))
-	Sfx.play("roar")
+		wave_sizes[-1] += list[i].worth()
+	w.message.emit("The orcs are attacking", Color("ff6a5a"))
+	Sfx.play("attack_horn")
 
 
 func pick_goal() -> Vector2:
@@ -264,7 +329,7 @@ func _scout() -> void:
 	var lost := not memory.found()
 	scout_t = (SEARCH_GAP if lost else SCOUT_GAP) * Run.diff().lull
 	var out := army().filter(func(u): return u.scouting and not u.orders.is_empty()).size()
-	var list := army().filter(func(u): return u.orders.is_empty() and u.type in ["wasp", "skitter"])
+	var list := army().filter(func(u): return u.orders.is_empty() and u.type in ["vulture", "goblin"])
 	list.shuffle()
 	for u in list.slice(0, maxi(0, (3 if lost else 1) - out)):
 		var back: Vector2 = u.pos
@@ -276,50 +341,44 @@ func _scout() -> void:
 		u.give({k = "move", p = back}, true)
 
 
-## A few Skitters go for the Rigs long before the first wave: 1 on Calm, 2 on Standard, 3 on Brutal.
+## A few Goblins go for the Villagers long before the first wave: 1 on Calm, 2 on Standard, 3 on Brutal.
 func _probe() -> void:
-	var list := army().filter(func(u): return u.type == "skitter" and u.orders.is_empty())
+	var list := army().filter(func(u): return u.type == "goblin" and u.orders.is_empty())
 	var rigs := memory.targets(true)
 	var to: Vector2 = rigs[0].pos if not rigs.is_empty() else pick_goal()
 	list.sort_custom(func(a, b): return a.pos.distance_to(to) < b.pos.distance_to(to))
 	for u in list.slice(0, 1 + Run.difficulty):
 		u.give({k = "amove", p = to})
 		u.home = to
-	w.message.emit("Skitters are sniffing out your base", Color("ff6a5a"))
+	w.message.emit("Goblins are poking around your base", Color("ff6a5a"))
 
 
-## A Heart below 85% health hatches a last guard, once.
+## A Great hall below 85% health hatches a last guard, once.
 func _last_stand(h: Entity) -> void:
 	stood[h.get_instance_id()] = true
 	var left: float = w.stage.get("stand", 0) * Run.diff().growth
-	var first := "brute"
+	var first := "tusker"
 	while left >= 1.0:
 		var t := first if first != "" and left >= DB.UNITS[first].cost else pick_type()
 		first = ""
 		if DB.UNITS[t].cost > left:
-			t = "skitter"
+			t = "goblin"
 		left -= DB.UNITS[t].cost
 		var u := w.spawn_unit(DB.ENEMY, t, w.nearest_free(h.pos + Vector2.from_angle(randf() * TAU) * (h.radius + 1.5)))
 		u.home = h.pos
-	w.message.emit("The Heart cries out: a last guard hatches", Color("ff6a5a"))
-	Sfx.play("roar")
+	w.message.emit("The Great hall sounds the alarm: the last guard drops its dinner", Color("ff6a5a"))
+	Sfx.play("war_shout")
 
 
-## Defenders help each other when something near them is hit.
-func on_hit(t: Entity, src: Entity) -> void:
-	if t.type == "heart" and t.hp < t.max_hp * 0.85 and w.stage.has("stand") and not stood.has(t.get_instance_id()):
+func on_hit(t: Entity) -> void:
+	if t.type == "great_hall" and t.hp < t.max_hp * 0.85 and w.stage.has("stand") and not stood.has(t.get_instance_id()):
 		_last_stand(t)
-	if src.is_building:
-		return
-	for e in w.near(t.pos, 12.0):
-		if e.team == DB.ENEMY and not e.is_building:
-			e.alert(src)
 
 
 func wake_boss() -> void:
 	var b := w.spawn_unit(DB.ENEMY, "boss", Vector2(98, 30))
 	w.boss = b
 	b.seen = true
-	w.message.emit("The Worldhive has awoken", Color("ff3b4e"))
-	Sfx.play("roar")
+	w.message.emit("The Walking Stronghold is on its feet", Color("ff3b4e"))
+	Sfx.play("boss_wakes")
 	w.boss_spawned.emit(b)

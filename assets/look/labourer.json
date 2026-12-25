@@ -1,0 +1,30 @@
+{
+	"scale": 0.75,
+	"loops": [
+		"idle",
+		"walk",
+		"carry",
+		"work",
+		"chop"
+	],
+	"hit": {
+		"attack": 0.57,
+		"work": 0.65,
+		"chop": 0.56
+	},
+	"stride": 1.26,
+	"hide": {
+		"gold": [
+			"load_gold"
+		],
+		"wood": [
+			"load_wood"
+		],
+		"pick": [
+			"pick"
+		],
+		"axe": [
+			"axe"
+		]
+	}
+}

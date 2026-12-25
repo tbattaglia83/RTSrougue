@@ -53,12 +53,12 @@ static func apply(key := "") -> void:
 
 
 func _init() -> void:
-	add_theme_stylebox_override("panel", UI.box(Color(0.04, 0.055, 0.09, 0.98), UI.ORANGE, 1, 14, 26))
+	add_theme_stylebox_override("panel", UI.box("panel"))
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 14)
 	add_child(v)
-	v.add_child(UI.label("Settings", 30, UI.TEXT, true))
+	v.add_child(UI.label("Settings", 36, UI.GOLD, true))
 	var grid := GridContainer.new()
 	grid.columns = 2
 	grid.add_theme_constant_override("h_separation", 30)
@@ -68,7 +68,7 @@ func _init() -> void:
 	row.add_theme_constant_override("separation", 8)
 	var picks := []
 	for i in 3:
-		var b := UI.button(QUALITY[i], 18, UI.LINE)
+		var b := UI.button(QUALITY[i], 18)
 		b.custom_minimum_size.x = 96
 		picks.append(b)
 		row.add_child(b)
@@ -82,25 +82,27 @@ func _init() -> void:
 		bar.step = 0.05
 		bar.value = value(s[0])
 		bar.focus_mode = Control.FOCUS_NONE
-		var line := UI.box(Color(0.12, 0.16, 0.23), UI.LINE, 1, 3, 0)
-		line.content_margin_top = 4
-		line.content_margin_bottom = 4
-		var full := UI.box(UI.ORANGE, UI.ORANGE, 0, 3, 0)
-		full.content_margin_top = 4
-		full.content_margin_bottom = 4
+		var line := UI.box("bar", 0)
+		line.content_margin_top = 8
+		line.content_margin_bottom = 8
+		var full := UI.box("fill", 0)
+		full.tint = Color("e8a020")
+		full.inset = Vector4(4, 4, 0, 4)
 		bar.add_theme_stylebox_override("slider", line)
 		bar.add_theme_stylebox_override("grabber_area", full)
 		bar.add_theme_stylebox_override("grabber_area_highlight", full)
+		for g in ["grabber", "grabber_highlight", "grabber_disabled"]:
+			bar.add_theme_icon_override(g, UI.art("knob"))
 		bar.value_changed.connect(func(x): change(s[0], x); if s[0] != "music": Sfx.play("click"))
 		_line(grid, s[1], s[2], bar)
-	for s in [["fullscreen", "Full screen", "F11"], ["edge", "Scroll at the screen edge", "The arrow keys always work"], ["hints", "Hints while playing", "Idle Rigs, full supply, chests you can pay for"]]:
-		var b := UI.button("", 18, UI.LINE)
+	for s in [["fullscreen", "Full screen", "F11"], ["edge", "Scroll at the screen edge", "The arrow keys always work"], ["hints", "Hints while playing", "Idle Villagers, no supply left, chests you can pay for"]]:
+		var b := UI.button("", 18)
 		b.custom_minimum_size.x = 96
 		b.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 		b.text = "On" if value(s[0]) else "Off"
 		b.pressed.connect(func(): change(s[0], not value(s[0])); b.text = "On" if value(s[0]) else "Off"; Sfx.play("click"))
 		_line(grid, s[1], s[2], b)
-	var done := UI.button("Done", 20, UI.ORANGE, true)
+	var done := UI.button("Done", 21, "blue")
 	done.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	done.pressed.connect(close)
 	v.add_child(done)
@@ -114,7 +116,7 @@ func close() -> void:
 ## In the middle of `over`, above everything there.
 static func open(over: Control) -> Settings:
 	var dim := ColorRect.new()
-	dim.color = Color(0.01, 0.015, 0.03, 0.6)
+	dim.color = UI.SHADE
 	over.add_child(dim)
 	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var s := Settings.new()
@@ -128,8 +130,7 @@ static func open(over: Control) -> Settings:
 func _mark(picks: Array) -> void:
 	for i in picks.size():
 		var on: bool = i == value("quality")
-		picks[i].add_theme_stylebox_override("normal", UI.box(UI.ORANGE if on else Color(0.09, 0.12, 0.18), UI.ORANGE if on else UI.LINE, 1, 7, 9))
-		picks[i].add_theme_color_override("font_color", Color("10151f") if on else UI.TEXT)
+		UI.dress(picks[i], "blue" if on else "wood")
 
 
 func _line(grid: Control, title: String, note: String, what: Control) -> void:
@@ -137,9 +138,9 @@ func _line(grid: Control, title: String, note: String, what: Control) -> void:
 	v.add_theme_constant_override("separation", -2)
 	v.custom_minimum_size.x = 330
 	v.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	v.add_child(UI.label(title, 19))
+	v.add_child(UI.label(title, 20))
 	if note != "":
-		v.add_child(UI.label(note, 14, UI.DIM))
+		v.add_child(UI.label(note, 16, UI.DIM))
 	grid.add_child(v)
 	what.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	grid.add_child(what)

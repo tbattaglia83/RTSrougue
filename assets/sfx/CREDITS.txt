@@ -1,0 +1,26 @@
+Sounds and music of RTSRougue
+=============================
+
+Recordings: "Impact Sounds", "Interface Sounds" and "Sci-fi Sounds" by Kenney (www.kenney.nl), licence CC0 1.0
+(public domain, creativecommons.org/publicdomain/zero/1.0). Kenney asks for nothing; thank you all the same.
+None of them is in here as it was: tools/make_sfx.py cuts, tunes, filters and layers them with sounds of our own.
+
+Kenney's recordings together with our own layers
+  blows        sword_shield sword_armour sword_flesh stab cleave_wood tusk_hit
+  shots        crossbow bolt_hit ballista catapult wagon_shot rock_hit jar_break spear_throw blast slam
+  movement     steps_* step_beast step_giant wings_vulture wagon_roll wagon_plant
+  work         chop mine hammer tree_fall coins place finished collapse pick_* (not pick_beacon) research
+  moments      ready chest_* item_common uproot touchdown war_drum; in alarm, victory, defeat, stage_won, item_uncommon,
+               item_legend and bless only the clapper of the bell
+  voices       the thud of the body in die_*, mail and leather in yes_soldier, rally, yes_wagon
+  interface    click order deny quill
+  land_fire (falling stones), music_fight and music_boss (the beater on the big drums, the sticks)
+
+Entirely our own, computed by tools/sfx_kit.py, make_sfx.py and make_music.py
+  every voice: orcs, goblins, tuskers, vultures, owls, soldiers, villagers, friars, crowds and choirs (no person and no animal was recorded)
+  horns, lute, low strings, drum skins, church bells, the ring of blades, coins, bow strings
+  jar_throw wings_owl hoot heal spell rune_hum pick_beacon attack_horn boss_wakes war_shout first_sight title roar_boss
+  land_farmland land_ice land_marsh land_orc land_boss (wind, birds, frogs, ice, far drums)
+  all tunes and music.ogg
+
+Our own part is under the same terms as the rest of the game.

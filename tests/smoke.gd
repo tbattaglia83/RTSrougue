@@ -10,5 +10,5 @@ func _ready() -> void:
 	w.message.connect(func(s, _c): print("[%.0f] %s" % [w.time, s]))
 	while w.time < 200.0:
 		await get_tree().physics_frame
-	print("ore %d, units %d, chests %d, hive money %.0f" % [Run.ore, w.ents.size(), w.chests.size(), w.ai.money])
+	print("gold %d, units %d, chests %d, hive money %.0f" % [Run.gold, w.ents.size(), w.chests.size(), w.ai.money])
 	get_tree().quit()

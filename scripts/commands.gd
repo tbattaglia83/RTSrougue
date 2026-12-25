@@ -9,14 +9,16 @@ extends RefCounted
 ##       "stop"     u units
 ##       "hold"     u units
 ##       "ability"  u units, a ability
-##       "build"    u Rigs (the nearest one goes), b building type, x y, q
+##       "build"    u Villagers (the nearest one goes), b building type, x y, q
 ##       "rally"    u buildings, x y, t resource node or 0
 ##       "train"    u buildings (the shortest queue takes it), b any id listed in their DB entry, n how many, 1 to 5
 ##       "untrain"  u buildings: takes the last unit off the longest queue
 ##       "cancel"   u unfinished buildings: takes the first one down for a 75% refund
-##       "sell"     r "ore" or "flux", n how much
-##       "buy_ore"  n how much, for as many credits
 ##       "lift"     no fields. The host's counts at once, guests need more than half of all players
+##       "fly"      i 0 or 1: which of the two lands comes next (see World.decide)
+##       "learn"    p a power the horn can learn now
+##       "horn"     i which power, x y
+##       "trade"    t a merchant or shrine that someone has been to, i which offer
 ##       "pause"    on 1 or 0
 ##
 ## All three players own everything together, so any player may command any friendly unit.
@@ -38,6 +40,8 @@ static func run(w: World, player: int, cmd: Variant) -> bool:
 			return on != null and w.set_pause(on == 1, player)
 		"lift":
 			return w.vote_lift_off(player)
+		"fly":
+			return w.decide(player, "fly", whole(cmd, "i", 0, 1))
 	if w.phase != World.Phase.PLAY and w.phase != World.Phase.CLEARED:
 		return false           # orders only make sense while the base is on the ground
 	match k:
@@ -54,6 +58,17 @@ static func run(w: World, player: int, cmd: Variant) -> bool:
 			for u in us:
 				u.give({k = "hold"})
 			return not us.is_empty()
+		"learn":
+			var p: Variant = cmd.get("p")
+			return p is String and w.decide(player, "learn", p)
+		"horn":
+			var i: Variant = whole(cmd, "i", 0, 1)
+			var at: Variant = point(cmd)
+			return i != null and at != null and w.blow_horn(i, at)
+		"trade":
+			var i: Variant = whole(cmd, "i", 0, 2)
+			var f: Variant = _target(w, cmd)
+			return i != null and f is Find and w.trade(f, i)
 		"ability":
 			var any := false
 			var a: Variant = cmd.get("a")
@@ -80,23 +95,6 @@ static func run(w: World, player: int, cmd: Variant) -> bool:
 					w.cancel_building(b)
 					return true
 			return false
-		"sell":
-			var n: Variant = whole(cmd, "n", 1, 999999)
-			var r: Variant = cmd.get("r")
-			if n == null or not r is String or not r in ["ore", "flux"]:
-				return false
-			if Run.sell(r, n) <= 0:
-				w.why = "No %s to sell" % r
-				return false
-			return true
-		"buy_ore":
-			var n: Variant = whole(cmd, "n", 1, 999999)
-			if n == null:
-				return false
-			if Run.buy_ore(n) <= 0:
-				w.why = "No credits to buy ore with"
-				return false
-			return true
 	return false
 
 
@@ -161,9 +159,9 @@ static func _target(w: World, cmd: Dictionary) -> Variant:
 	var t: Variant = w.find(id)
 	if t is Entity and Entity.ok(t) and (t.team == DB.PLAYER or t.seen):
 		return t
-	if t is Chest and t.known and not t.opened:
+	if (t is Chest or t is Find) and t.known and not t.opened:
 		return t
-	if t is ResourceNode and t.amount > 0 and w.explored(t.pos):
+	if t is ResourceNode and w.explored(t.pos):
 		return t
 	return false
 
@@ -185,7 +183,9 @@ static func _go(w: World, cmd: Dictionary, fight: bool) -> bool:
 	if fight and not (t is Entity and t.team == DB.ENEMY):
 		spread(w, us, at, "amove", queue)
 		return true
-	if t is Chest:
+	if t is Find and t.kind == "camp":
+		t = null
+	if t is Chest or t is Find:
 		# one unit is enough to buy it; the closest goes
 		us.sort_custom(func(a, b): return a.pos.distance_to(t.pos) < b.pos.distance_to(t.pos))
 		_give(us[0], {k = "buy", c = t}, queue)
@@ -194,9 +194,16 @@ static func _go(w: World, cmd: Dictionary, fight: bool) -> bool:
 			_give(us[0], {k = "gather", n = n, kind = n.kind, at = n.pos}, true)
 		return true
 	if t is ResourceNode:
+		var first := true
 		for u in us:
 			if u.is_worker():
-				_give(u, {k = "gather", n = t, kind = t.kind, at = t.pos}, queue)
+				var n: ResourceNode = t
+				# a tree has room for one; the others take the ones around it
+				if t.kind == "wood" and (not first or not w.can_reach_tree(t)):
+					var other := w.nearest_node(t.pos, "wood", 12.0)
+					n = other if other != null else t
+				first = false
+				_give(u, {k = "gather", n = n, kind = n.kind, at = n.pos}, queue)
 		us = us.filter(func(u): return not u.is_worker())
 	elif t is Entity and t.team == DB.ENEMY:
 		for u in us:
@@ -211,7 +218,7 @@ static func _go(w: World, cmd: Dictionary, fight: bool) -> bool:
 				if u.is_worker():
 					_give(u, {k = "build", b = t}, queue)
 			us = us.filter(func(u): return not u.is_worker())
-		elif t.type == "core":
+		elif t.type == "keep":
 			for u in us:
 				if u.is_worker() and u.cargo > 0:
 					_give(u, {k = "gather", n = u.gather_node, kind = u.cargo_kind, at = u.pos}, queue)
@@ -230,21 +237,40 @@ static func spread(w: World, us: Array, at: Vector2, kind: String, queue := fals
 	mid /= us.size()
 	var dir := (at - mid).normalized() if at.distance_to(mid) > 1.0 else Vector2.UP
 	var right := dir.orthogonal()
-	# tanks and guns in front, menders behind
-	us.sort_custom(func(a, b): return a.d.range * (0.0 if a.d.has("heal") else 1.0) > b.d.range * (0.0 if b.d.has("heal") else 1.0))
-	var cols := ceili(sqrt(us.size() * 1.6))
-	var gap := 1.15
+	# swords in front, then wagons, then bows, friars last
+	var row_of := func(u) -> float: return 99.0 if u.d.has("heal") else (-1.0 if u.d.proj == "melee" else 20.0 - u.d.range)
+	us.sort_custom(func(a, b): return row_of.call(a) < row_of.call(b))
+	# ranks as wide as the ones in them need; another kind of soldier starts a new one if the last is half full
+	var area := 0.0
 	for u in us:
-		gap = maxf(gap, u.radius * 2.0 + 0.1 if us.size() < 8 else u.radius * 1.5)
+		area += pow(u.room * 2.0 + 0.15, 2.0)
+	var width := maxf(3.4, sqrt(area * 1.9))
+	var ranks := [[]]
+	var full := 0.0
 	for i in us.size():
-		var row := i / cols
-		var col := i % cols
-		var in_row := mini(cols, us.size() - row * cols)
-		var p: Vector2 = at + right * (col - (in_row - 1) * 0.5) * gap - dir * row * gap
-		if not us[i].air:
-			p = w.nearest_free(p)
-		_give(us[i], {k = kind, p = p}, queue)
-
+		var need: float = us[i].room * 2.0 + 0.15
+		if full + need > width + 0.01 or (full > width * 0.5 and row_of.call(us[i]) != row_of.call(us[i - 1])):
+			ranks.append([])
+			full = 0.0
+		ranks[-1].append(us[i])
+		full += need
+	var back := 0.0
+	for rank in ranks:
+		var deep := 0.0
+		var x := 0.0
+		for u in rank:
+			deep = maxf(deep, u.room * 2.0 + 0.15)
+			x -= u.room + 0.075
+		if back > 0.0:
+			back += deep * 0.5
+		for u in rank:
+			x += u.room + 0.075
+			var p: Vector2 = at + right * x - dir * back
+			x += u.room + 0.075
+			if not u.air:
+				p = w.nearest_free(p)
+			_give(u, {k = kind, p = p}, queue)
+		back += maxf(deep * 0.5, 0.01)
 
 static func _rally(w: World, cmd: Dictionary) -> bool:
 	var at: Variant = point(cmd)
@@ -265,13 +291,13 @@ static func _build(w: World, cmd: Dictionary) -> bool:
 	var at: Variant = point(cmd)
 	var q: Variant = _whole(cmd.get("q", 0), 0, 1)
 	var ws := units(w, cmd).filter(func(u): return u.is_worker())
-	if not type is String or not DB.BUILDINGS.get(type, {}).has("ore") or at == null or q == null or ws.is_empty():
+	if not type is String or not DB.BUILDINGS.get(type, {}).has("gold") or at == null or q == null or ws.is_empty():
 		return false
 	w.why = w.cannot_afford(type)
 	if w.why != "":
 		return false
 	at = w.snap(type, at)
-	# the nearest worker builds; the others keep working
+	# the nearest villager builds; the others keep working
 	ws.sort_custom(func(a, b): return a.pos.distance_to(at) < b.pos.distance_to(at))
 	if (q == 1 and ws[0].orders.size() >= MAX_QUEUE) or not w.order_building(type, at, [ws[0]], q == 1):
 		w.why = "Can't build there"

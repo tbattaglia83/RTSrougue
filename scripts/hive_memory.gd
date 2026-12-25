@@ -10,25 +10,40 @@ const SPOT := 16.0         # size of the squares the hive keeps watch by
 var w: World
 var known := {}            # id -> {type, pos, t, building}
 var chests := {}           # the chests it has seen
+var finds := {}            # and the other things that lie about
 var looked := {}           # square -> when it was last in sight
 
 
 ## Takes in everything in sight now.
 func look() -> void:
-	for e in w.ents:
+	glance(0, 1)
+	sort_out(0.0)
+
+
+## Every n-th unit and building, from the i-th on: the horde looks round bit by bit.
+func glance(i: int, n: int) -> void:
+	for k in range(i, w.ents.size(), n):
+		var e: Entity = w.ents[k]
 		if e.team == DB.ENEMY:
-			if not e.dead:
+			if not e.dead and not _outlaw(e):
 				var sq := _square(e.pos)
 				if e.pos.distance_to(_middle(sq)) < SPOT * 0.45:
 					looked[sq] = w.time
-		elif not e.dead and sees(e.pos, e.radius):
+		elif not e.dead and not e.inside and sees(e.pos, e.radius):
 			known[e.id] = {type = e.type, pos = e.pos, t = w.time, building = e.is_building}
+
+
+## Chests and finds in sight, and what is not where it was. `late`: how old the last look may be.
+func sort_out(late: float) -> void:
 	for c in w.chests:
 		if not chests.has(c.id) and sees(c.pos, 0.0):
 			chests[c.id] = true
+	for f in w.finds:
+		if not finds.has(f.id) and sees(f.pos, 0.0):
+			finds[f.id] = true
 	for id in known.keys():
 		var k: Dictionary = known[id]
-		if k.t == w.time:
+		if w.time - k.t <= late:
 			continue
 		if not k.building:
 			# a unit that died or left while in sight is known to be gone; any other is remembered for a while
@@ -40,7 +55,12 @@ func look() -> void:
 
 ## Is this place in sight of anything of the hive?
 func sees(p: Vector2, r: float) -> bool:
-	return w.near(p, 14.0, DB.ENEMY).any(func(e): return not e.dead and e.pos.distance_to(p) <= e.d.sight + r)
+	return w.watched(p, r, DB.ENEMY)
+
+
+## Bandits don't tell the horde anything.
+func _outlaw(e: Entity) -> bool:
+	return e is Unit and e.bandit
 
 
 func _square(p: Vector2) -> Vector2i:
@@ -49,7 +69,7 @@ func _square(p: Vector2) -> Vector2i:
 
 ## Has it found something to attack?
 func found() -> bool:
-	return known.values().any(func(k): return k.building or k.type == "worker")
+	return known.values().any(func(k): return k.building or k.type == "villager")
 
 
 ## Where a scout at `from` should go next: long unseen, not far, and with some luck. Squares with a known
@@ -79,10 +99,10 @@ func _middle(sq: Vector2i) -> Vector2:
 
 ## How the known army and defences divide over what they are, each 0..1, or {} while too little is known.
 func shares() -> Dictionary:
-	var sum := {foot = 0.0, tank = 0.0, air = 0.0, wall = 0.0}
+	var sum := {front = 0.0, foot = 0.0, tank = 0.0, air = 0.0, wall = 0.0}
 	var all := 0.0
 	for k in known.values():
-		var kind: String = {trooper = "foot", mender = "foot", crawler = "tank", gunship = "air", turret = "wall", mortar = "wall"}.get(k.type, "")
+		var kind: String = {footman = "front", crossbow = "foot", friar = "foot", wagon = "tank", owl = "air", watchtower = "wall", catapult = "wall"}.get(k.type, "")
 		if kind != "":
 			var size: float = 2.0 if k.building else float(DB.UNITS[k.type].supply)
 			sum[kind] += size
@@ -100,10 +120,11 @@ func counter(mix: Dictionary) -> Dictionary:
 	if s.is_empty():
 		return mix
 	var lean := {
-		skitter = 1.0 - 0.4 * s.tank - 0.6 * s.air,       # splash kills them, and they can't reach flyers
-		spitter = 1.0 + 0.4 * s.foot + 2.0 * s.air,
-		brute = 1.0 + 0.8 * s.foot + 0.6 * s.wall - 0.7 * s.air,
-		wasp = 1.0 + 2.5 * s.tank + 1.0 * s.air,          # Crawlers and Mortars can't shoot up
+		goblin = 1.0 - 0.4 * s.tank - 0.6 * s.air - 0.5 * s.front,       # splash and swords kill them, and they can't reach flyers
+		raider = 1.0 + 1.2 * s.foot + 0.6 * s.wall - 0.4 * s.tank - 0.8 * s.air,     # a door against bolts
+		potter = 1.0 + 0.4 * s.foot + 2.0 * s.air - 0.4 * s.front,       # shields stop pots
+		tusker = 1.0 + 0.8 * s.foot + 0.6 * s.wall - 0.7 * s.air + 0.8 * s.front,
+		vulture = 1.0 + 2.5 * s.tank + 1.0 * s.air + 1.5 * s.front,          # wagons, catapults and swords can't reach up
 	}
 	var out := {}
 	for t in mix:
@@ -115,8 +136,8 @@ func counter(mix: Dictionary) -> Dictionary:
 func guard(p: Vector2) -> float:
 	var sum := 0.0
 	for k in known.values():
-		var gun: bool = k.type in ["turret", "mortar"]
-		if (gun or (not k.building and k.type != "worker")) and k.pos.distance_to(p) < 12.0:
+		var gun: bool = k.type in ["watchtower", "catapult"]
+		if (gun or (not k.building and k.type != "villager")) and k.pos.distance_to(p) < 12.0:
 			sum += 2.0 if gun else float(DB.UNITS[k.type].supply)
 	return sum
 
@@ -126,10 +147,10 @@ func targets(only_rigs := false) -> Array:
 	var out := []
 	for k in known.values():
 		var worth := 0.0
-		if k.type == "worker":
+		if k.type == "villager":
 			worth = 1.5
 		elif k.building and not only_rigs:
-			worth = 3.0 if k.type == "core" else (2.0 if DB.BUILDINGS[k.type].has("trains") else 1.0)
+			worth = 3.0 if k.type == "keep" else (2.0 if DB.BUILDINGS[k.type].has("trains") else 1.0)
 		if worth > 0.0:
 			out.append({pos = k.pos, score = worth / (4.0 + guard(k.pos))})
 	out.sort_custom(func(a, b): return a.score > b.score)

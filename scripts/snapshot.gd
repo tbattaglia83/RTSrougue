@@ -20,26 +20,30 @@ extends RefCounted
 ##   u8  phase   f32 phase time left   u8 who paused + 1 (0 = running)   u8 lift-off votes, one bit a player
 ##   f32 seconds to the next wave   f32 last attack on the base   2 x u8 its place
 ##   f32 run time   f32 run time when the unit stats were last worked out
-##   i32 ore, flux, credits, kills   u16 chests, hive chests   share ore price, flux price
+##   i32 gold, wood, kills   u16 chests, hive chests
 ##   u8 count, then (u8 item, u8 how many)      the players' items, in the order they were found
 ##   u8 count, then (u8 item, u8 how many)      the hive's
 ##   u32 finished research, one bit for each level in DB.RESEARCH
-##   twice (players, hive): u8 count, then (u8 type, u16 kills)   Veteran Ranks, as of the last work on the stats
-##   u8 count, then per resource node: u16 id, u16 amount
+##   twice (players, hive): u8 count, then (u8 type, u16 kills)   War Stories, as of the last work on the stats
+##   u16 first number, u16 how many, then one bit each: which mines and trees are still there
+##   u16 count, then for each mine and each tree that has been worked on: u16 id, u16 amount
 ##   u8 count, then per chest: u16 id, u8 tier + 4 if known + 8 if free, pos, u16 cost
+##   choices: u8 which of two lands is picked, u8 count + u8 land each   u8 count + u8 power each that can be learnt
+##            u8 count, then per power of the horn: u8 power, u16 tenths of a second until it is ready
+##   u8 count, then per find: u16 id, u8 kind + 16 if known + 32 if met, pos, and for a merchant 3 x u8 item
 ##   u16 count, then per unit (see _put_unit), 13 bytes plus what applies
 ##   u16 count, then per building (see _put_building), 8 bytes plus what applies
 ##   u16 count, then the events (see events.gd)
 ##
 ## FULL
-##   u8  'F'   u8 VERSION   u32 fingerprint of db.gd   u8 stage   u8 difficulty   i64 map seed
+##   u8  'F'   u8 VERSION   u32 fingerprint of db.gd   u8 stage   u8 difficulty   u8 land + 1   i64 map seed
 ##   512 bytes explored fog, one bit a cell   2048 bytes blocked cells of the map, one bit each
-##   u8 count, then per resource node: u16 id, u8 kind (1 = flux), pos, u16 amount, u16 amount at the start
+##   u16 count, then per mine or tree: u16 id, u8 kind (1 = wood), pos, u16 amount, u16 amount at the start, u8 way in
 ##   an UPDATE without events
 ## The guest builds the same map from stage and seed (scenery included), then the lists above settle
 ## every difference, such as rocks one PC rounded differently or things that died before it joined.
 
-const VERSION := 3
+const VERSION := 7
 
 # unit flags
 const ENEMY := 1
@@ -47,7 +51,7 @@ const MOVING := 2
 const SIEGED := 4        # for the boss: shell closed
 const SEEN := 8
 const WORKING := 16      # swinging its tool
-const FLUX := 32         # carries flux, not ore
+const FLUX := 32         # carries wood, not gold
 const ORDERS := 64
 const SHIELD := 128
 const CARGO := 256
@@ -57,6 +61,7 @@ const RECOIL := 2048
 const SUMMON := 4096     # a ghost
 const BURNING := 8192
 const SLOWED := 16384
+const INSIDE := 32768    # down in a gold mine
 
 # building flags
 const B_SEEN := 2
@@ -64,7 +69,7 @@ const B_HALF := 4        # under construction
 const B_QUEUE := 8
 const B_RALLY := 16
 const B_TARGET := 32
-const B_SUMMON := 64     # a Guard Dog
+const B_SUMMON := 64     # a Flat-Packed Tower
 
 const KINDS := ["", "move", "amove", "attack", "buy", "build", "gather", "hold"]
 
@@ -143,14 +148,14 @@ static func item_ids() -> Array:
 
 
 static func fingerprint() -> int:
-	return hash((DB as Script).get_script_constant_map()) & 0xffffffff
+	return hash([(DB as Script).get_script_constant_map(), (Choices as Script).get_script_constant_map()]) & 0xffffffff
 
 
 # ------------------------------------------------------------------------ units
-## u16 id, u8 type, u16 flags, pos, u8 facing, u8 aim, share health
+## u16 id, u8 type (+ 128 for a champion: then u8 trait, u8 name, u16 stolen gold), u16 flags, pos, u8 facing, u8 aim, share health
 ## + ORDERS (friends only): u8 kind + 16 x how many wait behind it (up to 15), 2 x u8 the place it leads to
 ## + SHIELD u16   + CARGO u8   + CHARGING u8 part of the recharge left, in 255ths
-## + courier: u16 credits, u8 number of the item it carries + 1   + boss: u8 shell time in tenths
+## + runner: u16 gold, u8 number of the item it carries + 1   + boss: u8 shell time in tenths, u8 which clip, u8 40 + 1/20 s since it began
 static func _put_unit(b: StreamPeerBuffer, u: Unit) -> void:
 	var shut: bool = u is Boss and u.shell_t > 0
 	var kind := u.order_kind()
@@ -161,7 +166,7 @@ static func _put_unit(b: StreamPeerBuffer, u: Unit) -> void:
 	if u.sieged or shut: f |= SIEGED
 	if u.seen: f |= SEEN
 	if not u.moving and (kind == "gather" and u.mine_t > 0 or kind == "build"): f |= WORKING
-	if u.cargo_kind == "flux": f |= FLUX
+	if u.cargo_kind == "wood": f |= FLUX
 	if mine and not u.orders.is_empty(): f |= ORDERS
 	if u.shield > 0: f |= SHIELD
 	if u.cargo > 0: f |= CARGO
@@ -171,8 +176,13 @@ static func _put_unit(b: StreamPeerBuffer, u: Unit) -> void:
 	if u.summon: f |= SUMMON
 	if u.burn_t > 0: f |= BURNING
 	if u.slow_t > 0: f |= SLOWED
+	if u.inside: f |= INSIDE
 	b.put_u16(u.id)
-	b.put_u8(_types.find(u.type))
+	b.put_u8(_types.find(u.type) + (128 if u.champ != "" else 0))
+	if u.champ != "":
+		b.put_u8(Choices.TRAITS.keys().find(u.champ))
+		b.put_u8(u.champ_no)
+		b.put_u16(clampi(u.carried_credits, 0, 65535))
 	b.put_u16(f)
 	_put_pos(b, u.pos)
 	_put_angle(b, u.facing)
@@ -197,16 +207,26 @@ static func _put_unit(b: StreamPeerBuffer, u: Unit) -> void:
 		b.put_u8(mini(u.cargo, 255))
 	if f & CHARGING:
 		b.put_u8(clampi(ceili(u.ability_cd / DB.ABILITIES[u.ability].cd * 255.0), 0, 255))
-	if u.type == "courier":
+	if u.type == "runner":
 		b.put_u16(clampi(u.carried_credits, 0, 65535))
 		b.put_u8(item_ids().find(u.carried_item) + 1)
 	elif u is Boss:
 		b.put_u8(clampi(ceili(u.shell_t * 10.0), 0, 255))
+		b.put_u8(Boss.ACTS.find(u.act))
+		b.put_u8(clampi(40 + roundi((u.w.time - u.act_at) * 20.0), 0, 255))
 
 
 static func _get_unit(w: World, b: StreamPeerBuffer, here: Dictionary) -> bool:
 	var id := b.get_u16()
 	var ti := b.get_u8()
+	var champ := -1
+	var champ_no := 0
+	var loot := 0
+	if ti >= 128:
+		ti -= 128
+		champ = b.get_u8() % Choices.TRAITS.size()
+		champ_no = b.get_u8()
+		loot = b.get_u16()
 	var f := b.get_u16()
 	var at := _pos(b)
 	if ti >= DB.UNITS.size():
@@ -214,6 +234,9 @@ static func _get_unit(w: World, b: StreamPeerBuffer, here: Dictionary) -> bool:
 	var type: String = _types[ti]
 	var u: Unit = w.arrive(id, type, DB.ENEMY if f & ENEMY else DB.PLAYER, at)
 	here[id] = true
+	u.carried_credits = loot
+	if champ >= 0 and u.champ == "":
+		u.crown(Choices.TRAITS.keys()[champ], champ_no % (Choices.NAMES if f & ENEMY else Choices.FRIENDS).size())
 	u.facing = _angle(b)
 	u.aim = _angle(b)
 	u.moving = f & MOVING != 0
@@ -222,9 +245,10 @@ static func _get_unit(w: World, b: StreamPeerBuffer, here: Dictionary) -> bool:
 	u.burn_t = 1.0 if f & BURNING else 0.0
 	u.slow_t = 1.0 if f & SLOWED else 0.0
 	u.working = f & WORKING != 0
+	u.inside = f & INSIDE != 0
 	u.glide_to(at, f & SEEN != 0 and not u.seen)
 	u.seen = f & SEEN != 0
-	u.cargo_kind = "flux" if f & FLUX else "ore"
+	u.cargo_kind = "wood" if f & FLUX else "gold"
 	if f & RECOIL:
 		u.recoil = 1.0
 	var hp := _share(b)
@@ -240,13 +264,18 @@ static func _get_unit(w: World, b: StreamPeerBuffer, here: Dictionary) -> bool:
 	u.shield = b.get_u16() if f & SHIELD else 0
 	u.cargo = b.get_u8() if f & CARGO else 0
 	u.ability_cd = b.get_u8() / 255.0 * DB.ABILITIES[u.ability].cd if f & CHARGING and u.ability != "" else 0.0
-	if type == "courier":
+	if type == "runner":
 		u.carried_credits = b.get_u16()
 		var item := b.get_u8()
 		u.carried_item = item_ids()[item - 1] if item > 0 and item <= item_ids().size() else ""
 	elif u is Boss:
 		var was: float = u.shell_t
 		u.shell_t = b.get_u8() / 10.0
+		var act := b.get_u8()
+		var since := (b.get_u8() - 40) / 20.0
+		if act < Boss.ACTS.size() and since < 5.0 and absf(w.time - since - u.act_at) > 0.3:
+			u.act = Boss.ACTS[act]
+			u.act_at = w.time - since
 		if (was > 0) != (u.shell_t > 0):
 			u.refresh_stats()
 	else:
@@ -350,12 +379,10 @@ static func _pack(w: World, with_events: bool) -> StreamPeerBuffer:
 	b.put_u8(clampi(roundi(w.under_attack_pos.y), 0, 255))
 	b.put_float(Run.time)
 	b.put_float(w.stats_time)
-	for v in [Run.ore, Run.flux, Run.credits, Run.kills]:
+	for v in [Run.gold, Run.wood, Run.kills]:
 		b.put_32(v)
 	b.put_u16(Run.chests)
 	b.put_u16(Run.enemy_chests)
-	_put_share(b, Run.market.ore)
-	_put_share(b, Run.market.flux)
 	_put_bag(b, Run.items)
 	_put_bag(b, Run.enemy_items)
 	var done := 0
@@ -368,16 +395,14 @@ static func _pack(w: World, with_events: bool) -> StreamPeerBuffer:
 		for t in ranks:
 			b.put_u8(_types.find(t))
 			b.put_u16(mini(ranks[t], 65535))
-	b.put_u8(w.nodes.size())
-	for n in w.nodes:
-		b.put_u16(n.id)
-		b.put_u16(clampi(n.amount, 0, 65535))
+	_put_nodes(b, w)
 	b.put_u8(w.chests.size())
 	for c in w.chests:
 		b.put_u16(c.id)
 		b.put_u8(_tiers.find(c.tier) + (4 if c.known else 0) + (8 if c.free_reward else 0))
 		_put_pos(b, c.pos)
 		b.put_u16(clampi(c.cost, 0, 65535))
+	_put_choices(b, w)
 	var us := w.ents.filter(func(e): return not e.is_building)
 	b.put_u16(us.size())
 	for u in us:
@@ -392,6 +417,110 @@ static func _pack(w: World, with_events: bool) -> StreamPeerBuffer:
 	else:
 		b.put_u16(0)
 	return b
+
+
+static func _put_choices(b: StreamPeerBuffer, w: World) -> void:
+	b.put_u8(w.offer_pick)
+	for list in [[w.offers, Choices.LANDS], [w.learn, Choices.HORNS]]:
+		b.put_u8(list[0].size())
+		for k in list[0]:
+			b.put_u8(list[1].keys().find(k))
+	b.put_u8(Run.horns.size())
+	for h in Run.horns:
+		b.put_u8(Choices.HORNS.keys().find(h))
+		b.put_u16(ceili(w.horn_left(h) * 10.0))
+	b.put_u8(w.finds.size())
+	for f in w.finds:
+		b.put_u16(f.id)
+		b.put_u8(Choices.FINDS.keys().find(f.kind) + (16 if f.known else 0) + (32 if f.met else 0))
+		_put_pos(b, f.pos)
+		if f.kind == "merchant":
+			for i in 3:
+				b.put_u8(item_ids().find(f.goods[i]))
+
+
+static func _get_choices(b: StreamPeerBuffer, w: World) -> bool:
+	w.offer_pick = b.get_u8()
+	var lists := []
+	for table in [Choices.LANDS, Choices.HORNS]:
+		var l := []
+		for i in b.get_u8():
+			var k := b.get_u8()
+			if k >= table.size():
+				return false
+			l.append(table.keys()[k])
+		lists.append(l)
+	w.offers = lists[0]
+	w.learn = lists[1]
+	Run.horns = []
+	for i in b.get_u8():
+		var h := b.get_u8()
+		var left := b.get_u16() / 10.0
+		if h >= Choices.HORNS.size():
+			return false
+		Run.horns.append(Choices.HORNS.keys()[h])
+		w.horn_ready[Run.horns[-1]] = w.time + left
+	var there := {}
+	for i in b.get_u8():
+		var id := b.get_u16()
+		var v := b.get_u8()
+		var at := _pos(b)
+		if v & 15 >= Choices.FINDS.size():
+			return false
+		var f := w.arrive_find(id, Choices.FINDS.keys()[v & 15], at)
+		there[id] = true
+		f.known = v & 16 != 0
+		f.met = v & 32 != 0
+		f.visible = f.known
+		if f.kind == "merchant":
+			f.goods = []
+			for k in 3:
+				f.goods.append(item_ids()[b.get_u8() % item_ids().size()])
+	for f in w.finds.duplicate():
+		if not there.has(f.id):
+			w.finds.erase(f)
+			w.by_id.erase(f.id)
+			f.use_up()
+	return true
+
+
+## Hundreds of trees, and nearly all of them untouched: a bit for each is enough.
+static func _put_nodes(b: StreamPeerBuffer, w: World) -> void:
+	var first := 0xffff
+	var last := 0
+	var there := {}
+	var worked := []
+	for n in w.nodes:
+		first = mini(first, n.id)
+		last = maxi(last, n.id)
+		there[n.id] = true
+		if n.kind == "gold" or n.amount != n.full:
+			worked.append(n)
+	var count := maxi(0, last - first + 1)
+	b.put_u16(first)
+	b.put_u16(count)
+	_put_bits(b, count, func(i): return there.has(first + i))
+	b.put_u16(worked.size())
+	for n in worked:
+		b.put_u16(n.id)
+		b.put_u16(clampi(n.amount, 0, 65535))
+
+
+static func _get_nodes(b: StreamPeerBuffer, w: World) -> void:
+	var first := b.get_u16()
+	var count := b.get_u16()
+	var bits: PackedByteArray = b.get_data((count + 7) / 8)[1]
+	for n in w.nodes.duplicate():
+		var i: int = n.id - first
+		if i < 0 or i >= count or i >> 3 >= bits.size() or not (bits[i >> 3] >> (i & 7)) & 1:
+			w.remove_node3(n, true)
+		elif n.kind == "wood":
+			n.set_amount(n.full)
+	for i in b.get_u16():
+		var n: Variant = w.find(b.get_u16())
+		var amount := b.get_u16()
+		if n is ResourceNode:
+			n.set_amount(amount)
 
 
 static func apply(w: World, bytes: PackedByteArray) -> bool:
@@ -423,14 +552,11 @@ static func _unpack(w: World, b: StreamPeerBuffer) -> bool:
 	w.under_attack_pos.y = b.get_u8()
 	var run_time := b.get_float()
 	var stats_time := b.get_float()
-	Run.ore = b.get_32()
-	Run.flux = b.get_32()
-	Run.credits = b.get_32()
+	Run.gold = b.get_32()
+	Run.wood = b.get_32()
 	Run.kills = b.get_32()
 	Run.chests = b.get_u16()
 	Run.enemy_chests = b.get_u16()
-	Run.market.ore = _share(b)
-	Run.market.flux = _share(b)
 	var bag := _bag(b)
 	var hive_bag := _bag(b)
 	var done := b.get_u32()
@@ -458,15 +584,7 @@ static func _unpack(w: World, b: StreamPeerBuffer) -> bool:
 	Run.time = run_time
 	var good := true
 	var here := {}
-	for i in b.get_u8():
-		var n: Variant = w.find(b.get_u16())
-		var amount := b.get_u16()
-		if n is ResourceNode:
-			here[n.id] = true
-			n.set_amount(amount)
-	for n in w.nodes.duplicate():
-		if not here.has(n.id):
-			w.remove_node3(n)
+	_get_nodes(b, w)
 	for i in b.get_u8():
 		var id := b.get_u16()
 		var f := b.get_u8()
@@ -481,6 +599,7 @@ static func _unpack(w: World, b: StreamPeerBuffer) -> bool:
 		c.known = f & 4 != 0
 		c.free_reward = f & 8 != 0
 		c.visible = c.known
+	good = good and _get_choices(b, w)
 	if good:
 		for i in b.get_u16():
 			if b.get_available_bytes() < 13 or not _get_unit(w, b, here):
@@ -503,7 +622,7 @@ static func _unpack(w: World, b: StreamPeerBuffer) -> bool:
 	for e in w.ents.duplicate():
 		if not here.has(e.id):
 			w.drop(e, false)
-	w._count_uplinks()
+	w._count_beacons()
 	w.enter_phase(phase, phase_t)
 	w.show_pause(paused_by)
 	return good
@@ -517,16 +636,18 @@ static func full(w: World) -> PackedByteArray:
 	b.put_u32(fingerprint())
 	b.put_u8(w.stage_no)
 	b.put_u8(Run.difficulty)
+	b.put_u8(Choices.LANDS.keys().find(w.twist) + 1)
 	b.put_64(w.map_seed)
 	_put_bits(b, World.FOG * World.FOG, func(i): return w._explored[i] == 1)
 	_put_bits(b, World.SIZE * World.SIZE, func(i): return w.grid.is_point_solid(Vector2i(i % World.SIZE, i / World.SIZE)))
-	b.put_u8(w.nodes.size())
+	b.put_u16(w.nodes.size())
 	for n in w.nodes:
 		b.put_u16(n.id)
-		b.put_u8(int(n.kind == "flux"))
+		b.put_u8(int(n.kind == "wood"))
 		_put_pos(b, n.pos)
 		b.put_u16(n.amount)
 		b.put_u16(n.full)
+		_put_angle(b, n.way.angle())
 	b.put_data(_pack(w, false).data_array)
 	return b.data_array
 
@@ -551,13 +672,15 @@ static func begin(w: World, bytes: PackedByteArray) -> void:
 	var b := _open_full(bytes)
 	Run.stage = b.get_u8()
 	Run.difficulty = clampi(b.get_u8(), 0, DB.DIFFICULTY.size() - 1)
+	var land := b.get_u8()
+	Run.land = Choices.LANDS.keys()[land - 1] if land > 0 and land <= Choices.LANDS.size() else ""
 	w.map_seed = b.get_64()
 
 
 ## Called by a guest's world after it has built its map.
 static func finish(w: World, bytes: PackedByteArray) -> bool:
 	var b := _open_full(bytes)
-	b.seek(16)
+	b.seek(17)
 	for i in range(0, World.FOG * World.FOG, 8):
 		var v := b.get_u8()
 		for k in 8:
@@ -565,12 +688,13 @@ static func finish(w: World, bytes: PackedByteArray) -> bool:
 	# the blocked cells come last, because everything created below blocks and frees cells too
 	var solid := b.get_data(World.SIZE * World.SIZE / 8)[1] as PackedByteArray
 	var keep := {}
-	for i in b.get_u8():
+	for i in b.get_u16():
 		var id := b.get_u16()
-		var kind := "flux" if b.get_u8() == 1 else "ore"
+		var kind := "wood" if b.get_u8() == 1 else "gold"
 		var at := _pos(b)
 		var amount := b.get_u16()
-		w.arrive_node(id, kind, at, b.get_u16()).set_amount(amount)
+		var most := b.get_u16()
+		w.arrive_node(id, kind, at, most, Vector2.from_angle(_angle(b))).set_amount(amount)
 		keep[id] = true
 	for n in w.nodes.duplicate():
 		if not keep.has(n.id):
